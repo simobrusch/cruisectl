@@ -250,8 +250,8 @@ async fn a_wrong_job_does_not_start() {
     };
     let other_program = {
         let mut job = job();
-        job.choice.program = Program::OpenCode;
-        job.choice.allowed = vec![Program::OpenCode];
+        job.choice.program = Program::Copilot;
+        job.choice.allowed = vec![Program::Copilot];
         job
     };
     let bad_model = {
@@ -266,7 +266,7 @@ async fn a_wrong_job_does_not_start() {
     };
     for (job, part) in [
         (not_allowed, "allow"),
-        (other_program, "OpenCode"),
+        (other_program, "Copilot"),
         (bad_model, "model"),
         (too_large, "10 MB"),
     ] {

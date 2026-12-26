@@ -224,14 +224,14 @@ fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn lock_file(folder: &Path) -> io::Result<File> {
+pub(super) fn lock_file(folder: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     let options = options.write(true).create(true).truncate(false);
     options.open(folder.join(LOCK))
 }
 
 /// What stays is tried again at the next start.
-fn delete(folder: &Path) {
+pub(super) fn delete(folder: &Path) {
     let result = match folder.symlink_metadata() {
         Ok(data) if data.is_dir() => delete_folder(folder),
         Ok(_) => fs::remove_file(folder),

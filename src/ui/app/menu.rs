@@ -82,11 +82,16 @@ impl Menu {
     pub fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, now: Timestamp, hits: &Hits) {
         self.shown.note(now);
         let room = usize::from(body.height.saturating_sub(AROUND));
+        let is_tight = self.targets.len() > room;
+        // The empty row is worth more for an entry then.
+        let room = room + usize::from(is_tight);
         let mut lines = self.list.lines(room, theme);
         let entries = lines.len();
         let mut hints = self.list.hints();
         hints.push(Hint::new("Esc", "Close", Target::key(KeyCode::Esc)));
-        lines.push(Line::default());
+        if !is_tight {
+            lines.push(Line::default());
+        }
         lines.push(hints.iter().flat_map(|hint| hint.draw(theme)).collect());
         let last = lines.len() - 1;
         let foot = self.list.position();

@@ -17,6 +17,9 @@ pub enum LiveError {
         .0.name()
     )]
     UnknownRights(Program),
+    /// It has this name.
+    #[error("{0} can't work in a terminal of cruisectl yet. Choose another AI program.")]
+    NotYet(String),
     #[error(
         "{} is set to use another service, in {setting}. An agent in a terminal can only use the \
          program's own one so far. Choose another AI program, or remove that setting.",

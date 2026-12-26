@@ -273,6 +273,14 @@ impl App {
             (Target::Choice(id), Some(Dialog::Post(_))) => {
                 self.on_sheet(|sheet| sheet.on_choice(id))
             }
+            (Target::Field { row, .. }, Some(Dialog::Agent(_))) => {
+                self.on_agent_click(*row, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Agent(_))) => {
+                self.on_agent_choice(id);
+                Vec::new()
+            }
             (Target::Choice(id), Some(Dialog::Choices(choices))) => {
                 if choices.select(id) && is_double {
                     return self.on_dialog_key(KeyCode::Enter.into(), now);

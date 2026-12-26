@@ -30,6 +30,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `T` | Log time |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
+| `s` | Start an agent |
 | `a` | Approve or accept |
 | `x` | Stop or reject |
 | `p` | Send to the team |
@@ -103,7 +104,7 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 
 ## Agents that work by themselves
 
-cruisectl can't hand a story to an agent yet. This section and the next one tell how it will work, and the settings are read already.
+cruisectl can't hand a story to an agent that works by itself yet. You can already [work with one in a terminal](guide.md#an-agent-for-a-story). This section and the next one tell how it will work, and the settings are read already.
 
 Nothing begins by itself: an agent works on a story only after you hand it over. These are the limits, with the values that count if you set none:
 
@@ -138,7 +139,14 @@ Tests don't see your home folder. A program that is installed there, such as `ca
 
 If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Once you have installed or allowed what is missing, go on: the tests run again before another agent gets to work. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. If it leaves something in a Git stash, cruisectl asks you once. Go on without it, or get it first: in the work folder of the story, run `git fetch <folder> refs/stash` and then `git stash apply FETCH_HEAD`, where `<folder>` is the newest one for this story in `git/old` of your data folder. Run no other Git command there: the agent could write the settings of that folder, and Git starts programs that they name. Without a `test` command, nobody tests the files, and the story goes on without it.
 
-Only Claude Code can work by itself so far. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one.
+Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
+
+- You need version 2, from 2.2.6 on.
+- Name a model with its service, such as `agents = ["opencode: anthropic/claude-sonnet-5"]`. The service can be `anthropic`, `openai`, `opencode` or `openrouter`.
+- Agents have a login of their own, and it has to be an API key. An account, such as the one of ChatGPT, doesn't work. If the key is missing, cruisectl shows the command to add it.
+- OpenCode rarely says when a limit of the service ends. cruisectl then asks you how to go on.
+- OpenCode sums up a long conversation by itself. What that costs is only known once the step has ended, so a step can cost more than `dollars` by that much.
+- If OpenCode doesn't know the price of a model, `dollars` can't limit it. `minutes`, `turns` and `hours` still do.
 
 Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
 
@@ -146,7 +154,7 @@ When the engine stops, the steps that run are ended, and the work goes on after 
 
 ## What agents and tests can reach
 
-An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+An agent, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
 
 You can allow more for each repo:
 

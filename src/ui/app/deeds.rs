@@ -228,6 +228,9 @@ impl App {
         if let Some(why) = &edited.why {
             self.messages.fail(why);
         }
+        if self.on_agent_text(edited.text.as_deref()) {
+            return;
+        }
         if let Some((form, text)) = self.form().zip(edited.text) {
             form.form.on_text(text);
         }
