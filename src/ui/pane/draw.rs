@@ -16,8 +16,15 @@ impl Pane {
     /// In a smaller one, the part with the cursor is shown, but it stands still
     /// under a button that is down.
     /// `is_active` is whether the keys are for this pane, so that it has the
-    /// cursor.
-    pub fn draw(&self, frame: &mut Frame, area: Rect, theme: Theme, is_active: bool) {
+    /// cursor. It isn't shown in what is `covered` by something else.
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: Theme,
+        is_active: bool,
+        covered: Rect,
+    ) {
         frame.render_widget(Clear, area);
         if let Some(reader) = &self.reader {
             return self.draw_past(frame, area, theme, reader);
@@ -33,7 +40,7 @@ impl Pane {
         if is_shown && cursor.column >= column && cursor.row >= row {
             let (x, y) = (cursor.column - column, cursor.row - row);
             let place = Position::new(area.x.saturating_add(x), area.y.saturating_add(y));
-            if area.contains(place) {
+            if area.contains(place) && !covered.contains(place) {
                 frame.set_cursor_position(place);
             }
         }

@@ -45,6 +45,8 @@ On the board, `/@lena` shows the cards of one person and `/@me` your own. More w
 
 In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
 
+The Checks tab says what started each run, for example `push`, `pull request`, `by hand` or `by schedule`. `:pipelines` says so in the details of a run, and in the list if two rows would look the same without it.
+
 On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs.
 
 On a run that waits for an approval, `a` approves and `x` rejects it. You see the run and its attempt, the commit, who started it and who may approve, and to approve you type the name of the environment. For environments in the setting `quick_environments`, a yes is enough.

@@ -307,3 +307,54 @@ fn a_hint_is_as_old_as_its_reason() {
     let failed = hint(CheckState::Failed, "You");
     assert!(failed.ends_with("20m"), "{failed}");
 }
+
+/// Two runs with one name on one commit can differ only in that.
+#[test]
+fn each_run_says_what_started_it() {
+    let of = |id, event: &str| Run {
+        event: event.into(),
+        ..run_of(id, RunState::Passed, "bbb", 10)
+    };
+    let events = [
+        ("push", "passed   push   10m"),
+        ("pull_request", "passed   pull request   10m"),
+        ("workflow_dispatch", "passed   by hand   10m"),
+        ("schedule", "passed   by schedule   10m"),
+        ("merge_group", "passed   merge queue   10m"),
+        (
+            "an_event\u{202e}_of\nlater",
+            "passed   an event of later   10m",
+        ),
+        ("", "passed   10m"),
+    ];
+    for (event, text) in events {
+        let ui = tab(
+            with_checks(vec![of(501, event)], Vec::new()),
+            story(133),
+            "6",
+        );
+        assert!(ui.shows(text), "{event}: {}", ui.text());
+    }
+}
+
+/// Nobody has read their runs.
+#[test]
+fn a_check_without_a_known_run_says_what_started_it_too() {
+    let of = |run, state, event: Option<&str>| Check {
+        event: event.map(Into::into),
+        ..check("test", state, Some(run))
+    };
+    let checks = vec![
+        of(501, CheckState::Failed, Some("push")),
+        of(502, CheckState::Passed, Some("workflow_dispatch")),
+        of(503, CheckState::Cancelled, None),
+    ];
+    let ui = tab(with_checks(Vec::new(), checks), story(133), "6");
+    for text in [
+        "failed   push   1h",
+        "passed   by hand   1h",
+        "cancelled   1h",
+    ] {
+        assert!(ui.shows(text), "{}", ui.text());
+    }
+}

@@ -12,6 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use self::wording::{active_already, may_not, question, unclear};
 use super::Engine;
 use super::text::{Label, NOT_SENT, not_logged, one_line};
+use crate::domain::sprint_name::called_among;
 use crate::domain::{
     JiraAccount, Right, SprintAnswer, SprintFacts, SprintRequest, SprintState, is_same_name,
 };
@@ -112,7 +113,7 @@ impl Engine {
         let active = active(&sprints);
         let found = sprints.iter().find(|x| x.id == sprint).ok_or(GONE)?;
         if found.state == SprintState::Active {
-            return Err(active_already(&found.name));
+            return Err(active_already(&name_among(&sprints, found)));
         }
         Ok(SprintAnswer::Start {
             sprint: found.clone(),
@@ -135,8 +136,8 @@ impl Engine {
         if Timestamp::now().duration_since(start.ends) > SignedDuration::from_hours(24) {
             return Err(OVER.into());
         }
-        let name = start.expected.name.clone();
         let sprints = self.open_sprints(account).await?;
+        let name = name_among(&sprints, &start.expected);
         let now = sprints.iter().find(|x| x.id == start.expected.id);
         let now = now.ok_or(GONE)?;
         if now.state == SprintState::Active {
@@ -236,10 +237,16 @@ impl Engine {
     }
 }
 
+/// How to call a sprint, also if another one has the same name.
+fn name_among(sprints: &[SprintFacts], sprint: &SprintFacts) -> String {
+    let all = sprints.iter().map(|x| (x.id, &*x.name));
+    called_among(all, sprint.id, &sprint.name)
+}
+
 /// The IDs and names of the active ones.
 fn active(sprints: &[SprintFacts]) -> Vec<(u64, String)> {
     let active = sprints.iter().filter(|x| x.state == SprintState::Active);
-    active.map(|x| (x.id, x.name.clone())).collect()
+    active.map(|x| (x.id, name_among(sprints, x))).collect()
 }
 
 /// Whether Jira may have made the change nevertheless.

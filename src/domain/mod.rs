@@ -41,6 +41,7 @@ mod running;
 mod session;
 mod snapshot;
 mod spot;
+pub mod sprint_name;
 mod sprints;
 mod story;
 mod subject;
