@@ -67,7 +67,7 @@ fn with_unknown_rules(clean: Cleanliness, branch: &str) -> Cleanliness {
 }
 
 pub(super) fn moved() -> Failed {
-    let why = "New commits came while this was read. cruisectl tries it again soon.";
+    let why = "It changed on GitHub while this was read. cruisectl tries it again soon.";
     Failed::Conflict(why.into())
 }
 
