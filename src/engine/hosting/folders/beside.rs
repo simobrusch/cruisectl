@@ -14,7 +14,9 @@ use crate::domain::pr_text::Places;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::own_thread::OwnThread;
-use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, Tested};
+use crate::engine::works::{
+    Changed, Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, Tested,
+};
 
 pub struct Beside<F> {
     inner: Arc<F>,
@@ -91,6 +93,18 @@ impl<F: Folders + 'static> Folders for Beside<F> {
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.agent_place(&work).await })
+            .await
+    }
+
+    async fn review_place(&self, work: &WorkPlace, commit: &Sha) -> Result<AgentPlace, Failure> {
+        let (work, commit) = (work.clone(), commit.clone());
+        self.run(|inner| async move { inner.review_place(&work, &commit).await })
+            .await
+    }
+
+    async fn changed(&self, work: &WorkPlace, commit: &Sha) -> Result<Changed, Failure> {
+        let (work, commit) = (work.clone(), commit.clone());
+        self.run(|inner| async move { inner.changed(&work, &commit).await })
             .await
     }
 

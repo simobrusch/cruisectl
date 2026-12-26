@@ -12,11 +12,11 @@ use super::line::{WHOLE_READ_OF_USER, Whose};
 use super::reader::{Hands, Reader};
 use super::repos::{Lists, Watched};
 use super::writing::WHOLE;
-use super::{changes, deeds, deployments, failure, merge_plan, now, repos, talk, workflows};
+use super::{changes, deeds, deployments, failure, merge_plan, now, repos, talk, texts, workflows};
 use crate::domain::{Content, Deed, Made, Pr, PrId, Subject};
 use crate::ports::{
     AboutRepo, DEED_LIMIT, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, LOOK_LIMIT,
-    LoginProblem, PortError, Sent, other_login,
+    LoginProblem, PortError, PrTexts, Sent, other_login,
 };
 
 /// The engine waits longer than all that a deed or a look can take here.
@@ -113,6 +113,10 @@ impl GitHub for GitHubCloud {
 
     async fn about_repo(&self, repo: &str) -> Result<AboutRepo, PortError> {
         Ok(deeds::about::read(&self.reader().for_user(), repo).await?)
+    }
+
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
+        Ok(texts::read(&self.reader().for_user(), pr).await?)
     }
 
     fn try_login_again(&self) {

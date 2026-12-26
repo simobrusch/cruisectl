@@ -1,6 +1,8 @@
 //! What cruisectl needs from GitHub. Reading and acting are two ports, so that
 //! code that only reads can't change anything.
 
+use std::fmt;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 
@@ -81,6 +83,20 @@ pub enum GitHubPart {
     Runs(String),
 }
 
+/// What a pull request says about itself.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PrTexts {
+    pub title: String,
+    pub body: String,
+}
+
+/// Without the texts, which are confidential.
+impl fmt::Debug for PrTexts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PrTexts(***)")
+    }
+}
+
 /// What became of a deed whose answer got lost.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -124,6 +140,9 @@ pub trait GitHub: Send + Sync {
     async fn about_repo(&self, _repo: &str) -> Result<AboutRepo, PortError> {
         Err(PortError::Refused("This is not available here.".into()))
     }
+
+    /// Reads the title and the whole description of a pull request as they are now.
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError>;
 
     /// The user logged in or out, or changed the settings, so the next call needs
     /// the login that is there now.
@@ -199,6 +218,10 @@ impl GitHub for NotConnected {
     }
 
     async fn look(&self, _: &Subject) -> Result<Content, PortError> {
+        Self::refuse("GitHub")
+    }
+
+    async fn pr_texts(&self, _: &PrId) -> Result<PrTexts, PortError> {
         Self::refuse("GitHub")
     }
 }

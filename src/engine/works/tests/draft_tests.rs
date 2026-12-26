@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::story_tests::{failed_check, words};
+use super::story_tests::failed_check;
 use super::world::weak_change;
 use super::*;
 use crate::domain::fixtures::pr_id;
@@ -237,7 +237,7 @@ async fn part_of(change: impl FnOnce(&mut SavedWork)) -> String {
         other_titles: Vec::new(),
     });
     change(&mut saved);
-    match words(&stage).deed(&saved, &record).await {
+    match stage.words().deed(&saved, &record).await {
         Ok(LoopDeed::Describe { part, .. }) => part,
         _ => panic!("no text"),
     }

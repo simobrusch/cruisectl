@@ -3,6 +3,9 @@
 use super::world::*;
 use super::*;
 
+/// Before the branch in the name of a copy.
+const COPY: &str = "copy of ";
+
 fn missing() -> Failure {
     Failure {
         why: "there is no folder".into(),
@@ -104,9 +107,58 @@ impl Folders for World {
         })
     }
 
-    async fn leave_place(&self, _: &AgentPlace) {
+    async fn review_place(&self, work: &WorkPlace, commit: &Sha) -> Result<AgentPlace, Failure> {
+        let copy = |truth: &mut Truth| {
+            let commits = truth.folder(work).commits.iter();
+            let its = commits.rev().find(|one| one.sha == *commit).cloned();
+            let its = its.ok_or_else(missing)?;
+            // Agents know a folder by the name of its branch.
+            let name = format!("{COPY}{}", work.branch);
+            let mut copy = Folder::default();
+            copy.files = its.files;
+            truth.folders.insert(name.clone(), copy);
+            truth.places += 1;
+            Ok(name)
+        };
+        let name = self.in_folder(work, copy).await?;
+        Ok(AgentPlace {
+            folder: name.into(),
+            git: "git".into(),
+            covered: Vec::new(),
+            reads: Vec::new(),
+            temp: "temp".into(),
+            network: Network::default(),
+        })
+    }
+
+    async fn changed(&self, work: &WorkPlace, commit: &Sha) -> Result<Changed, Failure> {
+        let look = |truth: &mut Truth| {
+            let folder = truth.folder(work);
+            let text = |files: &str| Some(Text::Whole(format!("{}\n", files.replace('+', "\n"))));
+            let was = text(&folder.commits[0].files);
+            let its = folder.commits.iter().rev().find(|one| one.sha == *commit);
+            let its = its.ok_or_else(missing)?;
+            Ok(Changed {
+                tree: Tree(its.files.clone()),
+                files: vec![FilePair {
+                    path: "src/pay.rs".into(),
+                    old_path: None,
+                    was,
+                    now: text(&its.files),
+                }],
+            })
+        };
+        self.in_folder(work, look).await
+    }
+
+    async fn leave_place(&self, place: &AgentPlace) {
         self.point().await;
-        self.truth().places -= 1;
+        let mut truth = self.truth();
+        truth.places -= 1;
+        let name = place.folder.to_str().expect("a name");
+        if name.starts_with(COPY) {
+            truth.folders.remove(name).expect("a copy");
+        }
     }
 
     async fn clean_up(&self) {

@@ -17,7 +17,7 @@ use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom};
 use crate::domain::{Content, Deed, Made, Pr, PrId, Subject};
 use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{
-    AboutRepo, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent,
+    AboutRepo, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, PrTexts, Sent,
 };
 use crate::secrets::github::{GitHubToken, entry, token_for};
 use crate::secrets::{Reading, Secret, SecretError, SecretStore, or_variable};
@@ -432,6 +432,11 @@ impl GitHub for GitHubAccount {
     async fn about_repo(&self, repo: &str) -> Result<AboutRepo, PortError> {
         let login = self.login_now();
         login.read(async |cloud| cloud.about_repo(repo).await).await
+    }
+
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
+        let login = self.login_now();
+        login.read(async |cloud| cloud.pr_texts(pr).await).await
     }
 
     fn login_changed(&self) {

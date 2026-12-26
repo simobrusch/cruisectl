@@ -8,11 +8,13 @@ use tokio::time::sleep;
 use super::ReadSettings;
 use super::folders::repo_in;
 use super::requests::{agent_of, model_of, program_of};
+use super::reviewer::reviewer_of;
 use super::settings::Reader;
 use crate::ai::Choice;
 use crate::clean::clean;
 use crate::config::Config;
 use crate::domain::StoryDetails;
+use crate::domain::work::Step;
 use crate::engine::Engine;
 use crate::engine::core::WeakEngine;
 use crate::engine::details::NoStory;
@@ -100,7 +102,7 @@ impl Sources for Now {
         }
     }
 
-    async fn means(&self, saved: &SavedWork) -> Result<Means, Failure> {
+    async fn means(&self, saved: &SavedWork, step: Step) -> Result<Means, Failure> {
         let read = self.settings.read(true).await;
         let (config, settings) = read.map_err(|why| Failure {
             again: true,
@@ -113,7 +115,11 @@ impl Sources for Now {
                 "Nobody knows which agent has this work. Drop it, and hand the story over again",
             ));
         };
-        let agent = agent_of(&config, repo, Some(agent)).map_err(|why| question(&why))?;
+        let agent = match step {
+            Step::Review => reviewer_of(&config, repo, agent),
+            _ => agent_of(&config, repo, Some(agent)),
+        };
+        let agent = agent.map_err(|why| question(&why))?;
         let program = program_of(&agent).map_err(|why| question(&why))?;
         let model = model_of(&config, repo, &agent).map_err(|why| question(&why))?;
         Ok(Means {

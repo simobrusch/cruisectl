@@ -13,6 +13,8 @@ use crate::store::{Loaded, Note};
 /// There is only one for each work: the last one counts.
 const ID: &str = "tests";
 const VERSION: u32 = 1;
+/// In bytes, for a reviewer.
+const MOST_NAMES: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -77,6 +79,29 @@ pub(super) fn state(notes: &Loaded<Note>, files: Option<&Tree>) -> TestsRun {
         }) => TestsRun::Passed,
         _ => TestsRun::Unknown,
     }
+}
+
+/// What the last run said, for a reviewer of exactly these files. `None` if it was about
+/// others, or if nobody can read it.
+pub(super) fn said_about(notes: &Loaded<Note>, files: &Tree) -> Option<Value> {
+    let note = notes.items.iter().find(|note| note.id == ID)?;
+    let note = (note.version == VERSION).then(|| note.json.clone())?;
+    let kept: Kept = serde_json::from_value(note).ok()?;
+    if kept.tree != *files {
+        return None;
+    }
+    let mut size = 0;
+    let fits = |name: &&String| {
+        size += name.len();
+        size <= MOST_NAMES
+    };
+    let names: Vec<&String> = kept.names.iter().take_while(fits).collect();
+    Some(json!({
+        "command": kept.command,
+        "passed": kept.passed,
+        "names": names,
+        "more_names": kept.names.len() - names.len(),
+    }))
 }
 
 /// How the last run failed, for the agent that has to repair it. An error means that
@@ -155,5 +180,28 @@ mod tests {
         assert_eq!(state(&newer, Some(&now)), TestsRun::Unknown);
         newer.items.clear();
         assert_eq!(state(&newer, Some(&now)), TestsRun::Unknown);
+    }
+
+    /// The rest is counted, so that nobody takes a test for missing.
+    #[test]
+    fn a_reviewer_gets_only_so_many_names_of_tests() {
+        let tree = Tree("t1".into());
+        let run = None;
+        let tested = Tested {
+            tree: tree.clone(),
+            run,
+        };
+        let mut note = note(&tested, Timestamp::UNIX_EPOCH);
+        let name = "a".repeat(1024);
+        note.json["names"] = json!(vec![name.clone(); 70]);
+        let notes = Loaded {
+            items: vec![note],
+            problems: Vec::new(),
+        };
+
+        let said = said_about(&notes, &tree).expect("it is about these files");
+
+        assert_eq!(said["names"], json!(vec![name; 64]));
+        assert_eq!(said["more_names"], 6);
     }
 }

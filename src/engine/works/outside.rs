@@ -7,10 +7,11 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
+use super::review::Given;
 use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner, TestEnd, TestStop};
 use crate::domain::Sha;
 use crate::domain::pr_text::Places;
-use crate::domain::weakened::{Agreed, WeakChange};
+use crate::domain::weakened::{Agreed, FilePair, WeakChange};
 use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, WorkId, WorkPlace,
 };
@@ -140,6 +141,14 @@ pub enum RepoTemplate {
     Unread,
 }
 
+/// What a commit has changed since the branch and the main branch have parted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    /// All files of the commit.
+    pub tree: Tree,
+    pub files: Vec<FilePair>,
+}
+
 /// The work folders, and all that Git and the tests do in them. Every call ends
 /// only when nothing of it runs any more. An error of a call that only reads
 /// means that nobody could look.
@@ -160,8 +169,14 @@ pub trait Folders: Send + Sync {
     /// [`Folders::leave_place`].
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure>;
 
-    /// Deletes what a step that is over has left in the folder for itself. If that isn't
-    /// possible now, the next start of the engine does it.
+    /// A copy of exactly this commit, for an agent that only reads. Nothing that anybody
+    /// does in the folder meanwhile gets into it. Give it back in the same way.
+    async fn review_place(&self, work: &WorkPlace, commit: &Sha) -> Result<AgentPlace, Failure>;
+
+    async fn changed(&self, work: &WorkPlace, commit: &Sha) -> Result<Changed, Failure>;
+
+    /// Deletes what a step that is over has left in the folder for itself, and the copy if
+    /// it had one. If that isn't possible now, the next start of the engine does it.
     async fn leave_place(&self, place: &AgentPlace);
 
     /// Deletes what earlier engines and agents have left and nobody needs any more. Steps
@@ -236,27 +251,50 @@ pub enum Reading {
     Failed(Failure),
 }
 
+/// Why there is no job for an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoJob {
+    Failed(Failure),
+    /// GitHub gives no answer for now. Trying again later can help, and nobody has to do
+    /// anything.
+    Unreachable,
+}
+
+impl From<Failure> for NoJob {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
 /// What an agent is told in a step.
 #[derive(Clone)]
 pub struct Assignment {
     pub job: StepJob,
     /// The story in it, to notice later that somebody has changed it.
     pub story: Option<ToldStory>,
+    /// What a reviewer was given.
+    pub given: Option<Given>,
 }
 
 /// The words of the loop: what agents and GitHub get to read, and what the
 /// answers mean. It changes nothing.
 #[async_trait]
 pub trait Script: Send + Sync {
-    /// The program that does this step.
-    fn program(&self, saved: &SavedWork, step: Step) -> String;
+    /// The program that does this step, as far as these settings tell.
+    fn program(&self, saved: &SavedWork, step: Step, settings: &Settings) -> String;
 
     /// The job for this step of an agent. It can take minutes while a service doesn't
     /// answer, and ends at once if nobody waits for it any more.
-    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure>;
+    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob>;
 
-    /// What the agent has said after it came to its end.
-    async fn read(&self, saved: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading;
+    /// What the agent has said after it came to its end. `given` comes from its assignment.
+    async fn read(
+        &self,
+        saved: &SavedWork,
+        record: &StepRecord,
+        given: Option<&Given>,
+        end: &AgentEnd,
+    ) -> Reading;
 
     /// What to keep of the words of an agent that has changed files.
     fn notes(&self, _: &StepRecord, _: &AgentEnd) -> Vec<(NoteKind, Note)> {
@@ -321,6 +359,15 @@ pub struct Settings {
     pub rules: LoopRules,
     /// Rules of single repos, such as `shop/pay`.
     pub of_repos: Vec<(String, LoopRules)>,
+    pub reviewers: Vec<Reviewer>,
+}
+
+/// That another program reviews in a repo than the one that has written the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reviewer {
+    pub repo: String,
+    pub writer: String,
+    pub program: String,
 }
 
 impl Settings {
@@ -328,5 +375,13 @@ impl Settings {
         let mut repos = self.of_repos.iter();
         let own = repos.find(|(name, _)| name.eq_ignore_ascii_case(repo));
         own.map_or(self.rules, |(_, rules)| *rules)
+    }
+
+    /// The program that reviews what this one has written.
+    pub fn reviewer_of<'a>(&'a self, repo: &str, writer: &'a str) -> &'a str {
+        let mut reviewers = self.reviewers.iter();
+        let other =
+            reviewers.find(|one| one.repo.eq_ignore_ascii_case(repo) && one.writer == writer);
+        other.map_or(writer, |one| &one.program)
     }
 }

@@ -20,7 +20,8 @@ use crate::domain::{
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, Jira,
     JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place, PortError, Ports,
-    Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned, other_login,
+    Posted, PrTexts, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
+    other_login,
 };
 use crate::pty::Launch;
 
@@ -273,6 +274,11 @@ impl GitHub for Demo {
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
         github::look(at, &self.github())
+    }
+
+    async fn pr_texts(&self, _: &PrId) -> Result<PrTexts, PortError> {
+        // Only the works read them, and the demo has none.
+        Err(PortError::Refused("The demo doesn't have this.".into()))
     }
 }
 

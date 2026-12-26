@@ -10,6 +10,7 @@ mod inspect;
 mod linked;
 mod live;
 mod quiet;
+mod review;
 mod temp;
 mod template;
 
@@ -37,7 +38,7 @@ use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::create::on_disk;
 use crate::engine::works::{
-    Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, TestRun, Tested,
+    Changed, Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, TestRun, Tested,
 };
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
@@ -169,8 +170,20 @@ impl Folders for GitFolders {
         })
     }
 
+    async fn review_place(&self, work: &WorkPlace, commit: &Sha) -> Result<AgentPlace, Failure> {
+        self.copy_for_review(work, commit).await
+    }
+
+    async fn changed(&self, work: &WorkPlace, commit: &Sha) -> Result<Changed, Failure> {
+        self.changed_by(work, commit).await
+    }
+
     async fn leave_place(&self, place: &AgentPlace) {
-        self.temps.delete(&place.temp).await;
+        // Only what lies among the temporary folders is deleted: a copy, but never the
+        // work folder.
+        for folder in [&place.temp, &place.git, &place.folder] {
+            self.temps.delete(folder).await;
+        }
     }
 
     async fn clean_up(&self) {
