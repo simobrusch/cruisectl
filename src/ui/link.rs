@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use super::app::Effect;
 use super::browser::Browser;
-use super::client::{Client, ClientError, STILL_STARTING, connect_or_start};
+use super::client::{Client, ClientError, connect_or_start};
 use super::inbox::Sender;
 use super::terminal::Input;
 use crate::paths::Paths;
@@ -213,7 +213,7 @@ impl Worker {
                 Some(client)
             }
             Err(error) => {
-                self.tell(Input::NotRestarted(in_a_line(&error)));
+                self.tell(not_restarted(&error));
                 None
             }
         }
@@ -229,11 +229,12 @@ impl Worker {
     }
 }
 
-fn in_a_line(error: &LinkError) -> String {
+/// The window has only one line for the reason.
+fn not_restarted(error: &LinkError) -> Input {
     match error {
-        LinkError::Client(ClientError::DidNotStart(_)) => SEE_WHY.into(),
-        LinkError::Client(ClientError::StillStarting(_)) => STILL_STARTING.into(),
-        other => other.to_string(),
+        LinkError::Client(ClientError::StillStarting(_)) => Input::LateEngine,
+        LinkError::Client(ClientError::DidNotStart(_)) => Input::NotRestarted(SEE_WHY.into()),
+        other => Input::NotRestarted(other.to_string()),
     }
 }
 

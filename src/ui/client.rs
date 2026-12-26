@@ -20,7 +20,7 @@ use crate::engine::socket::is_mine;
 use crate::paths::{Paths, SocketTooLong};
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 
-/// How long the engine may take to start or to answer.
+/// How long the engine may take to answer, and a new one to show a first sign.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Longer than any stop takes, with time for a slow computer.
 pub const STOP_PATIENCE: Duration = LONGEST_STOP.saturating_add(PATIENCE);
@@ -67,7 +67,7 @@ pub enum ClientError {
 }
 
 /// It goes on, so the next try finds it.
-pub const STILL_STARTING: &str =
+const STILL_STARTING: &str =
     "The engine is still starting. The disk may be slow. Try again in a moment.";
 
 /// A connection that has been welcomed. Dropping it leaves the engine running.
@@ -326,6 +326,8 @@ async fn start_within(
     let log = Mark::now(&paths.log_dir);
     let mut end = Instant::now() + limits.stop;
     let mut engine: Option<Child> = None;
+    // How the last one ended that found another one.
+    let mut lost: Option<ExitStatus> = None;
     // The latest end, once an engine is starting.
     let mut last: Option<Instant> = None;
     loop {
@@ -338,7 +340,10 @@ async fn start_within(
             None => None,
         };
         let is_running = engine.is_some() && ended.is_none();
-        let is_starting = is_running || matches!(found, Found::Starting);
+        // After one that ended for nothing, a later one could do the same. So only
+        // the lock counts for it.
+        let is_first = is_running && lost.is_none();
+        let is_starting = is_first || matches!(found, Found::Starting);
         let now = Instant::now();
         if is_starting {
             let last = *last.get_or_insert(now + limits.start);
@@ -351,12 +356,12 @@ async fn start_within(
                 return Ok(Client { is_new, ..client });
             }
             _ if is_late && is_starting => return Err(still_starting(&log, paths)),
-            Found::Nobody => match ended {
+            Found::Nobody => match ended.or(lost) {
                 Some(status) if is_late || !status.success() => {
                     return Err(did_not_start(&log, paths, status));
                 }
                 // It doesn't hold the lock yet.
-                None if is_running => {}
+                _ if is_running => {}
                 // An engine that ended well had found another one, which has
                 // ended as well by now.
                 _ => {
@@ -364,6 +369,7 @@ async fn start_within(
                         end = now + limits.idle;
                         last = Some(now + limits.start);
                     }
+                    lost = ended;
                     engine = Some(start(program, paths, demo)?);
                 }
             },

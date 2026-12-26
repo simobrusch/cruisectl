@@ -139,6 +139,11 @@ fn keys_without_an_engine_do_nothing() {
     open.ui.key(ESC);
     assert!(open.ui.shows("NAVIGATION"));
     assert_eq!(open.ui.keys("r"), [Effect::RestartEngine]);
+
+    let mut open = Running::typing("$ ", SMALL);
+    open.ui.app.on_late_engine();
+    let late = "The engine wasn't ready in time. Press Esc and then r";
+    assert!(open.ui.shows(late), "{}", open.ui.text());
 }
 
 #[test]

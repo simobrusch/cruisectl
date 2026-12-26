@@ -58,6 +58,8 @@ pub enum Input {
     StartedEngine,
     /// The engine could not be restarted, and why, for the user.
     NotRestarted(String),
+    /// A restart led to an engine that isn't ready yet.
+    LateEngine,
     /// This address could not be opened.
     NoBrowser(String),
     /// The arrangement of the panes could not be kept, and why.
@@ -237,6 +239,7 @@ pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
         Input::NewEngine => app.on_new_engine(),
         Input::StartedEngine => app.on_started_engine(),
         Input::NotRestarted(why) => app.on_failed_restart(&why),
+        Input::LateEngine => app.on_late_engine(),
         Input::NoBrowser(address) => app.on_no_browser(&address),
         Input::NotKept(why) => app.on_not_kept(&why),
         Input::Broken(error) => return Err(error),

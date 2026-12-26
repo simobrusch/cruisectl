@@ -158,6 +158,10 @@ impl App {
                 let key = self.restart_key();
                 vec![Hint::new(key, "Restart the engine", Target::Restart)]
             }
+            (Engine::Late, _, _) => {
+                let key = self.restart_key();
+                vec![Hint::new(key, "Try again", Target::Restart)]
+            }
             (Engine::Connected, ..) if self.panes.open().is_some() => {
                 let pane = self.panes.open().into_iter();
                 pane.flat_map(|pane| self.pane_hints(pane)).collect()

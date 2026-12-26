@@ -337,6 +337,31 @@ async fn whoever_only_asks_for_an_engine_hears_that_it_is_still_starting() {
     assert_eq!(error, STILL_STARTING);
 }
 
+/// As if another program held the lock file: the engine can't take the lock, but
+/// needs a moment to find that out. Here too, the last one just runs at the end.
+#[tokio::test]
+async fn engines_that_run_only_for_a_moment_are_given_up() {
+    for pause in ["0.2", "0.05"] {
+        let temp = TempDir::new().expect("temp dir");
+        let program = program(&temp, &format!("sleep {pause}; exit 0"));
+        let limits = Limits {
+            stop: Duration::from_secs(60),
+            start: Duration::from_secs(60),
+            idle: Duration::from_millis(500),
+        };
+        let start = Instant::now();
+
+        let result = start_within(&program, &paths(&temp), false, limits).await;
+
+        assert_eq!(
+            result.expect_err("fails").to_string(),
+            "The engine did not start. It ended with exit status: 0 and logged nothing. Try again."
+        );
+        assert!(start.elapsed() < limits.start / 2);
+        assert!(starts(&temp) > 1);
+    }
+}
+
 #[tokio::test]
 async fn anything_but_a_welcome_is_no_answer() {
     let temp = TempDir::new().expect("temp dir");

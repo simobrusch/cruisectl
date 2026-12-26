@@ -170,10 +170,12 @@ fn an_engine_that_was_started_here_is_reported_as_started() {
 #[test]
 fn why_a_restart_failed_fits_into_a_line() {
     let log = || "The end of its log in /logs:\nmany\nlines".to_string();
-    let line = |error| in_a_line(&LinkError::Client(error));
+    let told = |error| not_restarted(&LinkError::Client(error));
 
-    assert_eq!(line(ClientError::DidNotStart(log())), SEE_WHY);
-    assert_eq!(line(ClientError::StillStarting(log())), STILL_STARTING);
+    let failed = told(ClientError::DidNotStart(log()));
+    assert!(matches!(failed, Input::NotRestarted(why) if why == SEE_WHY));
+    let late = told(ClientError::StillStarting(log()));
+    assert!(matches!(late, Input::LateEngine));
     let other = "The engine does not answer. Try again in a moment.";
-    assert_eq!(line(ClientError::NoAnswer), other);
+    assert!(matches!(told(ClientError::NoAnswer), Input::NotRestarted(why) if why == other));
 }
