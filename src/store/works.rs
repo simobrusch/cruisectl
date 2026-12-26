@@ -287,7 +287,8 @@ impl Store {
         Ok(lost)
     }
 
-    /// Deletes a work with its notes. Its steps stay, since nothing deletes those.
+    /// Deletes a work with its notes. Its steps stay, with the plan and the words of the
+    /// agent, since nothing deletes those.
     pub fn forget_work(&mut self, work: WorkId) -> Result<(), StoreError> {
         let id = work.0.to_string();
         let tx = self.conn.transaction()?;

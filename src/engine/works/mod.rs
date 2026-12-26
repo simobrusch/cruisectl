@@ -46,7 +46,7 @@ pub use self::shelf::WorkState;
 pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
 use crate::domain::review::Decision;
-use crate::domain::work::{Event, Hold, Open, WeakId, Wish, Work, WorkId};
+use crate::domain::work::{Event, Hold, LeftOver, Open, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};
 use crate::store::{Beside, Loaded, NoteKind, SavedWork, StoreError};
 
@@ -54,8 +54,14 @@ const LOADING: &str = "cruisectl is still loading. Try again in a moment.";
 const GONE: &str = "This work isn't there any more.";
 const ENDING: &str = "cruisectl is ending, so nothing was changed. Try again after the next start.";
 const NOT_OVER: &str = "This work isn't over. Drop it first.";
-const STILL_ENDS: &str = "Its last step may still run, so nothing was changed. Try again in a \
-    moment, or after the next start of the engine.";
+/// For an answer to what the user saw, if it is something else by now.
+pub const MOVED_ON: &str =
+    "This work has moved on since you looked, so nothing was changed. Look at it again.";
+const STILL_ENDS: &str =
+    "Its last step is still ending, so nothing was changed. Try again in a moment.";
+/// Once a work is over, only a start of the engine looks for the end of its step.
+const NO_END: &str = "Nobody can tell whether its last step has ended, so nothing was changed. The \
+    next start of the engine looks again: close cruisectl, run cruisectl stop, and open it.";
 const HAS_BEGUN: &str =
     "This work doesn't wait to begin any more, so it has no place in the queue.";
 const NO_REASON: &str = "Write why this is fine. Nothing was changed.";
@@ -283,9 +289,16 @@ impl Works {
         self.wish(id, Wish::HandBack(tree)).await
     }
 
-    /// Deletes all that is known about a work that is over, if it still is as the user saw
-    /// it at `seen`. It touches no folder, no branch and no pull request.
-    pub async fn forget(&self, id: WorkId, seen: Timestamp) -> Result<(), String> {
+    /// Takes a work that is over off the lists, if the user saw all that it leaves behind:
+    /// it still is as it was at `seen`, with this `left`. Its steps stay in the database. It
+    /// touches no folder, no branch and no pull request.
+    pub async fn forget(
+        &self,
+        id: WorkId,
+        seen: Timestamp,
+        left: Option<&LeftOver>,
+    ) -> Result<(), String> {
+        // Whoever closes the works waits until this is done.
         let _alone = self.hub.entrance.lock().await;
         self.check_loaded()?;
         if self.hub.closing.is_cancelled() {
@@ -298,12 +311,16 @@ impl Works {
         if !work.phase.is_over() {
             return Err(NOT_OVER.into());
         }
-        if work.since != seen {
-            return Err(NOTHING_CHANGED.into());
-        }
         // Without the work, nobody would know of the program in its folder.
-        if work.step.is_some() || state.is_busy {
+        if state.is_busy {
             return Err(STILL_ENDS.into());
+        }
+        if work.step.is_some() {
+            return Err(NO_END.into());
+        }
+        // The last step can end long after the work, which changes only what is left.
+        if work.since != seen || work.left_over().as_ref() != left {
+            return Err(MOVED_ON.into());
         }
         let book = &self.hub.outside.book;
         book.forget(id).await.map_err(|error| trouble(&error))?;

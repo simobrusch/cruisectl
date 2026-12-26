@@ -8,7 +8,7 @@ use super::{App, Effect, Engine, Note};
 use crate::domain::work::{
     HandOver, Hold, Need, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView,
 };
-use crate::domain::{Person, Snapshot};
+use crate::domain::{Person, Snapshot, Subject};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::command::{Cmd, ScreenId};
 use crate::ui::forms::answer;
@@ -31,8 +31,26 @@ const AT_WORK: &str = "The agent is at work. You can answer once it asks somethi
 const NOT_BEGUN: &str = "The agent hasn't begun yet. You can answer once it asks something.";
 /// The list has no room for all that an answer is about.
 const OPEN_FIRST: &str = "Open it with Enter first. There is all that you answer to.";
+/// The same for what a work has left behind.
+const OPEN_TO_FORGET: &str =
+    "Open it with Enter first. There is what it has left behind, and where.";
+const STILL_ENDS: &str = "Its last step is still ending. Try again in a moment.";
+const STILL_READS: &str = "Its page isn't there yet. Try again in a moment.";
+const GONE: &str = "This work isn't there any more.";
+const NOBODY_LOOKED: &str = "Nobody could look for its work folder. If there is one, it stays.";
+const SOMEWHERE: &str = "If it has a work folder, that stays. Its page says where.";
 const UNKNOWN_RESULT: &str =
     "The engine stopped before it answered about a work. Look at the work again.";
+
+/// What this window knows about where a work was.
+enum Place<'a> {
+    /// Only the list is open, which doesn't look for it.
+    List,
+    Loading,
+    /// The page couldn't be read.
+    Unread,
+    Page(&'a WorkPage),
+}
 
 /// A wish that the engine hasn't answered yet.
 pub(super) struct Asked {
@@ -117,22 +135,59 @@ impl App {
                 let (lines, wish) = ask_to_go_on(work, snapshot.github_me.as_ref());
                 Question::new(lines, Answer::Tell(Box::new(tell(wish))))
             }
+            _ if work.phase.is_over() => match self.ask_to_forget(work, snapshot) {
+                Ok(question) => question,
+                Err(why) => {
+                    self.messages.inform(why);
+                    return Some(Vec::new());
+                }
+            },
             _ => {
                 let story = clean(&snapshot.story_of_work(work));
-                let detail = self.detail.as_ref();
-                let page = detail.and_then(|detail| detail.looks().work(work.id));
-                let (lines, wish) = if work.phase.is_over() {
-                    (what_is_forgotten(work, &story, page), UserWish::Forget)
-                } else {
-                    let question = format!("Drop {story} in {}?", clean(&work.repo));
-                    let lines = [question].into_iter().chain(what_stays(work, page));
-                    (lines.collect(), UserWish::Drop)
-                };
-                Question::new(lines, Answer::Tell(Box::new(tell(wish))))
+                let question = format!("Drop {story} in {}?", clean(&work.repo));
+                let lines = [question].into_iter();
+                let lines = lines.chain(what_stays(work, &self.place_of(work)));
+                let wish = tell(UserWish::Drop);
+                Question::new(lines.collect(), Answer::Tell(Box::new(wish)))
             }
         };
         self.dialogs.push_front(Dialog::Question(question));
         Some(Vec::new())
+    }
+
+    /// The question whether to forget a work that is over, with all that nobody tells the
+    /// user afterwards. The error is why it has to wait.
+    fn ask_to_forget(&self, work: &WorkView, s: &Snapshot) -> Result<Question, &'static str> {
+        if work.step.is_some() {
+            return Err(STILL_ENDS);
+        }
+        let place = self.place_of(work);
+        match place {
+            Place::Loading => return Err(STILL_READS),
+            Place::List if work.left.is_some() => return Err(OPEN_TO_FORGET),
+            _ => {}
+        }
+        let lines = what_is_forgotten(work, &clean(&s.story_of_work(work)), &place);
+        let request = WorkRequest::Tell {
+            work: work.id,
+            seen: work.since,
+            what: UserWish::Forget {
+                left: work.left.clone(),
+            },
+        };
+        Ok(Question::new(lines, Answer::Tell(Box::new(request))))
+    }
+
+    fn place_of(&self, work: &WorkView) -> Place<'_> {
+        let Some(detail) = &self.detail else {
+            return Place::List;
+        };
+        let looks = detail.looks();
+        match looks.work(work.id) {
+            Some(page) => Place::Page(page),
+            None if looks.has_failed(&[Subject::Work(work.id)]) => Place::Unread,
+            None => Place::Loading,
+        }
     }
 
     /// What to say to a key for a work in the list of works, if there is none.
@@ -248,6 +303,40 @@ impl App {
                 form.shown = Shown::default();
             }
         }
+        self.follow_forgetting(&works);
+    }
+
+    /// The last step of a work can end behind the question whether to forget it, and leave
+    /// something that the question doesn't name. Then it is asked anew.
+    fn follow_forgetting(&mut self, works: &[WorkView]) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let mut changed = Vec::new();
+        for (index, dialog) in self.dialogs.iter().enumerate() {
+            let Dialog::Question(question) = dialog else {
+                continue;
+            };
+            let Some(id) = question.forgets() else {
+                continue;
+            };
+            let work = works.iter().find(|work| work.id == id);
+            let now = work.ok_or(GONE);
+            let now = now.and_then(|work| self.ask_to_forget(work, snapshot));
+            if !now.as_ref().is_ok_and(|now| now.is_same(question)) {
+                changed.push((index, now));
+            }
+        }
+        // From the end, so that the other places still count.
+        for (index, now) in changed.into_iter().rev() {
+            match now {
+                Ok(question) => self.dialogs[index] = Dialog::Question(question),
+                Err(why) => {
+                    self.dialogs.remove(index);
+                    self.messages.inform(why);
+                }
+            }
+        }
     }
 
     pub(super) fn lose_works(&mut self) {
@@ -281,7 +370,7 @@ fn ask_to_go_on(work: &WorkView, me: Option<&Person>) -> (Vec<String>, UserWish)
 }
 
 /// What happens to all that there is of a work if it is dropped.
-fn what_stays(work: &WorkView, page: Option<&WorkPage>) -> Vec<String> {
+fn what_stays(work: &WorkView, place: &Place<'_>) -> Vec<String> {
     if work.phase == Phase::Queued {
         return vec!["It hasn't begun yet.".into()];
     }
@@ -291,19 +380,32 @@ fn what_stays(work: &WorkView, page: Option<&WorkPage>) -> Vec<String> {
         lines.push(CUT_SHORT.into());
     }
     lines.extend(what_is_left(work));
-    lines.push(where_it_was(page));
+    lines.push(where_it_was(place));
     lines
 }
 
 /// The question whether to forget a work. Without it, nobody tells the user what it has
 /// left behind.
-fn what_is_forgotten(work: &WorkView, story: &str, page: Option<&WorkPage>) -> Vec<String> {
-    let mut lines = vec![
-        format!("Forget the work on {story} in {}?", clean(&work.repo)),
-        "cruisectl deletes what it knows about it. Its branch and what is on GitHub stay.".into(),
-        format!("The branch is {}.", clean(&work.branch)),
-        where_it_was(page),
-    ];
+fn what_is_forgotten(work: &WorkView, story: &str, place: &Place<'_>) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Forget the work on {story} in {}?",
+        clean(&work.repo)
+    )];
+    if work.has_begun {
+        lines.extend([
+            "cruisectl takes it off its lists and forgets how far it was. Its steps, with the \
+             plan and the words of the agent, stay in the database on this computer."
+                .into(),
+            "Its branch and what is on GitHub stay.".into(),
+            format!("The branch is {}.", clean(&work.branch)),
+            where_it_was(place),
+        ]);
+    } else {
+        lines.extend([
+            "cruisectl takes it off its lists.".into(),
+            "It never began, so there is no branch and no work folder of it.".into(),
+        ]);
+    }
     if let Some(left) = &work.left {
         lines.extend(what_is_left(work));
         if left.is_incomplete {
@@ -328,15 +430,15 @@ fn what_is_left(work: &WorkView) -> Vec<String> {
         .collect()
 }
 
-fn where_it_was(page: Option<&WorkPage>) -> String {
-    match page {
-        Some(page) if page.folder.is_none() && !page.is_folder_unread => {
-            "It has no work folder.".into()
-        }
-        page => match page.and_then(|page| page.folder.as_ref()) {
+fn where_it_was(place: &Place<'_>) -> String {
+    match place {
+        Place::Page(page) => match &page.folder {
             Some(folder) => format!("The work folder stays: {}", clean(folder)),
-            None => "The work folder stays.".into(),
+            None if page.is_folder_unread => NOBODY_LOOKED.into(),
+            None => "It has no work folder.".into(),
         },
+        Place::Unread => NOBODY_LOOKED.into(),
+        Place::List | Place::Loading => SOMEWHERE.into(),
     }
 }
 

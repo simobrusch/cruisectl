@@ -199,11 +199,11 @@ async fn the_user_forgets_a_work_only_as_they_saw_it() {
     let since = stage.work(id).since;
     let early = since - SignedDuration::from_secs(1);
 
-    let old = stage.works.forget(id, early).await;
+    let old = stage.works.forget(id, early, None).await;
 
     assert!(old.is_err());
     assert!(is_there(&stage, id));
-    assert_eq!(stage.works.forget(id, since).await, Ok(()));
+    assert_eq!(stage.works.forget(id, since, None).await, Ok(()));
     assert!(!is_there(&stage, id));
     assert_eq!(saved_count(&stage), 0);
 }

@@ -207,7 +207,7 @@ fn a_session_of_another_site_is_listed_with_it_and_belongs_to_no_story() {
     ui.keys("gs");
     assert!(!ui.shows("1 Overview"), "{}", ui.text());
 
-    let text = "No agent has worked on this story yet.";
+    let text = "No agent works on this story.";
     assert!(tab(s.clone(), story(151), "3").shows(text));
     let mut ui = Ui::showing(s);
     ui.size = (160, 50);

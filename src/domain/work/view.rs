@@ -38,6 +38,8 @@ pub struct WorkView {
     /// Why it does nothing although it could.
     pub trouble: Option<String>,
     pub last_run: Option<RunNotes>,
+    /// Whether anything was done for it, so that it can have a branch and a work folder.
+    pub has_begun: bool,
     /// What GitHub doesn't have of it. It is left behind if the work ends now.
     pub left: Option<LeftOver>,
 }
@@ -186,8 +188,12 @@ pub enum UserWish {
     Undo,
     SendBack(String),
     Drop,
-    /// Deletes all that is known about a work that is over.
-    Forget,
+    /// Takes a work that is over off the lists. The steps that it took stay saved.
+    Forget {
+        /// [`WorkView::left`] as the user saw it. Nobody tells them of anything else that
+        /// is left behind.
+        left: Option<LeftOver>,
+    },
 }
 
 impl UserWish {
@@ -200,7 +206,7 @@ impl UserWish {
             | Self::Decide { .. }
             | Self::Undo
             | Self::SendBack(_)
-            | Self::Forget => true,
+            | Self::Forget { .. } => true,
             Self::Pause | Self::TakeOver | Self::HandBack | Self::Drop => false,
         }
     }

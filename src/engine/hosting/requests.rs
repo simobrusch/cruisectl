@@ -13,7 +13,7 @@ use crate::domain::review::{Decision, Said};
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
 use crate::engine::text::missing;
-use crate::engine::works::NewWork;
+use crate::engine::works::{MOVED_ON, NewWork};
 use crate::git::branch_name;
 use crate::protocol::ActionOutcome;
 use crate::store::Beside;
@@ -22,8 +22,6 @@ const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothin
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Close the form and press s to see it again.";
 const OTHER_OFFER: &str = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s to see it again.";
-const OTHER_QUESTION: &str =
-    "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
 /// The programs that can do a step of a work without anybody beside them.
 const ABLE: [Program; 2] = [Program::Claude, Program::OpenCode];
@@ -47,7 +45,7 @@ impl Engine {
                     _ => Ok(()),
                 };
                 match may_act {
-                    _ if is_new => Err(OTHER_QUESTION.into()),
+                    _ if is_new => Err(MOVED_ON.into()),
                     Err(why) => Err(why.into()),
                     Ok(()) => host.pass_on(work, seen, what).await.map(nothing_to_say),
                 }
@@ -154,7 +152,9 @@ impl Host {
             UserWish::Undo => Wish::Undo,
             UserWish::SendBack(text) => Wish::SendBack(text),
             UserWish::Drop => Wish::Drop,
-            UserWish::Forget => return self.works.forget(work, seen).await,
+            UserWish::Forget { left } => {
+                return self.works.forget(work, seen, left.as_ref()).await;
+            }
         };
         self.works.wish(work, wish).await
     }
