@@ -11,12 +11,14 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
+use super::build::{self, Undo};
 use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
-use super::{build, commit, plan, test_run};
+use super::{commit, plan, test_run};
 use crate::agent::live::story_data;
 use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
 use crate::ai::Choice;
 use crate::clean::clean_lines;
+use crate::domain::weakened::SeenChange;
 use crate::domain::work::{Before, Facts, LoopRules, Open, PrState, Step, StepRecord};
 use crate::domain::{Evidence, Fingerprint, Gap, Sha, StoryDetails};
 use crate::ports::{GitHub, LoopDeed};
@@ -86,6 +88,8 @@ const FAILED_TESTS: &str = "- `failed_tests`: how the last run of the tests fail
     code, repair it there. If it isn't, for example since a program is missing or a server is \
     blocked, change nothing for it, and say in `cannot` what is missing. Only the user can \
     allow or install it.\n";
+const TO_UNDO: &str = "- `undo`: weakened checks that the user wants back: what happened to each, and \
+    the texts before and after, if there are any. The end of a long text is cut off.\n";
 const LEFT_OUT: &str = "- `left_out`: what is missing in `data`.\n";
 const HAS_CHANGED: &str = "The story has changed since you have read it last. Read it again, and \
     follow what it says now.";
@@ -115,19 +119,20 @@ pub(super) fn cannot(answer: &Value) -> Option<String> {
 }
 
 /// What the user wants, as far as this version can pass it on.
-#[derive(Default)]
 struct Wanted {
     orders: Vec<String>,
-    has_undo: bool,
+    undo: Undo,
 }
 
 impl Wanted {
-    fn of(told: &[Open]) -> Result<Self, Failure> {
-        let mut wanted = Self::default();
+    fn of(told: &[Open], seen: Option<&[SeenChange]>) -> Result<Self, Failure> {
+        let undo = Undo::of(told, seen);
+        let orders = Vec::new();
+        let mut wanted = Self { orders, undo };
         for open in told {
             match open {
                 Open::Wish { text, .. } => wanted.orders.push(text.clone()),
-                Open::Undo { .. } => wanted.has_undo = true,
+                Open::Undo { .. } => {}
                 Open::Check { .. }
                 | Open::Remark(_)
                 | Open::Finding(_)
@@ -196,7 +201,7 @@ impl Words {
         briefing: &mut Briefing,
         saved: &SavedWork,
         record: &StepRecord,
-        wanted: Wanted,
+        wanted: &Wanted,
         changed: Option<Timestamp>,
     ) -> Result<bool, Failure> {
         let (work, step) = (&saved.work, record.step);
@@ -229,9 +234,17 @@ impl Words {
             }
         }
         if !wanted.orders.is_empty() {
-            briefing.explain("orders", wanted.orders.into(), ORDERS);
+            briefing.explain("orders", wanted.orders.clone().into(), ORDERS);
         }
-        if wanted.has_undo {
+        let undo = &wanted.undo;
+        if undo.is_wanted {
+            if !undo.checks.is_empty() {
+                briefing.explain("undo", undo.checks.clone().into(), TO_UNDO);
+            }
+            if !undo.is_complete {
+                let what = "some of the checks that the user wants back";
+                briefing.left_out.push(what.into());
+            }
             let base = work.base.as_ref().map(|base| base.0.clone());
             briefing.add("base", base.into());
         }
@@ -312,7 +325,7 @@ impl Script for Words {
         if !matches!(step, Step::Plan | Step::Build | Step::Fix) {
             return not_yet();
         }
-        let wanted = Wanted::of(open)?;
+        let wanted = Wanted::of(open, saved.beside.weakened.as_deref())?;
         // Without a yes of the settings, nothing else is even read.
         let means = self.sources.means(saved).await?;
         let limits = limits_of(&means, saved)?;
@@ -320,7 +333,6 @@ impl Script for Words {
         let story = self.sources.story(saved).await?;
         let (told, has_changed) = self.told(saved, &story);
 
-        let has_undo = wanted.has_undo;
         let mut briefing = Briefing::new();
         briefing.add("story", story_data(&story));
         briefing.add_guide(guide);
@@ -331,11 +343,11 @@ impl Script for Words {
         };
         briefing.explain("test_command", means.test.clone().into(), words);
         let has_begun = self
-            .add_course(&mut briefing, saved, record, wanted, told.changed)
+            .add_course(&mut briefing, saved, record, &wanted, told.changed)
             .await?;
         let (mut task, shape) = match step {
             Step::Plan => (plan::task(), plan::shape()),
-            _ => (build::task(has_undo), build::shape()),
+            _ => (build::task(&wanted.undo), build::shape()),
         };
         if has_begun {
             task = format!("{HAS_BEGUN}\n\n{task}");

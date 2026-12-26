@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::ai::Program;
 use crate::domain::samples;
+use crate::domain::weakened::{ControlFile, Controls};
 
 /// The message of a commit for the story of the tests.
 fn plan() -> Plan {
@@ -749,6 +750,106 @@ async fn points_of_github_need_a_later_version() {
     let told = words.job(&saved, &record).await.expect("a job").job;
     assert!(told.instructions.contains("Put every check back"));
     assert_eq!(told.data["base"], "abc");
+}
+
+fn weak(id: &str, words: &str) -> WeakChange {
+    WeakChange::Check(Weakened {
+        id: WeakId(id.into()),
+        kind: WeakKind::TestGone,
+        path: "tests/pay.rs".into(),
+        line: Some(3),
+        was: "fn it_pays()".into(),
+        now: String::new(),
+        words: words.into(),
+    })
+}
+
+fn settings_of_checks(id: &str, more: usize) -> WeakChange {
+    WeakChange::Controls(Controls {
+        id: WeakId(id.into()),
+        files: vec![ControlFile {
+            path: "ci.yml".into(),
+            old_path: Some("old.yml".into()),
+            words: vec!["It runs less.".into(), "It has another name.".into()],
+            lines: Vec::new(),
+            hidden_old: 0,
+            hidden_new: 0,
+        }],
+        more,
+    })
+}
+
+/// The job of an agent that has to undo these, after an inspection has found `seen`.
+async fn undoes(seen: Option<Vec<WeakChange>>, ids: &[&str]) -> StepJob {
+    let words = words(&office(plan(), []).await.0);
+    let (mut saved, mut record) = failed_check();
+    let not_agreed = |change| SeenChange {
+        change,
+        agreed: None,
+    };
+    saved.beside.weakened = seen.map(|seen| seen.into_iter().map(not_agreed).collect());
+    let orders = ids.iter().zip(1..).map(|(id, number)| Open::Undo {
+        id: OrderId(number),
+        check: WeakId((*id).into()),
+    });
+    record.before.told = orders.collect();
+    words.job(&saved, &record).await.expect("a job").job
+}
+
+fn lacks_some(job: &StepJob) -> bool {
+    let left_out = job.data["left_out"].as_array().expect("a list");
+    left_out.contains(&json!("some of the checks that the user wants back"))
+}
+
+/// One that the user has accepted stays as it is.
+#[tokio::test(start_paused = true)]
+async fn an_agent_hears_which_checks_to_put_back() {
+    let seen = vec![
+        weak("w1", "The test it_pays is gone."),
+        weak("w2", "The test it_refunds is gone."),
+        settings_of_checks("w3", 0),
+    ];
+
+    let job = undoes(Some(seen), &["w1", "w3", "w1"]).await;
+
+    let expected = json!([
+        {
+            "file": "tests/pay.rs",
+            "line": 3,
+            "what": "The test it_pays is gone.",
+            "was": "fn it_pays()",
+            "now": "",
+        },
+        {
+            "file": "ci.yml",
+            "old_file": "old.yml",
+            "what": "It runs less. It has another name.",
+        },
+    ]);
+    assert_eq!(job.data["undo"], expected);
+    assert_eq!(job.data["base"], "abc");
+    assert!(!lacks_some(&job));
+    assert!(job.instructions.contains("Put each check in `undo` back"));
+    assert!(!job.instructions.contains("Put every check back"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn where_not_all_checks_are_known_the_agent_compares_all() {
+    let known = || weak("w1", "The test it_pays is gone.");
+    let names: Vec<String> = (0..101).map(|number| format!("w{number}")).collect();
+    let many = names.iter().map(|name| weak(name, "It is gone.")).collect();
+    let many_ids: Vec<&str> = names.iter().map(String::as_str).collect();
+    for (seen, ids, has_some) in [
+        (None, &["w1"][..], false),
+        (Some(vec![known()]), &["w1", "w2"], true),
+        (Some(vec![settings_of_checks("w1", 2)]), &["w1"], true),
+        (Some(many), &many_ids, true),
+    ] {
+        let job = undoes(seen, ids).await;
+        assert_eq!(job.data.get("undo").is_some(), has_some);
+        assert!(lacks_some(&job));
+        assert!(job.instructions.contains("Put every check back"));
+    }
 }
 
 fn words(stage: &Stage) -> Words {
