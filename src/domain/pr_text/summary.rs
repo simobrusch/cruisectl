@@ -15,6 +15,8 @@ pub struct SummaryFacts<'a> {
     pub commit: &'a Sha,
     pub tests: TestsRun,
     pub review: SecondReview,
+    /// The text of [`reviewed`](super::reviewed).
+    pub reviewed: Option<&'a str>,
     /// Whether nothing is left to do, as [`judge`](crate::domain::work::judge) means it.
     pub is_clean: bool,
     /// The agent's own words.
@@ -30,16 +32,27 @@ pub enum TestsRun {
     Unknown,
 }
 
-/// The points of the second agent stay on this computer. Only their number is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecondReview {
     NotYet,
-    Done {
-        found: usize,
-        fixed: usize,
-        rejected: usize,
-    },
+    Done(Count),
     Unknown,
+}
+
+/// The points of the second agent. Each is found, and one of the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
+    pub found: usize,
+    pub fixed: usize,
+    /// The second agent doesn't see them any more, and nobody says that they were fixed.
+    pub settled: usize,
+    /// By the agent that wrote the change, and the second one agrees.
+    pub rejected: usize,
+    /// The same, but the second agent doesn't agree, or hasn't answered yet.
+    pub disputed: usize,
+    /// By the person who started the agent.
+    pub dismissed: usize,
+    pub open: usize,
 }
 
 /// First what cruisectl knows, then the words of the agent below a heading of their own. They
@@ -57,7 +70,10 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
         points.push("cruisectl found nothing that is left to do.".into());
     }
     let points: String = points.iter().map(|point| format!("* {point}\n")).collect();
-    let text = format!("### Checked at commit {}\n\n{points}", span(&commit));
+    let mut text = format!("### Checked at commit {}\n\n{points}", span(&commit));
+    if let Some(reviewed) = facts.reviewed.filter(|text| !text.is_empty()) {
+        text += &format!("\n### What the reviewing agent says\n\n{reviewed}");
+    }
     match facts.said.and_then(|words| said(words, MOST_SAID)) {
         Some(words) => format!(
             "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"
@@ -66,56 +82,52 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
     }
 }
 
-/// How many points of the review nobody has fixed or rejected.
+/// How many points of the review nobody has settled.
 fn open(review: SecondReview) -> usize {
     match review {
-        SecondReview::Done {
-            found,
-            fixed,
-            rejected,
-        } => found.saturating_sub(fixed + rejected),
+        SecondReview::Done(count) => count.open + count.disputed,
         SecondReview::NotYet | SecondReview::Unknown => 0,
     }
 }
 
 fn reviewed(review: SecondReview) -> String {
-    let (found, fixed, rejected) = match review {
+    let count = match review {
         SecondReview::NotYet => return "No other agent has reviewed it yet.".into(),
         SecondReview::Unknown => {
             return "cruisectl doesn't know whether another agent has reviewed it.".into();
         }
-        SecondReview::Done { found: 0, .. } => {
+        SecondReview::Done(Count { found: 0, .. }) => {
             return "Another agent has reviewed it and found nothing to change.".into();
         }
-        SecondReview::Done {
-            found,
-            fixed,
-            rejected,
-        } => (found, fixed, rejected),
+        SecondReview::Done(count) => count,
     };
-    let were = |count: usize| if count == 1 { "was" } else { "were" };
-    let are = |count: usize| if count == 1 { "is" } else { "are" };
-    let open = open(review);
     let ends = [
-        (fixed, format!("{fixed} {} fixed", were(fixed))),
+        (count.fixed, "fixed"),
         (
-            rejected,
-            format!(
-                "{rejected} {} rejected by the agent that wrote the change",
-                were(rejected)
-            ),
+            count.settled,
+            "settled without a fix, as the reviewer says now",
         ),
-        (open, format!("{open} {} open", are(open))),
+        (
+            count.rejected,
+            "rejected by the agent that wrote the change, and the reviewer agrees",
+        ),
+        (count.dismissed, "rejected by the person who started it"),
+        (
+            count.disputed,
+            "rejected by the agent that wrote the change, but not settled with the reviewer",
+        ),
+        (count.open, "open"),
     ];
     let ends = ends.into_iter().filter(|(count, _)| *count > 0);
-    let ends: Vec<String> = ends.map(|(_, text)| text).collect();
-    let ends = match ends.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, others)) => format!("{}, and {last}", others.join(", ")),
-        None => String::new(),
-    };
-    let points = if found == 1 { "point" } else { "points" };
-    format!("Another agent has reviewed it and found {found} {points}: {ends}.")
+    let ends: Vec<String> = ends
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect();
+    let points = if count.found == 1 { "point" } else { "points" };
+    format!(
+        "Another agent has reviewed it and found {} {points}: {}.",
+        count.found,
+        ends.join("; ")
+    )
 }
 
 #[cfg(test)]
@@ -128,6 +140,7 @@ mod tests {
             commit: &commit,
             tests: TestsRun::Passed,
             review: SecondReview::NotYet,
+            reviewed: None,
             is_clean: false,
             said: None,
         };
@@ -148,17 +161,25 @@ mod tests {
 
     #[test]
     fn what_was_done_is_told() {
-        let review = SecondReview::Done {
+        let review = SecondReview::Done(Count {
             found: 4,
             fixed: 2,
             rejected: 1,
-        };
+            open: 1,
+            ..Count::default()
+        });
         let expected = "\
 ### Checked at commit `0123456`
 
 * cruisectl ran no tests, because it knows no command for them.
-* Another agent has reviewed it and found 4 points: 2 were fixed, 1 was rejected by the \
-agent that wrote the change, and 1 is open.
+* Another agent has reviewed it and found 4 points: 2 fixed; 1 rejected by the agent that \
+wrote the change, and the reviewer agrees; 1 open.
+
+### What the reviewing agent says
+
+It has checked:
+
+* `The form`
 
 ### What the agent says
 
@@ -169,6 +190,7 @@ Cards are checked by `@anna`.
         let text = with(|facts| {
             facts.tests = TestsRun::NoCommand;
             facts.review = review;
+            facts.reviewed = Some("It has checked:\n\n* `The form`\n");
             facts.is_clean = true;
             facts.said = Some("Cards are **checked** by @anna.");
         });
@@ -178,19 +200,28 @@ Cards are checked by `@anna`.
     /// Small points can stay open in a clean one.
     #[test]
     fn nothing_is_left_only_if_no_point_is_open() {
-        for (found, fixed, rejected, is_told) in [
-            (0, 0, 0, true),
-            (3, 2, 1, true),
-            (3, 2, 0, false),
-            (3, 0, 0, false),
+        let done = Count {
+            found: 3,
+            fixed: 1,
+            settled: 1,
+            dismissed: 1,
+            ..Count::default()
+        };
+        for (count, is_told) in [
+            (Count::default(), true),
+            (done, true),
+            (Count { open: 1, ..done }, false),
+            (
+                Count {
+                    disputed: 1,
+                    ..done
+                },
+                false,
+            ),
         ] {
             let text = with(|facts| {
                 facts.is_clean = true;
-                facts.review = SecondReview::Done {
-                    found,
-                    fixed,
-                    rejected,
-                };
+                facts.review = SecondReview::Done(count);
             });
             let nothing = "\n* cruisectl found nothing that is left to do.\n";
             assert_eq!(text.contains(nothing), is_told, "{text}");
@@ -214,32 +245,37 @@ Cards are checked by `@anna`.
     }
 
     #[test]
-    fn numbers_read_well() {
-        let of = |found, fixed, rejected| {
-            with(|facts| {
-                facts.review = SecondReview::Done {
-                    found,
-                    fixed,
-                    rejected,
-                }
-            })
+    fn who_has_rejected_a_point_is_told() {
+        let of = |change: fn(&mut Count)| {
+            let mut count = Count {
+                found: 1,
+                ..Count::default()
+            };
+            change(&mut count);
+            with(|facts| facts.review = SecondReview::Done(count))
         };
         for (text, expected) in [
-            (of(0, 0, 0), "reviewed it and found nothing to change.\n"),
-            (of(1, 1, 0), "found 1 point: 1 was fixed.\n"),
             (
-                of(3, 0, 3),
-                "found 3 points: 3 were rejected by the agent that wrote the change.\n",
+                of(|count| count.found = 0),
+                "reviewed it and found nothing to change.\n",
             ),
-            (of(3, 0, 0), "found 3 points: 3 are open.\n"),
+            (of(|count| count.fixed = 1), "found 1 point: 1 fixed.\n"),
             (
-                of(2, 1, 1),
-                "found 2 points: 1 was fixed, and 1 was rejected by the agent that wrote the change.\n",
+                of(|count| count.settled = 1),
+                "found 1 point: 1 settled without a fix, as the reviewer says now.\n",
             ),
-            // Never fewer open ones than none.
             (
-                of(1, 2, 2),
-                "found 1 point: 2 were fixed, and 2 were rejected by the agent that wrote the change.\n",
+                of(|count| count.dismissed = 1),
+                "found 1 point: 1 rejected by the person who started it.\n",
+            ),
+            (
+                of(|count| count.disputed = 1),
+                "found 1 point: 1 rejected by the agent that wrote the change, but not settled \
+                 with the reviewer.\n",
+            ),
+            (
+                of(|count| (count.found, count.open) = (3, 3)),
+                "found 3 points: 3 open.\n",
             ),
         ] {
             assert!(text.contains(expected), "{text}");
@@ -271,6 +307,7 @@ Cards are checked by `@anna`.
             commit: &commit,
             tests: TestsRun::Passed,
             review: SecondReview::NotYet,
+            reviewed: None,
             is_clean: false,
             said: None,
         };

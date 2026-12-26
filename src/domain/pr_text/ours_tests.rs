@@ -188,6 +188,7 @@ fn the_longest_text_fits() {
         commit: &commit,
         tests: TestsRun::Passed,
         review: SecondReview::NotYet,
+        reviewed: None,
         is_clean: true,
         said: Some(&words),
     };

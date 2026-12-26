@@ -23,6 +23,7 @@ mod confidential;
 mod ours;
 mod part;
 mod quiet;
+mod reviewed;
 mod said;
 mod summary;
 mod template;
@@ -31,7 +32,8 @@ mod title;
 pub use accepted::accepted;
 pub use ours::{PartFacts, our_part};
 pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
-pub use summary::{SecondReview, SummaryFacts, TestsRun, summary};
+pub use reviewed::{Reviewed, reviewed};
+pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
 pub use template::{
     Filled, Filling, Section, Template, TemplateAt, choose_template, fill, find_template, headings,
 };
