@@ -205,7 +205,7 @@ impl App {
         }
         match outcome {
             ActionOutcome::Done(text) => {
-                self.drop_form(id);
+                self.finish_told(id);
                 if !text.is_empty() {
                     self.messages.inform(&text);
                 }
@@ -220,6 +220,18 @@ impl App {
                 self.messages.fail(UNKNOWN_RESULT);
             }
         }
+    }
+
+    /// The engine has it. A form that still has something to ask stays.
+    fn finish_told(&mut self, id: u64) {
+        let its = self.form().filter(|form| form.waits_for == Some(id));
+        if let Some(form) = its
+            && form.form.on_told()
+        {
+            form.waits_for = None;
+            return self.follow_works();
+        }
+        self.drop_form(id);
     }
 
     /// Its text was not taken. If that is because the work asks something else by now, the
@@ -265,7 +277,7 @@ fn page_to_settle(work: &WorkView, snapshot: &Snapshot) -> Option<Box<dyn Form>>
     let is_here = snapshot.is_same_site(work.account.as_ref());
     let mut stories = snapshot.stories.iter().filter(|_| is_here);
     let story = stories.find(|story| story.key == work.story);
-    let criteria = story.map_or(&[][..], |story| &story.criteria);
+    let criteria = story.map(|story| &story.criteria[..]);
     settle::open(work, &clean(&snapshot.story_of_work(work)), criteria)
 }
 

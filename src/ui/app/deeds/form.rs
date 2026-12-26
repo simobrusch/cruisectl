@@ -143,6 +143,13 @@ impl OpenForm {
         step(self.form.as_mut())
     }
 
+    /// What it asks now has to be on the screen before the next key.
+    pub fn follow_question(&mut self) {
+        if self.form.asks_anew() {
+            self.shown = Shown::default();
+        }
+    }
+
     pub fn on_choice(&mut self, id: &str, is_double: bool) -> FormStep {
         self.step(|form| form.on_choice(id, is_double))
     }

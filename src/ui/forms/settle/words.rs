@@ -3,6 +3,7 @@
 //! Only our own sentences stand without a bar. All that comes from a repo or from an agent
 //! has one, or it could pass for a sentence of ours that asks for a yes.
 
+use crate::clean::clean_code;
 use crate::domain::BAR;
 use crate::domain::proof::CriterionId;
 use crate::domain::review::{
@@ -73,26 +74,35 @@ fn quoted(text: &str) -> Vec<Text> {
 }
 
 fn code(text: &str) -> Vec<Text> {
-    text.lines().map(|line| Text::Code(clean(line))).collect()
+    let text = clean_code(text);
+    text.lines().map(|line| Text::Code(line.into())).collect()
 }
 
 /// `folder` is the work folder, if it is known.
 pub fn of_change(change: &WeakChange, folder: Option<&str>) -> Vec<Text> {
-    match change {
+    let mut texts = match change {
         WeakChange::Check(weak) => of_check(weak),
-        WeakChange::Controls(controls) => of_files(controls, folder),
+        WeakChange::Controls(controls) => of_files(controls),
+    };
+    if !change.is_whole() {
+        let place = folder.map_or(".".into(), |folder| format!(": {}", clean_code(folder)));
+        let text = format!(
+            "Not all of it is shown here, but a yes counts for all of it. Look at the changes in \
+             the work folder first{place}"
+        );
+        texts.extend([Text::Gap, ours(text)]);
     }
+    texts
 }
 
 fn of_check(weak: &Weakened) -> Vec<Text> {
     let place = match weak.line {
-        // What is gone has the line that it had before.
-        Some(line) if weak.now.trim().is_empty() => format!("It was at line {line} of this file:"),
+        Some(line) if weak.is_old_line => format!("It was at line {line} of this file:"),
         Some(line) => format!("At line {line} of this file:"),
         None => "In this file:".into(),
     };
-    let mut texts = quoted(&weak.words);
-    texts.extend([Text::Gap, ours(place), Text::Code(clean(&weak.path))]);
+    let mut texts = quoted(&clean_code(&weak.words));
+    texts.extend([Text::Gap, ours(place), Text::Code(clean_code(&weak.path))]);
     for (when, text) in [("Before:", &weak.was), ("After:", &weak.now)] {
         if !text.trim().is_empty() {
             texts.extend([Text::Gap, ours(when)]);
@@ -102,18 +112,16 @@ fn of_check(weak: &Weakened) -> Vec<Text> {
     texts
 }
 
-fn of_files(controls: &Controls, folder: Option<&str>) -> Vec<Text> {
+fn of_files(controls: &Controls) -> Vec<Text> {
     let all = controls.files.len() + controls.more;
     let start = match all {
         1 => "This file decides what is checked, and it has changed.".into(),
         all => format!("These {all} files decide what is checked, and they have changed."),
     };
     let mut texts = vec![ours(start)];
-    let mut is_whole = controls.more == 0;
     for file in &controls.files {
         texts.push(Text::Gap);
         texts.extend(of_file(file));
-        is_whole &= file.hidden_old + file.hidden_new == 0;
     }
     if controls.more > 0 {
         let more = count(
@@ -123,20 +131,16 @@ fn of_files(controls: &Controls, folder: Option<&str>) -> Vec<Text> {
         );
         texts.extend([Text::Gap, ours(more)]);
     }
-    if !is_whole {
-        let place = folder.map_or(String::new(), |folder| format!(": {}", clean(folder)));
-        let text = format!(
-            "A yes counts for what isn't shown too. Look at it in the work folder first{place}"
-        );
-        texts.extend([Text::Gap, ours(text)]);
-    }
     texts
 }
 
 fn of_file(file: &ControlFile) -> Vec<Text> {
-    let mut texts = vec![Text::Code(clean(&file.path))];
+    let mut texts = vec![Text::Code(clean_code(&file.path))];
     if let Some(old) = &file.old_path {
-        texts.extend([ours("Before, it was this file:"), Text::Code(clean(old))]);
+        texts.extend([
+            ours("Before, it was this file:"),
+            Text::Code(clean_code(old)),
+        ]);
     }
     texts.extend(file.words.iter().map(|words| ours(clean(words))));
     for line in &file.lines {
@@ -162,10 +166,10 @@ fn of_file(file: &ControlFile) -> Vec<Text> {
 
 fn joined(parts: &[LinePart]) -> String {
     let part = |part: &LinePart| match part.skipped {
-        0 => clean(&part.text),
+        0 => clean_code(&part.text),
         skipped => {
             let left_out = count(skipped, "character", "characters");
-            format!(" [{left_out}] {}", clean(&part.text))
+            format!(" [{left_out}] {}", clean_code(&part.text))
         }
     };
     parts.iter().map(part).collect()
@@ -183,12 +187,12 @@ pub fn last_words(writer: &str, words: &str) -> Vec<Text> {
         .collect()
 }
 
-/// `criteria` are those of the story as it is now.
+/// `criteria` are those of the story as it is now, if it is loaded.
 pub fn of_point(
     asked: &AskedPoint,
     dispute: &Dispute,
     agents: &Agents,
-    criteria: &[String],
+    criteria: Option<&[String]>,
 ) -> Vec<Text> {
     let mut texts = match &asked.finding {
         Some(finding) => of_finding(asked, finding, agents, criteria),
@@ -217,7 +221,7 @@ fn of_finding(
     asked: &AskedPoint,
     finding: &AiFinding,
     agents: &Agents,
-    criteria: &[String],
+    criteria: Option<&[String]>,
 ) -> Vec<Text> {
     let reviewer = agents.reviewer();
     let start = match (&asked.point, finding.weight) {
@@ -243,19 +247,22 @@ fn of_finding(
         texts.extend(of_place(place));
     }
     if let Some(criterion) = &finding.criterion {
-        let mut criteria = criteria.iter();
-        let text = criteria.find(|text| CriterionId::of(text) == *criterion);
+        let is_it = |text: &&String| CriterionId::of(text) == *criterion;
         texts.push(Text::Gap);
-        match text {
-            Some(text) => {
+        match criteria.map(|criteria| criteria.iter().find(is_it)) {
+            Some(Some(text)) => {
                 texts.push(ours(
                     "Because of it, this criterion of the story isn't met:",
                 ));
                 texts.extend(quoted(text));
             }
-            None => texts.push(ours(
+            Some(None) => texts.push(ours(
                 "Because of it, a criterion of the story isn't met. cruisectl can't find that \
                  one in the story any more.",
+            )),
+            None => texts.push(ours(
+                "Because of it, a criterion of the story isn't met. The story isn't loaded here, \
+                 so cruisectl can't show which one.",
             )),
         }
     }
@@ -273,7 +280,7 @@ fn of_place(place: &Place) -> Vec<Text> {
         Found::NoLine => Some("The file has no such line."),
         Found::Unread => Some("cruisectl couldn't look into this file."),
     };
-    let mut texts = vec![ours(start), Text::Code(clean(&place.path))];
+    let mut texts = vec![ours(start), Text::Code(clean_code(&place.path))];
     texts.extend(doubt.map(ours));
     texts
 }

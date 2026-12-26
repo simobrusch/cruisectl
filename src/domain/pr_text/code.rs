@@ -37,6 +37,11 @@ pub(super) fn span(text: &str) -> String {
     format!("{ticks}{space}{text}{space}{ticks}")
 }
 
+/// Whether all of a reason can be read in the pull request.
+pub fn fits_as_reason(text: &str) -> bool {
+    line(text.trim()).chars().count() <= MAX_SHOWN
+}
+
 /// These lines as the block of a difference.
 pub(super) fn block(lines: &[String]) -> String {
     fenced("diff", lines)

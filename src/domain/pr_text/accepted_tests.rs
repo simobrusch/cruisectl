@@ -1,5 +1,6 @@
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
+use super::super::code::fits_as_reason;
 use super::*;
 use crate::domain::fixtures::at;
 use crate::domain::weakened::{
@@ -395,5 +396,31 @@ fn no_words_from_a_repo_close_an_issue() {
         let text = self::text(&[agreed(WeakChange::Check(weak), text)]);
         assert!(text.contains(&format!("`{expected}`")), "{text}");
         assert!(text.contains(&format!("\n- {expected}\n")), "{text}");
+    }
+}
+
+/// The page takes no reason that is longer than what others can read here.
+#[test]
+fn a_reason_that_fits_is_shown_whole() {
+    let text = |reason: &str| {
+        let agreed = Some(Agreed {
+            reason: reason.into(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+        });
+        let change = WeakChange::Controls(Controls {
+            id: WeakId("w1".into()),
+            files: vec![file("ci.yml")],
+            more: 0,
+        });
+        accepted(Some(&[SeenChange { change, agreed }])).expect("a text")
+    };
+    let long = "a".repeat(300);
+    assert!(fits_as_reason(&format!(" {long} ")));
+    assert!(text(&long).contains(&format!("`{long}`")));
+    // A text that would close an issue gets a space, and then it doesn't fit.
+    let closing = format!("{} Fixes #12", "a".repeat(290));
+    for longer in [format!("{long}a"), closing] {
+        assert!(!fits_as_reason(&longer));
+        assert!(text(&longer).contains('…'));
     }
 }

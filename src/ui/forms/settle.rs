@@ -15,7 +15,7 @@ use self::words::{Agents, Text, last_words, of_change, of_point};
 use super::start::page::{Page, hint};
 use super::text::draw_text;
 use super::{Form, FormStep};
-use crate::domain::review::LONGEST_WORDS;
+use crate::domain::pr_text::fits_as_reason;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{
     AskedPoint, Dispute, Hold, Need, Open, ToSettle, Unsettled, UserWish, WeakId, WorkId, WorkPage,
@@ -34,15 +34,22 @@ const ROWS_OF_REASON: u16 = 4;
 const FIXED_ROWS: u16 = 4;
 const PUBLIC: &str = "Others can read your reason in the pull request.";
 
+const NOT_ALL: &str = "Not all of it is shown here. Your yes counts for the rest too.";
+
 const NOT_HERE: &str = "Wait until all of it is here.";
 const NOT_READ: &str = "Read it to the end first.";
 const EMPTY: &str = "Write why this is fine.";
-const TOO_LONG: &str = "A reason has at most 2,000 characters. Make it shorter.";
+const TOO_LONG: &str = "The pull request shows at most 300 characters of it. Make it shorter.";
 const HAS_REASON: &str = "Your reason is for this one. Send it or delete it first.";
-const LOST: &str = "Nobody knows any more what it was. Restart cruisectl, so that it looks again.";
+const LOST: &str = "Nobody knows what it was. Run cruisectl stop, then start cruisectl again.";
 const NO_WORDS: &str = "No agent can fix what nobody can read. Leave it for a reason.";
 const OTHER: &str = "The question is another one now.";
+const AGAIN: &str = "This is asked again.";
+const CHANGED: &str = "Something else is shown now. Read it before you send your reason.";
+/// They stay while the user types, who may not look up at once.
+const NEWS: [&str; 3] = [OTHER, AGAIN, CHANGED];
 const SETTLED: &str = "This isn't asked any more, so there is nothing left to answer.";
+const OTHERS_LEFT: &str = "This one isn't asked any more. Close the page to answer the others.";
 const SETTLED_WITH_REASON: &str =
     "This isn't asked any more. Ctrl+e opens your reason in an editor, to copy it.";
 
@@ -63,8 +70,15 @@ enum Stage {
     Reason,
     /// The user has to say yes before an agent starts.
     Sure,
-    /// Nobody asks this any more.
-    Over,
+}
+
+/// An answer that is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// About the point in front.
+    One,
+    /// It settles all of them.
+    All,
 }
 
 /// What is known about the point in front of the user.
@@ -80,7 +94,8 @@ struct SettleForm {
     work: WorkId,
     /// Its name, which is safe to show.
     story: String,
-    criteria: Vec<String>,
+    /// Those of the story, if it is loaded.
+    criteria: Option<Vec<String>>,
     /// The program that wrote the code, and what it said last.
     writer: Option<String>,
     said: String,
@@ -89,7 +104,11 @@ struct SettleForm {
     /// All that the question names. Never empty.
     points: Vec<Point>,
     current: usize,
+    /// Those that were answered here. A piece of news can still be from before that.
+    answered: Vec<Point>,
     stage: Stage,
+    /// Nobody asks this any more.
+    is_over: bool,
     asked: Option<ToSettle>,
     folder: Option<String>,
     /// What there is to read about the current point.
@@ -101,17 +120,19 @@ struct SettleForm {
     room: Cell<usize>,
     /// Whether its end was on the screen.
     is_read: Cell<bool>,
-    /// Whether [`Stage::Sure`] was on the screen. A key before that was no answer to it.
-    is_asked: Cell<bool>,
+    /// The user has to see it before their next key.
+    is_new: bool,
     reason: Area,
     problem: Option<&'static str>,
-    /// An answer is on its way, so the work changes because of that.
-    is_sent: bool,
+    /// While an answer is on its way, the work changes because of that.
+    sent: Option<Sent>,
+    /// The work can still change because of the last answer.
+    is_answered: bool,
 }
 
-/// `story` is its name, and it is safe to show. `criteria` are those of the story. `None` if
-/// the work asks nothing like this.
-pub fn open(work: &WorkView, story: &str, criteria: &[String]) -> Option<Box<dyn Form>> {
+/// `story` is its name, and it is safe to show. `criteria` are those of the story, if it is
+/// loaded. `None` if the work asks nothing like this.
+pub fn open(work: &WorkView, story: &str, criteria: Option<&[String]>) -> Option<Box<dyn Form>> {
     let points = points(work);
     if points.is_empty() {
         return None;
@@ -119,13 +140,15 @@ pub fn open(work: &WorkView, story: &str, criteria: &[String]) -> Option<Box<dyn
     let mut form = SettleForm {
         work: work.id,
         story: story.into(),
-        criteria: criteria.into(),
+        criteria: criteria.map(Into::into),
         writer: None,
         said: String::new(),
         seen: work.since,
         points,
         current: 0,
+        answered: Vec::new(),
         stage: Stage::Read,
+        is_over: false,
         asked: None,
         folder: None,
         texts: Vec::new(),
@@ -133,10 +156,11 @@ pub fn open(work: &WorkView, story: &str, criteria: &[String]) -> Option<Box<dyn
         last_top: Cell::default(),
         room: Cell::new(1),
         is_read: Cell::default(),
-        is_asked: Cell::default(),
+        is_new: false,
         reason: Area::new(String::new()),
         problem: None,
-        is_sent: false,
+        sent: None,
+        is_answered: false,
     };
     form.take(work);
     Some(Box::new(form))
@@ -211,7 +235,7 @@ impl SettleForm {
                     writer: self.writer.clone(),
                     reviewer: dispute.by.clone(),
                 };
-                of_point(point, dispute, &agents, &self.criteria)
+                of_point(point, dispute, &agents, self.criteria.as_deref())
             }
         }
     }
@@ -222,45 +246,72 @@ impl SettleForm {
         if texts == self.texts {
             return;
         }
+        if !self.texts.is_empty() && self.is_typing() {
+            self.problem = Some(CHANGED);
+        }
         self.texts = texts;
         self.start_anew();
     }
 
+    /// Who types goes on typing. Their letters must never become keys.
     fn start_anew(&mut self) {
         self.top.set(0);
         self.is_read.set(false);
-        if self.stage != Stage::Over {
+        self.ask_no_more();
+    }
+
+    fn ask_no_more(&mut self) {
+        if self.stage == Stage::Sure {
             self.stage = Stage::Read;
         }
+        self.is_new = true;
     }
 
     fn has_reason(&self) -> bool {
         !self.reason.text().trim().is_empty()
     }
 
-    /// The work asks something else by now, or nothing.
-    fn renew(&mut self, work: Option<&WorkView>) {
-        let points = work.map(points).unwrap_or_default();
-        let same = points.iter().position(|point| point == self.point());
-        let work = work.filter(|_| same.is_some() || !points.is_empty() && !self.has_reason());
-        let Some(work) = work else {
-            // A reason must never go to something that it wasn't written for.
-            self.stage = Stage::Over;
-            self.texts = Vec::new();
-            self.problem = Some(if self.has_reason() {
-                SETTLED_WITH_REASON
-            } else {
-                SETTLED
-            });
-            return;
+    fn is_typing(&self) -> bool {
+        self.stage == Stage::Reason || self.has_reason()
+    }
+
+    /// The work asks something else by now, and the user goes on with the point at `at`.
+    fn go_on(&mut self, work: &WorkView, points: Vec<Point>, at: usize) {
+        let is_known = self.is_answered && points == self.points;
+        self.problem = match (self.is_over, is_known) {
+            (true, _) => Some(AGAIN),
+            (_, true) => None,
+            _ => Some(OTHER),
         };
+        if work.since != self.seen {
+            self.answered.clear();
+        }
+        self.is_answered = false;
+        self.is_over = false;
+        let is_same = points[at] == *self.point();
         self.points = points;
-        self.current = same.unwrap_or(0);
-        self.stage = Stage::Read;
+        self.current = at;
         self.take(work);
-        self.texts = self.all_texts();
+        let texts = self.all_texts();
+        if is_same && texts == self.texts {
+            // It was read already, but a yes was for all that was asked before.
+            self.ask_no_more();
+        } else {
+            self.texts = texts;
+            self.start_anew();
+        }
+    }
+
+    /// A reason must never go to something that it wasn't written for.
+    fn end(&mut self, has_others: bool) {
+        self.is_over = true;
+        self.texts = Vec::new();
         self.start_anew();
-        self.problem = Some(OTHER);
+        self.problem = Some(match (self.has_reason(), has_others) {
+            (true, _) => SETTLED_WITH_REASON,
+            (_, true) => OTHERS_LEFT,
+            _ => SETTLED,
+        });
     }
 
     fn move_to(&mut self, next: Option<usize>) {
@@ -276,20 +327,26 @@ impl SettleForm {
         self.start_anew();
     }
 
-    fn begin_reason(&mut self) {
-        self.problem = match self.known() {
+    /// Why nobody can say yet that it is fine.
+    fn why_not_fine(&self) -> Option<&'static str> {
+        match self.known() {
             Known::NotYet => Some(NOT_HERE),
             Known::Lost => Some(LOST),
             _ if !self.is_read.get() => Some(NOT_READ),
-            _ => {
-                self.stage = Stage::Reason;
-                None
-            }
-        };
+            _ => None,
+        }
+    }
+
+    fn begin_reason(&mut self) {
+        self.problem = self.why_not_fine();
+        if self.problem.is_none() {
+            self.stage = Stage::Reason;
+        }
     }
 
     fn ask_if_sure(&mut self) {
         self.problem = match self.known() {
+            _ if self.has_reason() => Some(HAS_REASON),
             Known::NotYet => Some(NOT_HERE),
             Known::Lost | Known::Change(_) if self.has_lost() => Some(LOST),
             Known::Dispute(point, _)
@@ -299,7 +356,7 @@ impl SettleForm {
             }
             _ => {
                 self.stage = Stage::Sure;
-                self.is_asked.set(false);
+                self.is_new = true;
                 None
             }
         };
@@ -318,7 +375,10 @@ impl SettleForm {
     }
 
     fn tell(&mut self, what: UserWish) -> FormStep {
-        self.is_sent = true;
+        self.sent = Some(match what {
+            UserWish::Undo => Sent::All,
+            _ => Sent::One,
+        });
         FormStep::Tell(Box::new(WorkRequest::Tell {
             work: self.work,
             seen: self.seen,
@@ -340,9 +400,11 @@ impl SettleForm {
 
     fn send_reason(&mut self) -> FormStep {
         let reason = self.reason.text().trim().to_owned();
-        self.problem = if !clean(&reason).contains(char::is_alphanumeric) {
+        self.problem = if let Some(why) = self.why_not_fine() {
+            Some(why)
+        } else if !clean(&reason).contains(char::is_alphanumeric) {
             Some(EMPTY)
-        } else if reason.chars().count() > LONGEST_WORDS {
+        } else if !fits_as_reason(&reason) {
             Some(TOO_LONG)
         } else {
             return self.tell(match self.point() {
@@ -382,9 +444,13 @@ impl SettleForm {
         let above = (top > 0).then(|| hint("PgUp", "Up", KeyCode::PageUp));
         let (accept, refuse) = match self.point() {
             Point::Check(_) => ("Accept", "Undo"),
-            Point::Dispute(_) => ("Leave it", "Have it fixed"),
+            Point::Dispute(_) => ("Leave it", "Fix"),
         };
         let hints = match self.stage {
+            _ if self.is_over => vec![
+                self.has_reason().then(|| ctrl("Ctrl+e", "Editor", 'e')),
+                Some(hint("Esc", "Close", KeyCode::Esc)),
+            ],
             Stage::Read => vec![
                 Some(letter("a", accept, 'a')),
                 Some(letter("x", refuse, 'x')),
@@ -402,10 +468,6 @@ impl SettleForm {
                 Some(hint("Esc", "Back", KeyCode::Esc)),
             ],
             Stage::Sure => vec![Some(letter("y", "Yes", 'y')), Some(letter("n", "No", 'n'))],
-            Stage::Over => vec![
-                self.has_reason().then(|| ctrl("Ctrl+e", "Editor", 'e')),
-                Some(hint("Esc", "Close", KeyCode::Esc)),
-            ],
         };
         hints.into_iter().flatten().collect()
     }
@@ -470,9 +532,15 @@ impl SettleForm {
 
 impl Form for SettleForm {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
-        let for_reason = match self.stage {
-            Stage::Reason => ROWS_OF_REASON + 2,
-            _ => 0,
+        let is_writing = self.stage == Stage::Reason && !self.is_over;
+        let is_whole = !matches!(self.known(), Known::Change(change) if !change.is_whole());
+        let mut said = vec![Line::styled(PUBLIC, view.theme.warning())];
+        said.extend((!is_whole).then(|| Line::styled(NOT_ALL, view.theme.warning())));
+        let rows_said = u16::from(!is_whole) + 1;
+        let for_reason = if is_writing {
+            ROWS_OF_REASON + 1 + rows_said
+        } else {
+            0
         };
         // The hints name what can be scrolled, so the rows have to be known before.
         let visible = self.visible(Rect {
@@ -486,43 +554,53 @@ impl Form for SettleForm {
             hints: &self.hints(),
         };
         let inside = page.draw(frame, area, view);
-        self.is_asked.set(self.stage == Stage::Sure);
         let rows = [Constraint::Fill(1), Constraint::Length(for_reason)];
         let [text, below] = Layout::vertical(rows).areas(inside);
         for (row, line) in visible.into_iter().zip(text.rows()) {
             frame.render_widget(Line::raw(row), line);
         }
-        if self.stage == Stage::Reason {
+        if is_writing {
             let rows = [
                 Constraint::Length(1),
-                Constraint::Length(1),
+                Constraint::Length(rows_said),
                 Constraint::Fill(1),
             ];
-            let [_, public, reason] = Layout::vertical(rows).areas(below);
-            frame.render_widget(Line::styled(PUBLIC, view.theme.warning()), public);
+            let [_, above, reason] = Layout::vertical(rows).areas(below);
+            frame.render_widget(ratatui::text::Text::from(said), above);
             draw_text(frame, reason, &self.reason, "Say why this is fine.", view);
         }
     }
 
     fn on_key(&mut self, key: KeyEvent) -> FormStep {
         // The app lets no key through while an answer is on its way.
-        self.is_sent = false;
+        self.sent = None;
         let is_editor = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('e');
-        self.problem = self.problem.filter(|_| self.stage == Stage::Over);
+        let is_news = |problem: &&str| NEWS.contains(problem) && self.stage == Stage::Reason;
+        self.problem = self
+            .problem
+            .filter(|problem| self.is_over || is_news(problem));
         match self.stage {
-            Stage::Reason | Stage::Over if is_editor => FormStep::Edit(self.reason.text().into()),
+            Stage::Reason if is_editor => FormStep::Edit(self.reason.text().into()),
+            _ if self.is_over && is_editor => FormStep::Edit(self.reason.text().into()),
+            _ if self.is_over && key.code == KeyCode::Esc => FormStep::Close,
+            _ if self.is_over => FormStep::Stay,
             Stage::Reason => self.on_reason_key(key),
-            Stage::Over if key.code == KeyCode::Esc => FormStep::Close,
             _ if !key.modifiers.is_empty() => FormStep::Stay,
             Stage::Read => self.on_read_key(key.code),
-            Stage::Sure if !self.is_asked.get() => FormStep::Stay,
             Stage::Sure if key.code == KeyCode::Char('y') => self.send_back(),
             Stage::Sure => {
                 self.stage = Stage::Read;
                 FormStep::Stay
             }
-            Stage::Over => FormStep::Stay,
         }
+    }
+
+    fn is_answer(&self, key: KeyEvent) -> bool {
+        self.stage == Stage::Sure && key.code == KeyCode::Char('y')
+    }
+
+    fn asks_anew(&mut self) -> bool {
+        std::mem::take(&mut self.is_new)
     }
 
     fn on_point(&mut self, text: &str, _: usize, column: usize) {
@@ -532,9 +610,8 @@ impl Form for SettleForm {
     }
 
     fn on_paste(&mut self, text: &str) {
-        if self.stage == Stage::Reason {
+        if self.stage == Stage::Reason && !self.is_over {
             self.reason.insert(text);
-            self.problem = None;
         }
     }
 
@@ -552,8 +629,11 @@ impl Form for SettleForm {
                 to_settle, folder, ..
             } = &**page;
             self.asked.clone_from(to_settle);
-            self.folder.clone_from(folder);
-            if self.stage != Stage::Over {
+            // A disk that was slow for once has moved no folder.
+            if folder.is_some() {
+                self.folder.clone_from(folder);
+            }
+            if !self.is_over {
                 self.refresh();
             }
         }
@@ -564,22 +644,49 @@ impl Form for SettleForm {
     }
 
     fn on_refusal(&mut self) {
-        self.is_sent = false;
+        self.sent = None;
+    }
+
+    fn on_told(&mut self) -> bool {
+        if self.sent.take() != Some(Sent::One) || self.points.len() < 2 {
+            return false;
+        }
+        self.answered.push(self.points.remove(self.current));
+        self.current = self.current.min(self.points.len() - 1);
+        self.is_answered = true;
+        self.stage = Stage::Read;
+        self.reason = Area::new(String::new());
+        self.problem = None;
+        self.texts = self.all_texts();
+        self.start_anew();
+        true
     }
 
     fn on_works(&mut self, works: &[WorkView]) -> bool {
-        if self.is_sent {
+        if self.sent.is_some() {
             return false;
         }
         let work = works.iter().find(|work| work.id == self.work);
-        let now = work.map(points).unwrap_or_default();
-        let was_over = self.stage == Stage::Over;
-        let is_as_seen = work.is_some_and(|work| work.since == self.seen) && now == self.points;
-        if is_as_seen && !was_over {
+        let is_same_time = work.is_some_and(|work| work.since == self.seen);
+        let mut now = work.map(points).unwrap_or_default();
+        now.retain(|point| !is_same_time || !self.answered.contains(point));
+        let same = now.iter().position(|point| point == self.point());
+        let is_as_seen = if self.is_over {
+            same.is_none()
+        } else {
+            is_same_time && now == self.points
+        };
+        if is_as_seen {
             return false;
         }
-        self.renew(work);
-        true
+        match (work, same) {
+            (Some(work), Some(at)) => self.go_on(work, now, at),
+            (Some(work), None) if !now.is_empty() && !self.is_typing() => {
+                self.go_on(work, now, 0);
+            }
+            _ => self.end(!now.is_empty()),
+        }
+        self.asks_anew()
     }
 
     fn waits_for(&self) -> &'static str {

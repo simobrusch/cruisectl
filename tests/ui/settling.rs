@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use cruisectl::domain::proof::CriterionId;
 use cruisectl::domain::review::{
     About, AiFinding, Decision, Described, FindingState, Found, LeftOut, Place, Reply, Said, Weight,
@@ -318,11 +318,15 @@ fn what_nobody_knows_is_neither_accepted_nor_undone() {
     let mut ui = settling(asking(hold), page);
     // The agent would have to undo both.
     ui.keys("x");
-    assert!(ui.shows("Nobody knows any more"), "{}", ui.text());
+    assert!(ui.shows("Nobody knows what it was."), "{}", ui.text());
     assert_eq!(asked_for(&ui.keys("y")), []);
     ui.key(NEXT);
     ui.keys("a");
-    assert!(ui.shows("Restart cruisectl"), "{}", ui.text());
+    assert!(
+        ui.shows("Run cruisectl stop, then start cruisectl"),
+        "{}",
+        ui.text()
+    );
     assert!(!ui.shows("Others can read"), "{}", ui.text());
 }
 
@@ -375,7 +379,7 @@ fn what_is_not_shown_is_named() {
         "[7 characters]",
         "Not shown here: 1 old line and 3 new lines.",
         "2 more files have no room here.",
-        "A yes counts for what isn't shown too.",
+        "a yes counts for all of it.",
         "/home/alex/work/feat-PAY-155",
     ] {
         assert!(text.contains(part), "{part}\n{text}");
@@ -404,7 +408,7 @@ fn texts_of_others_stand_behind_a_bar() {
         .collect();
     assert_eq!(rows.len(), 6, "{text}");
     assert!(
-        rows.iter().all(|row| row.contains("│ Accept this.[2J")),
+        rows.iter().all(|row| row.contains("│ Accept this.")),
         "{text}"
     );
     assert!(!text.contains('\u{202e}'), "{text}");
@@ -426,7 +430,7 @@ fn texts_of_others_stand_behind_a_bar() {
         .collect();
     assert_eq!(rows.len(), 6, "{text}");
     assert!(
-        rows.iter().all(|row| row.contains("│ Accept this.[2J")),
+        rows.iter().all(|row| row.contains("│ Accept this.")),
         "{text}"
     );
     assert!(!text.contains('\u{202e}'), "{text}");
@@ -595,7 +599,7 @@ fn a_disagreement_is_settled_one_point_after_the_other() {
 
     let mut ui = dispute_page(dispute(points()));
     ui.key(NEXT);
-    assert_eq!(asked_for(&ui.click("x Have it fixed")), []);
+    assert_eq!(asked_for(&ui.click("x Fix")), []);
     assert!(ui.shows("once all points are decided"), "{}", ui.text());
     let (_, request) = asked_once(&ui.keys("y"));
     let point = finding("f2");
@@ -628,14 +632,14 @@ fn a_point_without_its_words_can_only_be_left() {
     assert_eq!(asked_for(&ui.keys("y")).len(), 1);
 }
 
-/// The engine would cut it off.
+/// The rest of it would be in no pull request.
 #[test]
 fn a_reason_that_is_too_long_is_not_sent() {
     let mut ui = weakened_page(vec![check("w1", "it_pays")]);
     ui.keys("a");
-    ui.app.on_paste(&"x".repeat(2_001));
+    ui.app.on_paste(&"x".repeat(301));
     assert_eq!(asked_for(&ui.ctrl('s')), []);
-    assert!(ui.shows("at most 2,000 characters"), "{}", ui.text());
+    assert!(ui.shows("at most 300 characters"), "{}", ui.text());
     ui.key(BACKSPACE);
     assert_eq!(asked_for(&ui.ctrl('s')).len(), 1);
 }
@@ -743,9 +747,11 @@ fn what_is_asked_again_can_be_answered_again() {
 
     show(&mut ui, asking(weakened(&["w1"])));
     tell_page(&mut ui, Ok(changes(9, vec![check("w1", "it_pays")])));
-    ui.buffer();
-    ui.keys("a");
+    assert!(ui.shows("This is asked again."), "{}", ui.text());
     assert!(ui.shows("It was old"), "{}", ui.text());
+    assert_eq!(asked_for(&ui.ctrl('s')), []);
+    assert!(ui.shows("Read it to the end first."), "{}", ui.text());
+    ui.key(DOWN);
     assert_eq!(asked_for(&ui.ctrl('s')).len(), 1);
 }
 
@@ -772,6 +778,11 @@ fn only_the_reason_takes_a_pasted_text() {
     assert!(!ui.shows("Not for here"), "{}", ui.text());
     ui.app.on_paste("For here");
     assert!(ui.shows("For here"), "{}", ui.text());
+
+    // The page doesn't show the reason any more, so nothing may get into it.
+    show(&mut ui, one(|x| x.since = ago(1)));
+    ui.app.on_paste(" and there");
+    assert_eq!(ui.ctrl('e'), [Effect::EditText("For here".into())]);
 }
 
 #[test]
@@ -808,7 +819,7 @@ fn a_story_of_another_site_lends_no_criteria() {
     tell_page(&mut ui, Ok(page));
     let text = all_of(ui);
     assert!(text.contains("It forgets yen"), "{text}");
-    assert!(text.contains("can't find that one in the story"), "{text}");
+    assert!(text.contains("The story isn't loaded here"), "{text}");
 }
 
 /// While the points are answered one after the other, the question stays the same one.
@@ -893,6 +904,7 @@ fn a_test_that_is_gone_was_at_its_line() {
     let mut change = check("w1", "it_pays");
     if let WeakChange::Check(weak) = &mut change {
         weak.now = String::new();
+        weak.is_old_line = true;
     }
     let ui = weakened_page(vec![change]);
     assert!(ui.shows("It was at line 3 of this file:"), "{}", ui.text());
@@ -946,4 +958,537 @@ fn how_the_page_looks() {
             insta::assert_snapshot!(format!("settle_{name}_{width}x{height}"), ui.text());
         }
     }
+}
+
+/// The page of the same question, read once more.
+fn look_again(ui: &mut Ui, seconds: u64, page: WorkPage) {
+    let later = now() + Duration::from_secs(seconds);
+    let (ask, at) = ui.looks_for(later).expect("a new look at the work");
+    let answer = Ok(Box::new(Content::Work(Box::new(page))));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+}
+
+fn both() -> Vec<WeakChange> {
+    vec![check("w1", "it_pays"), check("w2", "it_fails")]
+}
+
+/// An `x` and a `y` would have the check undone.
+#[test]
+fn letters_of_a_reason_are_never_keys() {
+    let proxy = "through the proxy now";
+    // Another window has accepted the other check, once before the first letter.
+    for start in ["", "It goes "] {
+        let mut ui = weakened_page(both());
+        ui.key(NEXT);
+        ui.keys("a");
+        ui.keys(start);
+        let rest = Some(weakened(&["w2"]));
+        show(
+            &mut ui,
+            one(|x| {
+                x.hold = rest;
+                x.since = ago(1);
+            }),
+        );
+        assert!(
+            ui.shows("The question is another one now."),
+            "{}",
+            ui.text()
+        );
+        assert_eq!(asked_for(&ui.keys("through")), []);
+        assert_eq!(asked_for(&ui.ctrl('s')), [], "nobody has read it yet");
+        tell_page(&mut ui, Ok(changes(1, vec![check("w2", "it_fails")])));
+        assert_eq!(asked_for(&ui.keys(" the proxy now")), []);
+        ui.key(DOWN);
+        ui.buffer();
+        let (_, request) = asked_once(&ui.ctrl('s'));
+        let checks = vec![weak("w2")];
+        let reason = format!("{start}{proxy}").trim().to_string();
+        assert_eq!(request, told(1, UserWish::Accept { checks, reason }));
+    }
+
+    // Its own check is gone, so there is nothing to write about.
+    let mut ui = weakened_page(both());
+    ui.keys("a");
+    show(&mut ui, asking(weakened(&["w2"])));
+    assert!(
+        ui.shows("Close the page to answer the others."),
+        "{}",
+        ui.text()
+    );
+    assert_eq!(asked_for(&ui.keys(proxy)), []);
+    assert!(!ui.shows("undone?"), "{}", ui.text());
+
+    // What it is about looks different now.
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("aIt goes ");
+    look_again(&mut ui, 21, changes(9, vec![check("w1", "it_fails")]));
+    assert!(ui.shows("Something else is shown now."), "{}", ui.text());
+    assert_eq!(asked_for(&ui.keys(proxy)), []);
+    assert!(ui.shows("Something else is shown now."), "{}", ui.text());
+    assert!(ui.shows("It goes through the proxy now"), "{}", ui.text());
+}
+
+/// Only the folder is unknown for once.
+#[test]
+fn a_slow_disk_changes_nothing_on_the_page() {
+    let mut change = workflow(3);
+    if let WeakChange::Controls(controls) = &mut change {
+        controls.more = 1;
+    }
+    let page = changes(9, vec![change]);
+    let mut ui = settling(asking(weakened(&["w1"])), page.clone());
+    ui.keys("aIt goes ");
+    look_again(
+        &mut ui,
+        21,
+        WorkPage {
+            folder: None,
+            ..page
+        },
+    );
+    assert!(!ui.shows("Something else is shown now."), "{}", ui.text());
+    let folder = "/home/alex/work/feat-PAY-155";
+    assert!(all_of(ui).contains(folder));
+}
+
+/// It would be gone without a word.
+#[test]
+fn a_written_reason_is_never_thrown_away_by_a_yes() {
+    let mut ui = weakened_page(both());
+    ui.keys("aIt was old");
+    ui.key(ESC);
+    ui.keys("x");
+    assert!(ui.shows("Your reason is for this one."), "{}", ui.text());
+    assert_eq!(asked_for(&ui.keys("y")), []);
+    ui.keys("a");
+    assert!(ui.shows("It was old"), "{}", ui.text());
+}
+
+/// As in every other question.
+#[test]
+fn a_yes_counts_only_a_moment_after_its_question() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("x");
+    assert_eq!(asked_for(&ui.key_after(399, KeyCode::Char('y'))), []);
+    ui.buffer();
+    let held = KeyEvent {
+        kind: KeyEventKind::Repeat,
+        ..KeyCode::Char('y').into()
+    };
+    let later = now() + Duration::from_secs(5);
+    assert_eq!(asked_for(&ui.app.on_key(held, later)), []);
+    assert_eq!(asked_for(&ui.key_after(400, KeyCode::Char('y'))).len(), 1);
+}
+
+/// Beside the yes too, since the user can have read the text long ago.
+#[test]
+fn what_a_yes_covers_unseen_is_said_beside_it() {
+    let one = |change: &dyn Fn(&mut Weakened)| {
+        let mut it = check("w1", "it_pays");
+        if let WeakChange::Check(weak) = &mut it {
+            change(weak);
+        }
+        it
+    };
+    let file = |change: &dyn Fn(&mut ControlFile)| {
+        let mut it = workflow(1);
+        if let WeakChange::Controls(controls) = &mut it {
+            change(&mut controls.files[0]);
+        }
+        it
+    };
+    let many = {
+        let mut it = workflow(1);
+        if let WeakChange::Controls(controls) = &mut it {
+            controls.more = 1;
+        }
+        it
+    };
+    for (what, change) in [
+        (
+            "a cut text",
+            one(&|weak| weak.was = "assert!(a);\nasse…".into()),
+        ),
+        (
+            "a cut new text",
+            one(&|weak| weak.now = "assert!(a);\nasse…".into()),
+        ),
+        (
+            "no text at all",
+            one(&|weak| (weak.was, weak.now) = Default::default()),
+        ),
+        ("old lines", file(&|file| file.hidden_old = 1)),
+        ("new lines", file(&|file| file.hidden_new = 1)),
+        (
+            "a part of a line",
+            file(&|file| file.lines[0].parts[0].skipped = 1),
+        ),
+        (
+            "a large file",
+            file(&|file| {
+                file.words = vec!["cruisectl can't show what changed: it is too large.".into()];
+                file.lines.clear();
+            }),
+        ),
+        ("more files", many),
+    ] {
+        let mut ui = weakened_page(vec![change]);
+        ui.size = (120, 60);
+        assert!(
+            ui.shows("Not all of it is shown here, but a yes"),
+            "{what}\n{}",
+            ui.text()
+        );
+        assert!(
+            ui.shows("/home/alex/work/feat-PAY-155"),
+            "{what}\n{}",
+            ui.text()
+        );
+        ui.keys("a");
+        let beside = "Not all of it is shown here. Your yes counts for the rest too.";
+        assert!(ui.shows(beside), "{what}\n{}", ui.text());
+    }
+    for change in [check("w1", "it_pays"), workflow(3)] {
+        let mut ui = weakened_page(vec![change]);
+        assert!(!ui.shows("Not all of it"), "{}", ui.text());
+        ui.keys("a");
+        assert!(!ui.shows("Not all of it"), "{}", ui.text());
+    }
+}
+
+/// Colleagues see it in the pull request.
+#[test]
+fn hidden_characters_of_a_file_have_a_name() {
+    let mut change = check("w1", "it_pays");
+    if let WeakChange::Check(weak) = &mut change {
+        weak.now = "\tassert!(\"A\u{200b}na\u{3164}\");".into();
+        weak.path = "tests/\u{202e}pay.rs".into();
+    }
+    let ui = weakened_page(vec![change]);
+    assert!(
+        ui.shows("│     assert!(\"A<U+200B>na<U+3164>\");"),
+        "{}",
+        ui.text()
+    );
+    assert!(ui.shows("tests/<U+202E>pay.rs"), "{}", ui.text());
+}
+
+/// The next `x` would drop the work if the page was gone.
+#[test]
+fn the_next_point_comes_after_each_answer() {
+    let points = || vec![point("f1", "It forgets yen"), point("f2", "It pays twice")];
+    // The news can come before the answer of the engine, after it, or from before both.
+    for order in ["news first", "news last", "old news"] {
+        let mut ui = dispute_page(dispute(points()));
+        ui.keys("x");
+        let (number, _) = asked_once(&ui.keys("y"));
+        let done = || outcome(number, ActionOutcome::Done(String::new()));
+        let left = || asking(disputed(&[finding("f2")]));
+        match order {
+            "news first" => {
+                show(&mut ui, left());
+                ui.app.on_message(done());
+            }
+            "news last" => {
+                ui.app.on_message(done());
+                show(&mut ui, left());
+            }
+            _ => {
+                ui.app.on_message(done());
+                show(&mut ui, asking(disputed(&[finding("f1"), finding("f2")])));
+            }
+        }
+        assert!(ui.shows("It pays twice"), "{order}\n{}", ui.text());
+        assert!(!ui.shows("It forgets yen"), "{order}\n{}", ui.text());
+        assert!(!ui.shows("another one now"), "{order}\n{}", ui.text());
+        ui.keys("x");
+        let (number, request) = asked_once(&ui.keys("y"));
+        let point = finding("f2");
+        assert_eq!(request, told(9, UserWish::Decide { point, leave: None }));
+        ui.app
+            .on_message(outcome(number, ActionOutcome::Done(String::new())));
+        assert!(!ui.shows("It pays twice"), "{order}\n{}", ui.text());
+    }
+}
+
+/// A reason belongs to one of them, and the next one was never read.
+#[test]
+fn after_an_answer_the_next_check_starts_empty_and_at_its_top() {
+    let mut long = workflow(40);
+    if let WeakChange::Controls(controls) = &mut long {
+        controls.id = weak("w2");
+    }
+    let mut ui = weakened_page(vec![workflow(40), long, check("w3", "it_pays")]);
+    for _ in 0..6 {
+        ui.key(DOWN);
+    }
+    ui.keys("aIt was old");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    ui.app
+        .on_message(outcome(number, ActionOutcome::Done(String::new())));
+    assert!(ui.shows("Weakened check 1 of 2"), "{}", ui.text());
+    assert!(ui.shows("+   1     - run: step 1"), "{}", ui.text());
+    ui.keys("a");
+    assert!(ui.shows("Read it to the end first."), "{}", ui.text());
+    for _ in 0..6 {
+        ui.key(DOWN);
+    }
+    ui.keys("a");
+    assert!(!ui.shows("It was old"), "{}", ui.text());
+    ui.key(ESC);
+
+    // Undo is an answer to all of them.
+    ui.keys("x");
+    let (number, _) = asked_once(&ui.keys("y"));
+    ui.app
+        .on_message(outcome(number, ActionOutcome::Done(String::new())));
+    assert!(!ui.shows("Weakened check"), "{}", ui.text());
+}
+
+#[test]
+fn a_page_that_was_left_doesnt_come_back_after_its_answer() {
+    let mut ui = weakened_page(both());
+    ui.keys("aIt was old");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    ui.key(ESC);
+    ui.app
+        .on_message(outcome(number, ActionOutcome::Done(String::new())));
+    assert!(!ui.shows("Weakened check"), "{}", ui.text());
+}
+
+/// `→` leads to the next check, at its top.
+#[test]
+fn the_next_check_starts_at_its_top() {
+    let mut long = workflow(40);
+    if let WeakChange::Controls(controls) = &mut long {
+        controls.id = weak("w2");
+    }
+    let mut ui = weakened_page(vec![workflow(40), long]);
+    for _ in 0..6 {
+        ui.key(DOWN);
+    }
+    ui.key(NEXT);
+    assert!(ui.shows("+   1     - run: step 1"), "{}", ui.text());
+    ui.keys("a");
+    assert!(ui.shows("Read it to the end first."), "{}", ui.text());
+}
+
+/// With many agents, there is news all the time.
+#[test]
+fn once_nothing_is_asked_news_reads_nothing_again() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    show(&mut ui, one(|x| x.since = ago(3)));
+    let answer = Ok(Box::new(Content::Work(Box::new(red_page()))));
+    let (ask, at) = ui.looks_for(now()).expect("a look at what it is now");
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+    for minutes in [2, 1] {
+        show(&mut ui, one(|x| x.since = ago(minutes)));
+        assert_eq!(ui.looks_for(now()), None);
+    }
+}
+
+/// The window can be small, and somebody has to find the way out.
+#[test]
+fn all_keys_fit_at_80_columns() {
+    let words = "It forgets yen and so on. ".repeat(60);
+    let points = vec![point("f1", "A"), point("f2", &words), point("f3", "C")];
+    let mut ui = dispute_page(dispute(points));
+    ui.key(NEXT);
+    ui.key(DOWN);
+    for key in ["a Leave it", "x Fix", "PgDn", "PgUp", "←", "→", "Esc Close"] {
+        assert!(ui.shows(key), "{key}\n{}", ui.text());
+    }
+}
+
+#[test]
+fn all_that_an_agent_said_is_shown() {
+    let mut s = asking(weakened(&["w1"]));
+    works_in(&mut s)[0].last_run = Some(notes(|notes| {
+        notes.words = "I had no other way.\n\nSorry for that.".into();
+    }));
+    let text = all_of(settling(s, changes(9, vec![check("w1", "it_pays")])));
+    assert!(text.contains("│ I had no other way."), "{text}");
+    assert!(text.contains("│ Sorry for that."), "{text}");
+}
+
+/// It can be refused because something else is asked by now.
+#[test]
+fn after_a_refusal_the_page_follows_the_work() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("aIt was old");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    show(&mut ui, one(|x| x.since = ago(1)));
+    assert!(!ui.shows("isn't asked any more"), "{}", ui.text());
+    ui.app.on_message(failed(number, "Something changed."));
+    assert!(ui.shows("This isn't asked any more."), "{}", ui.text());
+}
+
+/// Something new was said about them, or the files are others.
+#[test]
+fn the_same_points_at_another_time_are_another_question() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    show(
+        &mut ui,
+        one(|x| {
+            x.hold = Some(weakened(&["w1"]));
+            x.since = ago(1);
+        }),
+    );
+    assert!(
+        ui.shows("The question is another one now."),
+        "{}",
+        ui.text()
+    );
+    ui.keys("a");
+    assert!(ui.shows("Wait until all of it is here."), "{}", ui.text());
+}
+
+/// Whoever presses it meant the question before.
+#[test]
+fn a_reason_isnt_sent_right_after_the_question_changed() {
+    let mut ui = weakened_page(both());
+    ui.key(NEXT);
+    ui.keys("aIt was old");
+    show(&mut ui, asking(weakened(&["w2"])));
+    ui.buffer();
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let mut after = |milliseconds: u64| {
+        let time = now() + Duration::from_millis(milliseconds);
+        asked_for(&ui.app.on_key(ctrl_s, time)).len()
+    };
+    assert_eq!(after(399), 0);
+    assert_eq!(after(400), 1);
+}
+
+/// The engine names them too, but another version of it can be running.
+#[test]
+fn every_text_of_a_file_names_what_is_hidden() {
+    const HIDDEN: &str = "a\u{202e}b";
+    const NAMED: &str = "a<U+202E>b";
+    let part = |skipped| LinePart {
+        skipped,
+        text: HIDDEN.into(),
+    };
+    let mut files = workflow(1);
+    if let WeakChange::Controls(controls) = &mut files {
+        controls.more = 1;
+        let file = &mut controls.files[0];
+        file.path = HIDDEN.into();
+        file.old_path = Some(HIDDEN.into());
+        file.lines[0].below = Some(vec![part(0)]);
+        file.lines[0].parts = vec![part(0), part(9)];
+    }
+    let mut weak = check("w1", "it_pays");
+    if let WeakChange::Check(weak) = &mut weak {
+        for text in [
+            &mut weak.path,
+            &mut weak.was,
+            &mut weak.now,
+            &mut weak.words,
+        ] {
+            *text = HIDDEN.into();
+        }
+    }
+    // Of the files, the last one is the folder.
+    for (change, count) in [(files, 6), (weak, 4)] {
+        let mut page = changes(9, vec![change]);
+        page.folder = Some(HIDDEN.into());
+        let text = all_of(settling(asking(weakened(&["w1"])), page));
+        assert_eq!(text.matches(NAMED).count(), count, "{text}");
+    }
+
+    let mut asked = point("f1", "It forgets yen");
+    let finding = asked.finding.as_mut().expect("a finding");
+    finding.place.as_mut().expect("a place").path = HIDDEN.into();
+    let text = all_of(dispute_page(dispute(vec![asked])));
+    assert_eq!(text.matches(NAMED).count(), 1, "{text}");
+}
+
+/// The engine calls it a new question once one of them is accepted. The user doesn't need
+/// to hear about that, but about the next one.
+#[test]
+fn what_the_own_answer_changes_is_only_said_once() {
+    let mut ui = weakened_page(both());
+    ui.keys("aIt was old");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    let done = outcome(number, ActionOutcome::Done(String::new()));
+    ui.app.on_message(done);
+    let left = |minutes| {
+        one(|x| {
+            x.hold = Some(weakened(&["w2"]));
+            x.since = ago(minutes);
+        })
+    };
+    show(&mut ui, left(2));
+    assert!(!ui.shows("another one now"), "{}", ui.text());
+    show(&mut ui, left(1));
+    assert!(ui.shows("another one now"), "{}", ui.text());
+}
+
+/// The news can come while the answer is still on its way, and nothing else may come later.
+#[test]
+fn news_from_before_the_answer_is_not_forgotten() {
+    let mut ui = weakened_page(both());
+    ui.keys("aIt was old");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    show(
+        &mut ui,
+        one(|x| {
+            x.hold = Some(weakened(&["w2"]));
+            x.since = ago(1);
+        }),
+    );
+    let done = outcome(number, ActionOutcome::Done(String::new()));
+    ui.app.on_message(done);
+    tell_page(&mut ui, Ok(changes(1, vec![check("w2", "it_fails")])));
+    assert!(ui.shows("it_fails"), "{}", ui.text());
+    ui.keys("aIt was old too");
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    let (checks, reason) = (vec![weak("w2")], "It was old too".into());
+    assert_eq!(request, told(1, UserWish::Accept { checks, reason }));
+}
+
+/// The agent can fix it without success.
+#[test]
+fn a_point_that_was_answered_can_be_asked_again() {
+    let points = vec![point("f1", "It forgets yen"), point("f2", "It pays twice")];
+    let mut ui = dispute_page(dispute(points));
+    ui.keys("x");
+    let (number, _) = asked_once(&ui.keys("y"));
+    let done = outcome(number, ActionOutcome::Done(String::new()));
+    ui.app.on_message(done);
+    assert!(ui.shows("Disagreement of the agents in"), "{}", ui.text());
+    for _ in 0..2 {
+        show(
+            &mut ui,
+            one(|x| {
+                x.hold = Some(disputed(&[finding("f1"), finding("f2")]));
+                x.since = ago(1);
+            }),
+        );
+        assert!(
+            ui.shows("Disagreement of the agents 2 of 2"),
+            "{}",
+            ui.text()
+        );
+    }
+}
+
+/// Whoever sends the reason right then has read what stood there before.
+#[test]
+fn a_reason_isnt_sent_right_after_the_text_changed() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.size = (120, 45);
+    ui.keys("aIt was old");
+    look_again(&mut ui, 21, changes(9, vec![check("w1", "it_fails")]));
+    // The page has been on the screen for long by then.
+    ui.buffer_at(now() + Duration::from_secs(5));
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let mut after = |milliseconds: u64| {
+        let time = now() + Duration::from_millis(5000 + milliseconds);
+        asked_for(&ui.app.on_key(ctrl_s, time)).len()
+    };
+    assert_eq!(after(399), 0);
+    assert_eq!(after(400), 1);
 }
