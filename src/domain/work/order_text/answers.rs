@@ -1,13 +1,15 @@
 //! What the agent says about the comments that it was told about.
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::Asked;
 use crate::domain::Sha;
-use crate::domain::review::AiFinding;
-use crate::domain::work::{Answer, Rejection};
+use crate::domain::review::{AiFinding, FindingState, Reply, Said};
+use crate::domain::work::{Answer, Open, Rejection, Settled};
 
-/// Why the answers can't be used. The reasons fit after "because".
+/// Why the answers can't be used. The reasons fit after "because". What the agent
+/// did to the files is not lost: ask it again in the same conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoAnswers {
     #[error("the agent didn't answer the comments in the form that it was asked for")]
@@ -25,17 +27,120 @@ pub struct FixAnswers {
     pub against_user: Vec<Rejection>,
 }
 
-/// The part `answers` of the answer, as a JSON Schema.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnswer {
+    number: u64,
+    how: RawHow,
+    reason: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawHow {
+    Fixed,
+    Rejected,
+}
+
+/// The part `answers` of the answer, as a JSON Schema. The task of the order says
+/// what it means.
 pub fn answers_shape() -> Value {
-    Value::Null
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "number": { "type": "integer" },
+                "how": { "type": "string", "enum": ["fixed", "rejected"] },
+                "reason": { "type": ["string", "null"] },
+            },
+            "required": ["how", "number", "reason"],
+            "additionalProperties": false,
+        },
+    })
 }
 
-/// What the agent says about the comments that it was asked about.
-pub fn read_answers(_answer: &Value, _asked: &[Asked]) -> Result<FixAnswers, NoAnswers> {
-    Ok(FixAnswers::default())
+/// What the agent says about the comments that it was asked about, in their
+/// order.
+///
+/// One with no answer, with two that contradict each other, or rejected without a
+/// reason isn't in it. A number that no comment has makes all of them unusable:
+/// who counts in another way means other comments.
+pub fn read_answers(answer: &Value, asked: &[Asked]) -> Result<FixAnswers, NoAnswers> {
+    let all = answer.get("answers").and_then(Value::as_array);
+    let all = all.ok_or(NoAnswers::Form)?;
+    // A list would be read as the parts of an answer in their order.
+    if !all.iter().all(Value::is_object) {
+        return Err(NoAnswers::Form);
+    }
+    let all: Result<Vec<RawAnswer>, _> = all.iter().map(RawAnswer::deserialize).collect();
+    let all = all.map_err(|_| NoAnswers::Form)?;
+    let count = asked.len() as u64;
+    if all.iter().any(|one| one.number == 0 || one.number > count) {
+        return Err(NoAnswers::UnknownNumber);
+    }
+    let mut read = FixAnswers::default();
+    for (number, asked) in (1..).zip(asked) {
+        let about: Vec<&RawAnswer> = all.iter().filter(|one| one.number == number).collect();
+        let point = asked.point.clone();
+        match settled(&about) {
+            Some(Settled::Rejected(reason)) if asked.is_wanted => {
+                read.against_user.push(Rejection { point, reason });
+            }
+            Some(how) => read.answers.push(Answer { point, how }),
+            None => {}
+        }
+    }
+    Ok(read)
 }
 
-/// The findings with what the writer says about them.
-pub fn settle(findings: &[AiFinding], _answers: &FixAnswers, _fix: Option<&Sha>) -> Vec<AiFinding> {
-    findings.to_vec()
+/// What all answers to one comment say together.
+fn settled(about: &[&RawAnswer]) -> Option<Settled> {
+    let how = about.first()?.how;
+    if about.iter().any(|one| one.how != how) {
+        return None;
+    }
+    if how == RawHow::Fixed {
+        return Some(Settled::Fixed);
+    }
+    let reasons = about.iter().filter_map(|one| one.reason.as_deref());
+    let reasons = reasons.collect::<Vec<_>>().join(" ");
+    let reason = Said::of(&reasons)?;
+    Some(Settled::Rejected(reason.as_str().to_owned()))
+}
+
+/// The findings with what the writer says about them. `fix` is the commit that
+/// the fix became, and `None` if it changed no file or isn't committed yet.
+///
+/// Only `state` changes, never what the user has decided. Nothing has to be done
+/// about a finding that the writer has rejected before, so a second answer to it
+/// changes nothing. That makes it safe to call this when the agent has ended, and
+/// once more with the commit.
+pub fn settle(findings: &[AiFinding], answers: &FixAnswers, fix: Option<&Sha>) -> Vec<AiFinding> {
+    let state = |finding: &AiFinding| {
+        if !finding.starts_round() {
+            return None;
+        }
+        let is_it = |point: &Open| matches!(point, Open::Finding(id) if *id == finding.id);
+        let against = answers.against_user.iter().find(|one| is_it(&one.point));
+        let answer = answers.answers.iter().find(|one| is_it(&one.point));
+        let reason = match (against, answer.map(|one| &one.how)) {
+            (Some(rejection), _) => &rejection.reason,
+            (None, Some(Settled::Rejected(reason))) => reason,
+            (None, Some(Settled::Fixed)) => {
+                // In the commit that the review saw, it wasn't fixed.
+                let fix = fix.filter(|fix| **fix != finding.seen)?;
+                return Some(FindingState::Fixed(fix.clone()));
+            }
+            (None, None) => return None,
+        };
+        let reason = Said::of(reason)?;
+        let reply = Reply::NotYet;
+        Some(FindingState::Rejected { reason, reply })
+    };
+    let settled = |finding: &AiFinding| AiFinding {
+        state: state(finding).unwrap_or_else(|| finding.state.clone()),
+        ..finding.clone()
+    };
+    findings.iter().map(settled).collect()
 }

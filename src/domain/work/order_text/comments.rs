@@ -1,0 +1,121 @@
+//! The comments of AIs, and the findings of our own reviewer.
+
+use serde_json::{Value, json};
+
+use super::{Known, NotTold, Texts, needs_code};
+use crate::domain::RemarkId;
+use crate::domain::proof::CriterionId;
+use crate::domain::review::{AiFinding, Decision, Found};
+use crate::domain::work::FindingId;
+
+/// In characters. A longer one is hardly about one thing.
+const LONGEST: usize = 4_000;
+
+/// Which comments come first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Rank {
+    Wanted,
+    /// Of our own reviewer, which knows the story.
+    Finding,
+    Remark,
+}
+
+pub(super) struct Comment {
+    pub rank: Rank,
+    /// Without its number.
+    data: Value,
+}
+
+impl Comment {
+    pub fn told(&self, number: u64) -> Value {
+        let mut told = self.data.clone();
+        told["number"] = number.into();
+        told
+    }
+}
+
+pub(super) fn finding(id: &FindingId, known: &Known, texts: &Texts) -> Result<Comment, NotTold> {
+    let review = known.review.ok_or(NotTold::NotRead)?;
+    let open = review.open_for(known.head).ok_or(NotTold::NotRead)?;
+    let mut all = review.findings.iter();
+    let finding = all.find(|one| one.id == *id).ok_or(NotTold::NotRead)?;
+    if !open.contains(id) {
+        return Err(NotTold::Settled);
+    }
+    if !needs_code(finding) {
+        return Err(NotTold::Description);
+    }
+    let is_wanted = finding.decision == Some(Decision::Wants);
+    let mut data = json!({ "text": texts.line(finding.words.as_str()) });
+    if let Some(more) = &finding.more {
+        data["added"] = texts.line(more.as_str()).into();
+    }
+    if let Some(criterion) = criterion(finding, known.criteria) {
+        data["criterion"] = texts.line(criterion).into();
+    }
+    if is_wanted {
+        data["user_wants"] = true.into();
+    }
+    if let Some(place) = &finding.place {
+        add_place(&mut data, &place.path, place.line, texts);
+        let note = match place.found {
+            Found::Yes => None,
+            Found::NoFile => Some("The pull request doesn't change such a file"),
+            Found::NoLine => Some("The file has no such line"),
+            Found::Unread => Some("Nobody could look whether the file has this line"),
+        };
+        if let Some(note) = note {
+            data["note"] = note.into();
+        }
+    }
+    let rank = if is_wanted {
+        Rank::Wanted
+    } else {
+        Rank::Finding
+    };
+    Ok(Comment { rank, data })
+}
+
+/// The words of the criterion that isn't met because of it.
+fn criterion<'a>(finding: &AiFinding, criteria: &'a [String]) -> Option<&'a str> {
+    let id = finding.criterion.as_ref()?;
+    let mut criteria = criteria.iter();
+    let found = criteria.find(|text| CriterionId::of(text) == *id);
+    found.map(String::as_str)
+}
+
+pub(super) fn remark(id: &RemarkId, known: &Known, texts: &Texts) -> Result<Comment, NotTold> {
+    let threads = known.talk.iter().flat_map(|talk| &talk.threads);
+    let mut all = threads.flat_map(|thread| thread.remarks.iter().map(move |one| (thread, one)));
+    let (thread, remark) = all.find(|(_, one)| one.id == *id).ok_or(NotTold::NotRead)?;
+    if !remark.from_ai {
+        return Err(NotTold::Colleague);
+    }
+    if remark.is_settled() {
+        return Err(NotTold::Settled);
+    }
+    let (text, is_whole) = texts.start(&remark.text, LONGEST);
+    if text.trim().is_empty() {
+        return Err(NotTold::NotRead);
+    }
+    let mut data = json!({ "text": text });
+    if !is_whole || remark.is_cut {
+        data["missing"] = "The end of the text is missing".into();
+    }
+    if let Some(place) = &thread.place {
+        add_place(&mut data, &place.path, place.line, texts);
+        if thread.is_outdated {
+            let note = "The lines have changed since, so the place may be another one";
+            data["note"] = note.into();
+        }
+    }
+    let rank = Rank::Remark;
+    Ok(Comment { rank, data })
+}
+
+fn add_place(data: &mut Value, path: &str, line: Option<u32>, texts: &Texts) {
+    data["file"] = texts.line(path).into();
+    if let Some(line) = line {
+        data["line"] = line.into();
+    }
+}
