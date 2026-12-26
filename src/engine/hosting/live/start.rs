@@ -105,6 +105,11 @@ impl Engine {
             };
             match started {
                 Ok(session) => Ok((session, opened.login)),
+                // It may run all the same, and could still renew its login. The next
+                // engine takes that back.
+                Err(why) if self.terminals().given_up().is_cancelled() => {
+                    Err(NotOpened::Failed(why))
+                }
                 Err(why) => {
                     let about = opened.login.finish().await;
                     Err(NotOpened::Failed(with(why, about)))

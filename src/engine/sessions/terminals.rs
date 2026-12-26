@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::begin::{CRASHED, Place, Start, begin};
+use super::begin::{CRASHED, ENDING, Place, Start, begin};
 use super::pace::Busy;
 use super::status::Patience;
 use super::viewers::{Client, Viewers};
@@ -130,7 +130,11 @@ impl Terminals {
         let place = Place::take(&self.0)?;
         let handle = self.handle()?;
         let starting = handle.spawn(begin(place, start));
-        starting.await.unwrap_or_else(|_| Err(CRASHED.into()))
+        // The end of the engine also cuts it off.
+        starting.await.unwrap_or_else(|_| {
+            let is_ending = self.sessions().is_closed;
+            Err(if is_ending { ENDING } else { CRASHED }.into())
+        })
     }
 
     pub fn sessions(&self) -> MutexGuard<'_, Sessions> {
@@ -317,6 +321,11 @@ impl Terminals {
             let _runtime = handle.enter();
             hold_searches()
         }
+    }
+
+    #[cfg(test)]
+    pub fn is_starting(&self) -> bool {
+        self.0.count.borrow().starting > 0
     }
 
     #[cfg(test)]

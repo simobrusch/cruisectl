@@ -184,6 +184,38 @@ async fn an_agent_has_only_ended_if_it_was_told() {
     }
 }
 
+/// The same for one that is only just starting. Nobody knows of it yet.
+#[tokio::test]
+async fn an_agent_that_starts_while_the_engine_ends_is_left_to_the_next_engine() {
+    let stage = Stage::new().await;
+    stage.fake.now().script = STAYS.into();
+    let seen = stage.seen().await;
+    let terminals = stage.engine.terminals();
+    let hold = terminals.hold_searches();
+    let starts = hold();
+    let ending = async {
+        wait_until(|| terminals.is_starting()).await;
+        // The program starts, but the thread hears of it only once the engine ends.
+        let (goes_on, waits) = std::sync::mpsc::channel();
+        terminals.block(waits).await;
+        drop(starts);
+        let _agent = stage.program().await;
+        let _ends = hold();
+        terminals.sessions().is_closed = true;
+        drop(goes_on);
+        stage.engine.end_sessions(Duration::from_millis(400)).await;
+    };
+
+    let (answer, ()) = tokio::join!(stage.begin_with(seen), ending);
+
+    let AgentAnswer::Failed(why) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(why.starts_with("The engine is stopping"), "{why}");
+    let did = stage.fake.did();
+    assert!(!did.contains(&"login back".into()), "{did:?}");
+}
+
 /// The user waits for the end of the engine, for example to start a new version.
 #[tokio::test]
 async fn the_works_do_not_wait_for_a_thread_that_hangs() {
