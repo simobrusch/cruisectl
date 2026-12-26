@@ -1,6 +1,6 @@
 //! Looks up where a finding is, and gives it an ID that lasts when lines move.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Number;
 use sha2::{Digest, Sha256};
@@ -17,12 +17,27 @@ const LONGEST_PATH: usize = 500;
 /// The changed files of a commit.
 pub(super) struct Files<'a> {
     by_path: BTreeMap<&'a str, File<'a>>,
+    /// The new paths of renamed files, by their old ones.
+    renamed: BTreeMap<&'a str, &'a str>,
 }
 
 struct File<'a> {
     now: Option<&'a Text>,
     /// Only once somebody asks for them.
-    lines: Option<Vec<&'a str>>,
+    lines: Option<Lines<'a>>,
+}
+
+struct Lines<'a> {
+    all: Vec<&'a str>,
+    /// The numbers of the lines that have this code.
+    by_code: BTreeMap<&'a str, Vec<u32>>,
+}
+
+/// What a line has beside its number.
+struct Code<'a> {
+    text: &'a str,
+    /// The numbers of all lines of the file that have it.
+    lines: &'a [u32],
 }
 
 impl<'a> Files<'a> {
@@ -31,14 +46,20 @@ impl<'a> Files<'a> {
             let now = pair.now.as_ref();
             (pair.path.as_str(), File { now, lines: None })
         };
+        let renamed = |pair: &'a FilePair| Some((pair.old_path.as_deref()?, pair.path.as_str()));
         Self {
             by_path: changes.iter().map(file).collect(),
+            renamed: changes.iter().filter_map(renamed).collect(),
         }
     }
 
     /// `None` without a path.
     pub fn place(&mut self, path: &str, line: Option<&Number>) -> Option<Place> {
         let path = from_root(path);
+        let path = match self.renamed.get(path) {
+            Some(new) if !self.by_path.contains_key(path) => new,
+            _ => path,
+        };
         let number = line.and_then(line_number);
         let Some(file) = self.by_path.get_mut(path) else {
             return Some(Place {
@@ -60,20 +81,58 @@ impl<'a> Files<'a> {
         })
     }
 
-    /// The code at a place, which stays when other lines come or go.
-    fn code(&mut self, place: &Place) -> Option<&'a str> {
-        self.by_path.get_mut(place.path.as_str())?.line(place.line?)
+    /// What the ID of a finding knows about its line.
+    fn line_for_id(&mut self, place: &Place) -> Vec<String> {
+        let number = place.line.map(|line| line.to_string()).unwrap_or_default();
+        let by_number = |hash: &str| vec!["number".into(), number.clone(), hash.into()];
+        let Some(file) = self.by_path.get_mut(place.path.as_str()) else {
+            return by_number("");
+        };
+        if let (Some(Text::TooLarge(hash) | Text::NotText(hash)), Some(_)) = (file.now, place.line)
+        {
+            return by_number(hash);
+        }
+        let Some((line, code)) = place.line.and_then(|line| Some((line, file.code(line)?))) else {
+            return by_number("");
+        };
+        let before = code.lines.partition_point(|one| *one < line);
+        vec![
+            "code".into(),
+            code.text.into(),
+            before.to_string(),
+            code.lines.len().to_string(),
+        ]
     }
 }
 
 impl<'a> File<'a> {
-    fn line(&mut self, number: u32) -> Option<&'a str> {
+    fn lines(&mut self) -> Option<&Lines<'a>> {
         let Some(Text::Whole(text)) = self.now else {
             return None;
         };
-        let lines = self.lines.get_or_insert_with(|| text.lines().collect());
+        Some(self.lines.get_or_insert_with(|| Lines::of(text)))
+    }
+
+    fn line(&mut self, number: u32) -> Option<&'a str> {
         let index = usize::try_from(number).ok()?.checked_sub(1)?;
-        lines.get(index).copied()
+        self.lines()?.all.get(index).copied()
+    }
+
+    fn code(&mut self, number: u32) -> Option<Code<'_>> {
+        let text = self.line(number)?.trim();
+        let lines = self.lines()?.by_code.get(text)?;
+        Some(Code { text, lines })
+    }
+}
+
+impl<'a> Lines<'a> {
+    fn of(text: &'a str) -> Self {
+        let all: Vec<&str> = text.lines().collect();
+        let mut by_code: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for (line, number) in all.iter().zip(1..) {
+            by_code.entry(line.trim()).or_default().push(number);
+        }
+        Self { all, by_code }
     }
 }
 
@@ -90,38 +149,21 @@ pub(super) fn from_root(path: &str) -> &str {
 /// Gives each finding its ID and leaves out what is there twice. `text` is what
 /// the reviewer wrote, before it was cut.
 ///
-/// The ID knows the code of the line and not its number. If the same is said
-/// about several lines with the same code, it also knows how many they are and
-/// which one it is. So an answer to one of them is lost when their number
-/// changes, but never meant for another one.
+/// The ID knows the code of the line and not its number. It also knows how many
+/// lines of the file have the same code, and which one of them it is. So an answer
+/// to a finding is lost when such a line comes or goes. Only if one goes and
+/// another one comes, it can be meant for the wrong one of them.
+///
+/// Where there is no code, it knows the number. If the file is there but can't be
+/// read, it also knows its content, so an answer is lost with each change of it.
 pub(super) fn each_with_id(
     findings: Vec<(AiFinding, String)>,
     files: &mut Files,
 ) -> Vec<AiFinding> {
-    let mut lines: BTreeMap<String, BTreeSet<Option<u32>>> = BTreeMap::new();
-    let mut named = Vec::with_capacity(findings.len());
-    for (finding, text) in findings {
-        let place = finding.place.as_ref();
-        let line = place.and_then(|place| place.line);
-        let key = key(&finding, &text, files);
-        lines.entry(key.clone()).or_default().insert(line);
-        named.push((key, line, finding));
-    }
-    let lines: BTreeMap<String, Vec<_>> = (lines.into_iter())
-        .map(|(key, lines)| (key, lines.into_iter().collect()))
-        .collect();
-    let id = |key: &str, line| {
-        let same = &lines[key];
-        let before = same.partition_point(|one| *one < line);
-        match same.len() {
-            1 => key.to_owned(),
-            count => hash(&[key, &before.to_string(), &count.to_string()]),
-        }
-    };
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     let mut all: Vec<AiFinding> = Vec::new();
-    for (key, line, finding) in named {
-        let id = id(&key, line);
+    for (finding, text) in findings {
+        let id = id(&finding, &text, files);
         if let Some(index) = places.get(&id) {
             let before = &mut all[*index];
             before.weight = before.weight.max(finding.weight);
@@ -136,7 +178,7 @@ pub(super) fn each_with_id(
     all
 }
 
-fn key(finding: &AiFinding, text: &str, files: &mut Files) -> String {
+fn id(finding: &AiFinding, text: &str, files: &mut Files) -> String {
     let about = match finding.about {
         About::Code => "code",
         About::NotDone => "not done",
@@ -146,13 +188,11 @@ fn key(finding: &AiFinding, text: &str, files: &mut Files) -> String {
     let criterion = criterion.map_or("", |id| id.0.as_str());
     let place = finding.place.as_ref();
     let path = place.map_or("", |place| &place.path);
-    let line = place.and_then(|place| place.line);
-    let number = line.map(|line| line.to_string()).unwrap_or_default();
-    let (kind, at) = match place.and_then(|place| files.code(place)) {
-        Some(code) => ("text", code.trim()),
-        None => ("number", number.as_str()),
-    };
-    hash(&[about, criterion, path, kind, at, text])
+    let line = place.map(|place| files.line_for_id(place));
+    let line = line.unwrap_or_default();
+    let mut parts = vec![about, criterion, path, text];
+    parts.extend(line.iter().map(String::as_str));
+    hash(&parts)
 }
 
 /// Of the parts with their lengths, so that no two lists of parts are the same.

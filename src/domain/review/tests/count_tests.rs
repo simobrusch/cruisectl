@@ -99,6 +99,16 @@ fn of_too_many_findings_the_important_ones_stay() {
     assert_eq!(important.count(), 20);
 }
 
+/// An AI doesn't break its lines twice in the same way.
+#[test]
+fn spaces_and_line_breaks_make_no_other_finding() {
+    let spaced = "The card  number\ngets into the log. ";
+
+    let review = Case::new().review(&found(vec![finding(2, LEAK), finding(2, spaced)]));
+
+    assert_eq!(words(&review), [LEAK]);
+}
+
 #[test]
 fn of_very_many_checked_parts_the_rest_is_counted() {
     let many: Vec<_> = (0..MOST_CHECKED + 3)

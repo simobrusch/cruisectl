@@ -226,6 +226,54 @@ fn a_finding_is_known_by_its_code_and_not_by_its_number() {
     assert_eq!(next.findings[0].seen, case.commit);
 }
 
+/// The user has rejected one place and not all others that look like it.
+#[test]
+fn an_answer_never_covers_another_place() {
+    let review = decided(FindingState::Open, no());
+    let answers = |answer: &Value| -> Vec<Option<Decision>> {
+        let next = Case::after(&review, CODE).review(answer);
+        next.findings.into_iter().map(|one| one.decision).collect()
+    };
+
+    // Line 4 has the same code as line 2.
+    for line in [3, 4] {
+        let other = found(vec![finding(line, LEAK)]);
+        assert_eq!(answers(&other), [Some(no()), None], "{line}");
+    }
+    let both = found(vec![finding(2, LEAK), finding(4, LEAK)]);
+    assert_eq!(answers(&both), [Some(no()), None]);
+}
+
+/// Nobody can tell which one of the lines it was.
+#[test]
+fn an_answer_is_lost_if_one_of_the_same_lines_goes() {
+    let review = decided(FindingState::Open, no());
+    let one_less = CODE.replacen("    take(visa);\n", "", 1);
+
+    let case = Case::after(&review, &one_less);
+    let next = case.review(&found(vec![finding(3, LEAK)]));
+
+    assert_eq!(next.findings.len(), 2);
+    assert!(next.findings[1].starts_round());
+}
+
+/// Without its lines, only the same file has the same line.
+#[test]
+fn an_answer_about_a_file_that_nobody_could_read_ends_with_its_change() {
+    let too_large = |hash: &str| vec![file(PAY, Some(Text::TooLarge(hash.into())))];
+    let mut case = Case {
+        changes: too_large("1a2b"),
+        ..Case::new()
+    };
+    let answer = found(vec![finding(2, LEAK)]);
+    case.earlier = case.review(&answer).findings;
+    assert_eq!(case.review(&answer).findings.len(), 1);
+
+    case.changes = too_large("3c4d");
+
+    assert_eq!(case.review(&answer).findings.len(), 2);
+}
+
 #[test]
 fn a_finding_that_is_gone_and_found_again_is_there() {
     let answer = changed(earlier("gone"), "/findings", json!([finding(2, LEAK)]));

@@ -97,20 +97,33 @@ fn sample() -> ReviewAnswer {
     }
 }
 
-/// Answers of the user are saved under this ID.
+/// Answers of the user are saved under these IDs.
 #[test]
 fn the_id_of_a_finding_never_changes() {
-    let two_lines = found(vec![finding(2, LEAK), finding(4, LEAK)]);
-    let ids = |answer: &Value| -> Vec<String> {
-        let review = Case::new().review(answer);
-        review.findings.into_iter().map(|one| one.id.0).collect()
-    };
-
-    let one = "ac68b715b2bbc964225a5783bef200e3c1a9493d3473d2641d926edcbb8b5170";
-    assert_eq!(ids(&found(vec![finding(2, LEAK)])), [one]);
-    let two = [
-        "4e713fa856a8b4344d7fd9af9aa0da1e9a01bee09d570090cc5167cdfa8c8d17",
-        "8acf262b35627350107190d886b753cad48c920b2fcb30f2acb0a012e5e275cf",
+    let ids = [
+        (
+            json!(2),
+            "ac9f92da25d801325effc4aaaaf64bf9b5532c1d1bc44fab7bdcd3e2ce802cc3",
+        ),
+        (
+            json!(4),
+            "18d583d9a944090cf4c1f5ded9eda28854a53cf051ea417ed8d85bddcdfb34b2",
+        ),
+        (
+            json!(3),
+            "195fcb44cfb38c82bc8a5b9e29c4a79d37631360563c7b6ac9d18025cf61b4a7",
+        ),
+        (
+            json!(9),
+            "19d6bf4a6871b3c828e33d0360a1d0fb947391ee86eea3cc4ea914f286750f91",
+        ),
+        (
+            json!(null),
+            "8fef2b1b0a29ab8b7462cac2cbb5ea266427e9098637ddcf6deef145310097ce",
+        ),
     ];
-    assert_eq!(ids(&two_lines), two);
+    for (line, id) in ids {
+        let review = Case::new().review(&found(vec![finding(line.clone(), LEAK)]));
+        assert_eq!(review.findings[0].id.0, id, "{line}");
+    }
 }

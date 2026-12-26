@@ -109,3 +109,28 @@ fn the_path_of_a_changed_file_stays_exact() {
 
     assert_eq!(found, Some(place(strange, Some(1), Found::Yes)));
 }
+
+#[test]
+fn the_old_name_of_a_renamed_file_leads_to_the_new_one() {
+    let renamed = |now: Option<Text>| FilePair {
+        old_path: Some("src/old.rs".into()),
+        ..file(PAY, now)
+    };
+    let case = Case {
+        changes: vec![renamed(Some(Text::Whole(CODE.into())))],
+        ..Case::new()
+    };
+    let found = place_of(&case, json!("src/old.rs"), json!(2));
+    assert_eq!(found, Some(place(PAY, Some(2), Found::Yes)));
+
+    // There can be a new file with the old name.
+    let new = file("src/old.rs", Some(Text::Whole("one\n".into())));
+    for changes in [vec![renamed(None), new.clone()], vec![new, renamed(None)]] {
+        let case = Case {
+            changes,
+            ..Case::new()
+        };
+        let found = place_of(&case, json!("src/old.rs"), json!(1));
+        assert_eq!(found, Some(place("src/old.rs", Some(1), Found::Yes)));
+    }
+}
