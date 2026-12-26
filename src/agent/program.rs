@@ -39,6 +39,9 @@ pub enum Sign {
     /// The program runs in another way than we asked for, and this says how.
     /// It has to be stopped at once.
     Strange(String),
+    /// A limit is reached that the program doesn't hold itself. It has to be stopped at
+    /// once.
+    Over,
 }
 
 /// Leaves out all texts, because they come from the agent or a repo.
@@ -51,13 +54,14 @@ impl fmt::Debug for Sign {
             Self::Retry { .. } => "Retry",
             Self::Limit { .. } => "Limit",
             Self::Strange(_) => "Strange(***)",
+            Self::Over => "Over",
         })
     }
 }
 
 /// Knows one program: its options, and the lines it writes. There is a new one
 /// for each step.
-pub(crate) trait Program: Send {
+pub(crate) trait Program: Send + Sync {
     /// `home` is the folder with the login and the conversations, named as the
     /// program sees it.
     fn command(&self, job: &StepJob, home: &Path) -> Call;
