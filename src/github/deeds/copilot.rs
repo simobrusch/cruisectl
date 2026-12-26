@@ -87,8 +87,8 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     let answer = sent.await?;
     let body = answer.body.unwrap_or_default();
     match why_not(&body, &pr.repo) {
-        Some(why) if answer.status != PENDING => Err(Failed::Refused(why)),
-        _ => Ok(Made::Done),
+        Some(why) => Err(Failed::Refused(why)),
+        None => Ok(Made::Done),
     }
 }
 
