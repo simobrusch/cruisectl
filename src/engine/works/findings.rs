@@ -17,7 +17,7 @@ use crate::domain::review::{
     About, AiFinding, Decision, FindingState, Place, Reply, ReviewAnswer, Said, Weight,
 };
 use crate::domain::work::{
-    Answer, FindingId, FixAnswers, Hold, Need, Open, Settled, Work, settle_findings,
+    Answer, FindingId, FixAnswers, Hold, Need, Open, Rejection, Settled, Work, settle_findings,
 };
 use crate::domain::{RemarkId, Sha};
 use crate::store::{Loaded, Note};
@@ -53,12 +53,18 @@ pub(super) struct Comment {
     pub words: Option<Said>,
 }
 
-/// What the writer says that it has fixed. That is only a claim until the next review.
+/// What the writer says about the points that the work doesn't keep by itself. That is only
+/// a claim until the next review.
 #[derive(Serialize, Deserialize)]
 struct Claims {
     /// The commit that was pushed when it was told of them. In that one, they aren't fixed.
     at: Sha,
     points: Vec<Open>,
+    /// The findings that it calls wrong and that nobody would start an agent for. The work
+    /// doesn't know them, since they must not ask for a review or for the user. Their reasons
+    /// go to the next reviewer with the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rejected: Vec<Rejection>,
 }
 
 /// What is known about a work, with all that was said since its newest review.
@@ -215,20 +221,42 @@ impl Findings {
         &self.wanted
     }
 
-    /// What to keep once the writer has `fixed` some of the points that it was `asked` about.
-    /// `None` if that says nothing new.
-    pub fn claims_note(&self, head: &Sha, asked: &[Open], fixed: Vec<Open>) -> Option<Note> {
-        let old = self.claims.iter().filter(|claims| claims.at == *head);
-        let old = old.flat_map(|claims| &claims.points);
-        // The newest word counts, also if it is none.
-        let old = old.filter(|point| !asked.contains(point));
-        let points: Vec<Open> = old.cloned().chain(fixed).collect();
-        let claims = Claims {
+    /// What to keep once the writer has given these `answers` about the points that it was
+    /// `asked` about. `None` if that says nothing new.
+    pub fn claims_note(&self, head: &Sha, asked: &[Open], answers: &[Answer]) -> Option<Note> {
+        let mut claims = Claims {
             at: head.clone(),
-            points,
+            points: Vec::new(),
+            rejected: Vec::new(),
         };
-        (!asked.is_empty() && (self.claims.is_some() || !claims.points.is_empty()))
-            .then(|| note(FIXED, json!(claims)))
+        if let Some(old) = self.claims.as_ref().filter(|old| old.at == *head) {
+            // The newest word counts, also if it is none.
+            let is_kept = |point: &Open| !asked.contains(point);
+            let points = old.points.iter().filter(|point| is_kept(point));
+            claims.points.extend(points.cloned());
+            let rejected = old.rejected.iter().filter(|old| is_kept(&old.point));
+            claims.rejected.extend(rejected.cloned());
+        }
+        for Answer { point, how } in answers {
+            let point = point.clone();
+            match how {
+                Settled::Fixed => claims.points.push(point),
+                Settled::Rejected(reason) if self.is_small(&point) => {
+                    let reason = reason.clone();
+                    claims.rejected.push(Rejection { point, reason });
+                }
+                Settled::Rejected(_) => {}
+            }
+        }
+        let is_empty = claims.points.is_empty() && claims.rejected.is_empty();
+        let is_new = !asked.is_empty() && (self.claims.is_some() || !is_empty);
+        is_new.then(|| note(FIXED, json!(claims)))
+    }
+
+    /// Whether it is a finding that the work itself doesn't ask anybody about.
+    fn is_small(&self, point: &Open) -> bool {
+        let mut known = self.review.iter().flat_map(|review| &review.findings);
+        known.any(|one| point_of(&one.id) == *point && !one.starts_round())
     }
 
     /// The findings of the newest review, for a review of `head`.
@@ -237,14 +265,19 @@ impl Findings {
             return Vec::new();
         };
         let claims = self.claims.iter().filter(|it| it.at == review.commit);
-        let fixed = claims
-            .flat_map(|claims| &claims.points)
-            .map(|point| Answer {
+        let answers = claims.flat_map(|claims| {
+            let fixed = claims.points.iter().map(|point| Answer {
                 point: point.clone(),
                 how: Settled::Fixed,
             });
+            let rejected = claims.rejected.iter().map(|one| Answer {
+                point: one.point.clone(),
+                how: Settled::Rejected(one.reason.clone()),
+            });
+            fixed.chain(rejected)
+        });
         let answers = FixAnswers {
-            answers: fixed.collect(),
+            answers: answers.collect(),
             against_user: Vec::new(),
         };
         settle_findings(&review.findings, &answers, Some(head))
@@ -408,7 +441,7 @@ mod tests {
     use super::*;
     use crate::domain::fixtures;
     use crate::domain::review::LeftOut;
-    use crate::domain::work::{Rejection, WorkId};
+    use crate::domain::work::WorkId;
 
     const WHY: &str = "Nobody pays in yen";
 
@@ -739,9 +772,13 @@ mod tests {
     }
 
     fn fixed(notes: Vec<Note>, at: &str, asked: &[&str], fixed: &[&str]) -> Option<Note> {
-        let points = |ids: &[&str]| ids.iter().map(|id| ours(id)).collect::<Vec<_>>();
+        let asked: Vec<Open> = asked.iter().map(|id| ours(id)).collect();
+        let fixed = fixed.iter().map(|id| Answer {
+            point: ours(id),
+            how: Settled::Fixed,
+        });
         let known = Findings::of(&loaded(notes), &work(&[]));
-        known.claims_note(&Sha(at.into()), &points(asked), points(fixed))
+        known.claims_note(&Sha(at.into()), &asked, &fixed.collect::<Vec<_>>())
     }
 
     /// The claims that the reviewer of a later commit hears of.

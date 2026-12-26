@@ -138,10 +138,8 @@ impl Words {
             Err(why) => return no_answer(&why.to_string()),
         };
         built.answers = read.answers;
-        let fixed = built.answers.iter().filter(|one| one.how == Settled::Fixed);
-        let fixed = fixed.map(|one| one.point.clone()).collect();
         let head = work.pushed.as_ref();
-        let note = head.and_then(|head| known.claims_note(head, &given.asked, fixed));
+        let note = head.and_then(|head| known.claims_note(head, &given.asked, &built.answers));
         built.notes.extend(note);
         // They stay open, but the user can read why.
         let against = read.against_user.into_iter().map(|one| Answer {
