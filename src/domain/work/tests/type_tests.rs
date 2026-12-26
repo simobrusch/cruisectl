@@ -51,6 +51,7 @@ fn ends_of_steps_are_kept() {
         Yield::Pushed(sha()),
         Yield::Opened(pr_id(1)),
         Yield::Reviewed,
+        Yield::Noted("Look at it.".into()),
         Yield::MergedMain(Merged::Nothing),
         Yield::MergedMain(Merged::Conflict {
             files: vec!["a.rs".into()],

@@ -184,11 +184,13 @@ fn the_longest_text_fits() {
     let above = format!("{heads}{}", "a".repeat(19_800));
     let above = fill(Template::Text(&above), &sections);
     let commit = Sha("0".repeat(40));
+    let line = format!("* `{}`\n", "a".repeat(60));
+    let reviewed = line.repeat(100);
     let facts = SummaryFacts {
         commit: &commit,
         tests: TestsRun::Passed,
         review: SecondReview::NotYet,
-        reviewed: None,
+        reviewed: Some(&reviewed),
         is_clean: true,
         said: Some(&words),
     };

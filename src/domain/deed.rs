@@ -241,7 +241,7 @@ impl Deed {
 }
 
 /// The hash of our part of a description, or `None` if there is none yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartHash(pub Option<String>);
 
 /// Whether this is the login of Copilot, whose reviews can cost money.

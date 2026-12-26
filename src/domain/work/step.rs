@@ -95,6 +95,9 @@ pub enum Yield {
     /// There is nothing to tell. For the step of an agent it is never enough:
     /// that a program ended says nothing about its work.
     Nothing,
+    /// The description is as it should be, or as a person wants it. The user should know this
+    /// about it, but doesn't have to do anything.
+    Noted(String),
     Folder {
         base: Sha,
         /// The files of that commit.
