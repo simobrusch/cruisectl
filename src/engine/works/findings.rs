@@ -383,10 +383,12 @@ impl Findings {
 /// With what the writer and the user have said since the review.
 fn state_now(finding: &AiFinding, reason: Option<Said>) -> FindingState {
     let is_wanted = finding.decision == Some(Decision::Wants);
+    let has_no_words = finding.words.as_str() == NOT_THERE;
     match (&finding.state, reason) {
         // Whatever a reviewer has said about it, it didn't know what it is about. So the
         // user decides.
-        (_, Some(reason)) if !is_wanted && finding.words.as_str() == NOT_THERE => {
+        (_, Some(_)) if is_wanted && has_no_words => FindingState::Open,
+        (_, Some(reason)) if has_no_words => {
             let reply = Reply::No;
             FindingState::Rejected { reason, reply }
         }
@@ -960,8 +962,14 @@ mod tests {
             };
             let notes = vec![review(vec![answered])];
             assert_eq!(standing(notes.clone(), &work), disputed(comment("r1")));
-            let leaves = decision_note(&id, &Decision::Rejects(said("Later")));
-            assert_eq!(standing([notes, vec![leaves]].concat(), &work), settled());
+            let with = |decision| [notes.clone(), vec![decision_note(&id, &decision)]].concat();
+            let leaves = with(Decision::Rejects(said("Later")));
+            assert_eq!(standing(leaves, &work), settled());
+            // The user has asked for a fix, and there is none.
+            let wants = with(Decision::Wants);
+            assert_eq!(standing(wants.clone(), &work), disputed(comment("r1")));
+            let earlier = Findings::of(&loaded(wants), &work).earlier(&work, &sha(), Vec::new());
+            assert_eq!(earlier[0].state, FindingState::Open);
         }
     }
 
