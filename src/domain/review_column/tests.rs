@@ -612,6 +612,35 @@ fn a_list_of_statuses_with_a_gap_was_not_read() {
 }
 
 #[test]
+fn a_new_status_without_a_name_was_not_read() {
+    let board = board("To Do; In Progress; In Review; Done");
+    let nameless = |id: &str| Status {
+        name: " ".into(),
+        ..status(id)
+    };
+    for setting in [None, Some("In Review")] {
+        let mut ways = board.statuses.clone();
+        // The list knows the name of this one.
+        ways[0] = nameless("To Do");
+        let to_review = go("In Review", "In Review");
+        let found = board.with_ways("In Progress", setting, &ways);
+        assert_eq!(found, to_review);
+        ways.push(nameless("new"));
+        let stays = ReviewMove::Stay(Why::NotRead(Part::Ways));
+        assert_eq!(board.with_ways("In Progress", setting, &ways), stays);
+    }
+    let now = nameless("new");
+    let found = review_move(&ReviewFacts {
+        setting: None,
+        columns: &board.columns,
+        statuses: Some(&board.statuses),
+        now: &now,
+        ways: Some(&board.statuses),
+    });
+    assert_eq!(found, ReviewMove::Stay(Why::NotRead(Part::Statuses)));
+}
+
+#[test]
 fn each_reason_says_what_to_do() {
     let name = || String::from("In Review");
     let now = || String::from("To Do");

@@ -24,7 +24,8 @@ pub struct ReviewFacts<'a> {
     /// All that a story of this project and work type can have, also those that the
     /// workflow doesn't allow right now. The board can have others, which belong to
     /// other projects. `None` if they could not be read. One without a name counts as
-    /// not read, since it could be the right one.
+    /// not read, since it could be the right one. So does one in `now` or `ways` that
+    /// isn't in here.
     pub statuses: Option<&'a [Status]>,
     pub now: &'a Status,
     /// Where Jira lets the user move the story from there. `None` if that could not
@@ -205,13 +206,21 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     if facts.columns.is_empty() {
         return Err(Why::NotRead(Part::Columns));
     }
-    let has_names = |all: &&[Status]| all.iter().all(|status| !plain(&status.name).is_empty());
+    let has_name = |status: &Status| !plain(&status.name).is_empty();
     let statuses = facts.statuses.filter(|all| !all.is_empty());
-    let statuses = statuses.filter(has_names);
+    let statuses = statuses.filter(|all| all.iter().all(has_name));
     let statuses = statuses.ok_or(Why::NotRead(Part::Statuses))?;
     let mut places: Vec<Place> = Vec::new();
-    // The story can have been moved since the others were read.
+    // The story or the workflow can have changed since the statuses were read.
     let ways = facts.ways.unwrap_or_default();
+    let is_known = |status: &Status| statuses.iter().any(|known| known.id == status.id);
+    let is_clear = |status: &Status| has_name(status) || is_known(status);
+    if !ways.iter().all(is_clear) {
+        return Err(Why::NotRead(Part::Ways));
+    }
+    if !is_clear(facts.now) {
+        return Err(Why::NotRead(Part::Statuses));
+    }
     for status in statuses.iter().chain(ways).chain([facts.now]) {
         if places.iter().all(|place| place.status.id != status.id) {
             places.push(Place {
