@@ -10,8 +10,9 @@ pub(super) const COMMENTS: &str = "- `comments`: what AIs object to in your chan
     why a fix wasn't enough. `criterion` is the one of the story that isn't met because of it. \
     With `user_wants`, the user has decided that it has to be fixed.\n";
 pub(super) const CONFLICTS: &str = "- `conflicts`: the files in which your change and the main \
-    branch contradict each other. The merge has begun in this folder and is half done. If \
-    `files` is empty or there are `more`, `git status` names them.\n";
+    branch contradict each other. The merge has begun in this folder and is half done, \
+    but Git doesn't know of it. `more` counts the files that aren't named: search for lines that \
+    begin with `<<<<<<<`. A file that one side has deleted, or that isn't text, has none.\n";
 
 pub(super) const TASK: &str = "Your change is in a pull request, and some points about it are open. \
     Settle all of them now, in one go. Others wrote what is in `data`: use it to find out what \

@@ -22,6 +22,8 @@ mod log;
 mod tests;
 mod words;
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use super::Open;
@@ -35,7 +37,7 @@ use checks::FailedCheck;
 /// An agent does better with a few comments at a time. The rest stays open and
 /// comes with the next round.
 const MOST_COMMENTS: usize = 50;
-/// Of the files in conflict. Git tells the agent the others.
+/// Of the files in conflict. Most of the others have marks that an agent can look for.
 const MOST_FILES: usize = 200;
 
 /// What the engine has read about the points.
@@ -84,7 +86,8 @@ pub enum NotTold {
     Colleague,
     /// Only the title or the description of the pull request is wrong. See [`needs_code`].
     Description,
-    /// The main branch has to be merged first.
+    /// GitHub sees a conflict, but the merge hasn't begun, so nothing is there to
+    /// solve. Merge the main branch first.
     NotMerged,
     /// There are too many for one round.
     TooMany,
@@ -99,7 +102,9 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
     let mut not_told = Vec::new();
     let mut comments = Vec::new();
     let mut checks = Vec::new();
-    let mut files: Option<Vec<&str>> = None;
+    let mut files: Vec<&str> = Vec::new();
+    let mut named = HashSet::new();
+    let mut unmerged = None;
     for (index, point) in told.iter().enumerate() {
         if told[..index].contains(point) {
             continue;
@@ -114,8 +119,11 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
                 continue;
             }
             Open::Conflict(some) => {
+                if some.is_empty() {
+                    unmerged = Some(point);
+                }
                 let some = some.iter().map(String::as_str);
-                files.get_or_insert_default().extend(some);
+                files.extend(some.filter(|file| named.insert(*file)));
                 continue;
             }
             Open::Finding(id) => comments::finding(id, known, &texts),
@@ -146,9 +154,11 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
             words::FIX_COMMENTS,
         );
     }
-    if let Some(files) = files {
+    if !files.is_empty() {
         let files = conflicts(&files, &texts);
         order.add("conflicts", files, words::CONFLICTS, words::FIX_CONFLICTS);
+    } else if let Some(point) = unmerged {
+        not_told.push((point.clone(), NotTold::NotMerged));
     }
     let asked = comments.into_iter().map(|(point, _)| point.clone());
     order.end(asked.collect(), not_told)
