@@ -419,8 +419,7 @@ impl SettleForm {
         self.room.set(room.max(1));
         self.last_top.set(rows.len().saturating_sub(room.max(1)));
         self.top.set(self.top.get().min(self.last_top.get()));
-        let is_at_end = room > 0 && self.top.get() == self.last_top.get();
-        if is_at_end && !rows.is_empty() {
+        if self.top.get() == self.last_top.get() {
             self.is_read.set(true);
         }
         rows.into_iter().skip(self.top.get()).take(room).collect()
@@ -576,11 +575,11 @@ impl Form for SettleForm {
         let now = work.map(points).unwrap_or_default();
         let was_over = self.stage == Stage::Over;
         let is_as_seen = work.is_some_and(|work| work.since == self.seen) && now == self.points;
-        if is_as_seen && !was_over || was_over && !now.contains(self.point()) {
+        if is_as_seen && !was_over {
             return false;
         }
         self.renew(work);
-        true
+        !was_over || self.stage != Stage::Over
     }
 
     fn waits_for(&self) -> &'static str {
