@@ -7,12 +7,9 @@
 /// Stands where one was. It does nothing in Markdown.
 const HIDDEN: &str = "(hidden)";
 /// How tokens of known services begin that no other word has in it.
-const CLEAR_TOKENS: [(&str, usize); 16] = [
+const CLEAR_TOKENS: [(&str, usize); 12] = [
     ("github_pat_", 20),
     ("ghp_", 20),
-    ("gho_", 20),
-    ("ghu_", 20),
-    ("ghs_", 20),
     ("ghr_", 20),
     ("glpat-", 16),
     ("xoxa-", 16),
@@ -20,14 +17,17 @@ const CLEAR_TOKENS: [(&str, usize); 16] = [
     ("xoxp-", 16),
     ("xoxr-", 16),
     ("xoxs-", 16),
-    ("xapp-", 16),
     ("ATATT", 20),
     ("ATCTT", 20),
     ("AGE-SECRET-KEY-1", 50),
 ];
 /// Others, which count only at the start of a word. Both have the number of characters that
 /// come after that at least.
-const TOKENS: [(&str, usize); 11] = [
+const TOKENS: [(&str, usize); 15] = [
+    ("gho_", 20),
+    ("ghu_", 20),
+    ("ghs_", 20),
+    ("xapp-", 16),
     ("sk-", 20),
     ("sk_live_", 16),
     ("rk_live_", 16),
@@ -291,6 +291,7 @@ mod tests {
     fn a_token_is_found_behind_other_signs() {
         for (start, before) in [
             ("ghp_", "x"),
+            ("ghs_", r"\n"),
             ("glpat-", "m"),
             ("sk-", r"\n"),
             ("sk-", r"\t"),
@@ -425,6 +426,11 @@ mod tests {
             "AKIAx",
             "risk-a1B2a1B2a1B2a1B2a1B2",
             "hf_1-sk-learnwithaverylongname",
+            // Words and names can end like the start of a token.
+            "weighs_correctly_in_2_different_units",
+            "raghu_and_anna_pay_with_2_cards",
+            "sorgho_and_other_grain_in_2_sizes",
+            "linuxapp-with-cards-version-2",
             "Authorization: Basic authentication",
             "Basic a1B2a1B2a1B2",
             "authorization: a, b, c, d, e, f, g, and Basic A1",
