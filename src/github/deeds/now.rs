@@ -86,9 +86,17 @@ pub(super) async fn read_before(hands: &Hands<'_>, pr: &PrId, head: &Sha) -> Res
 }
 
 pub(super) fn check(pr: &PrId, state: &str, now: &str, head: &Sha) -> Result<(), Failed> {
+    check_open(pr, state)?;
+    if now == head.0 {
+        Ok(())
+    } else {
+        Err(moved(pr))
+    }
+}
+
+pub(super) fn check_open(pr: &PrId, state: &str) -> Result<(), Failed> {
     let why = match state {
-        "OPEN" if now == head.0 => return Ok(()),
-        "OPEN" => return Err(moved(pr)),
+        "OPEN" => return Ok(()),
         "MERGED" => format!("{pr} is already merged."),
         _ => format!("{pr} is already closed."),
     };
