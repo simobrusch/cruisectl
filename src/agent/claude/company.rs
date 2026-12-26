@@ -56,7 +56,7 @@ fn stop(group: &str, key: &str, value: &Value) -> Option<Stop> {
     }
     if is_harmless(&name, value) {
         None
-    } else if UNFIT.contains(&&*name) && value == true {
+    } else if UNFIT.contains(&&*name) {
         Some(Stop::Unfit(name))
     } else {
         Some(Stop::More(name))

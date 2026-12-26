@@ -170,7 +170,7 @@ fn unread(program: Program, path: &Path) -> String {
 fn what(setting: Option<&str>, path: &Path) -> String {
     let path = clean(&path.display().to_string());
     setting.map_or_else(
-        || path.to_string(),
+        || path.clone(),
         |name| format!("{:?} in {path}", clean(name)),
     )
 }

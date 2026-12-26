@@ -441,7 +441,7 @@ async fn a_link_of_a_company_stops_an_agent() {
         let link = stage.runner.company_folder(program).join(name);
         fs::create_dir_all(link.parent().expect("a folder")).expect("create");
         let target = stage.fake.root.join("elsewhere");
-        if name.ends_with(".d") {
+        if name == "managed-settings.d" {
             fs::create_dir(&target).expect("create");
         } else {
             write(&target, "{}");
