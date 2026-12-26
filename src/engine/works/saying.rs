@@ -19,8 +19,8 @@ const MOST_SECTIONS: usize = 40;
 /// The part of an answer about the pull request.
 pub(super) const TASK: &str = "`pull_request`: what colleagues read about the whole change since \
     the branch began, not only about this step. Strangers may read it too. So write what you \
-    changed in your own words, and never name the story, its title or its key, a person, a \
-    folder of this computer, a link, or anything that is confidential.\n\
+    changed in your own words, quote nothing from the story, and never name the story, its title \
+    or its key, a person, a folder of this computer, a link, or anything that is confidential.\n\
     - `title`: the change in one line with at most 70 characters, like \"Add a form for cards\".\n\
     - `summary`: in a few short sentences what is different now, and what a reviewer should look \
     at. Say it plainly if something is missing or uncertain. Claim nothing that you haven't seen.\n\

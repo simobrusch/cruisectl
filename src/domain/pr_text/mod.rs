@@ -37,7 +37,7 @@ pub use naming::{Naming, name};
 pub use ours::{PartFacts, our_part};
 pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
 pub use private::{Places, Private, StoryNames};
-pub use reviewed::{Reviewed, reviewed};
+pub use reviewed::{Reviewed, Shown, reviewed};
 pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
 pub use template::{
     Filled, Filling, Section, Template, TemplateAt, choose_template, fill, find_template, headings,

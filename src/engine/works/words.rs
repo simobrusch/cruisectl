@@ -20,7 +20,7 @@ use super::review::{self, Given};
 use super::saying::Saying;
 use super::texts::PrMeans;
 use super::{plan, test_run};
-use crate::agent::live::story_data;
+use crate::agent::live::{story_data, story_texts};
 use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
 use crate::ai::Choice;
 use crate::clean::clean_lines;
@@ -282,11 +282,16 @@ impl Words {
             titles
         });
         other_titles.retain(|title| *title != story.title);
+        let mut texts = before.map_or_else(Vec::new, |before| before.texts.clone());
+        let new = story_texts(story).into_iter();
+        let new: Vec<String> = new.filter(|text| !texts.contains(text)).collect();
+        texts.extend(new);
         let told = ToldStory {
             title: story.title.clone(),
             print,
             changed,
             other_titles,
+            texts,
         };
         (told, has_changed)
     }

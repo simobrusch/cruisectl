@@ -207,3 +207,80 @@ async fn what_an_agent_says_elsewhere_stays() {
     assert!(pr.body.contains("left its words out"), "{}", pr.body);
     assert!(pr.body.contains("Nobody could pay."), "{}", pr.body);
 }
+
+/// The public pull request of an agent whose story has these lines, and that says this.
+async fn quoting(title: &str, words: &str, message: &str) -> FakePr {
+    let said = json!({
+        "title": title,
+        "summary": words,
+        "sections": [{ "heading": "Why", "text": words }],
+    });
+    let plan = Plan {
+        is_public: true,
+        template: Some("## Why\n".into()),
+        ..with_message(message)
+    };
+    opened(plan, says(&said), |team| {
+        team.change_story(|now| {
+            now.criteria = vec![
+                "Visa works".into(),
+                "Contoso sees at once which of its shops has paid".into(),
+            ];
+        });
+    })
+    .await
+}
+
+/// An agent can take the words of the story for its own.
+#[tokio::test(start_paused = true)]
+async fn no_text_of_the_story_gets_into_a_public_repo() {
+    for (words, private) in [
+        ("Now Visa works.", "visaworks"),
+        ("Now Vi**sa** works.", "visaworks"),
+        (
+            "One sees at once which of its shops has paid.",
+            "seesatoncewhich",
+        ),
+        ("One sees `at once` which of its shops", "seesatoncewhich"),
+    ] {
+        let pr = quoting("Add a form", words, "Add a form").await;
+        assert!(
+            !letters(&pr.body).contains(private),
+            "{words}:\n{}",
+            pr.body
+        );
+    }
+    for title in ["Visa works", "See at once which of its shops has paid"] {
+        let pr = quoting(title, "It has a form.", NAMELESS).await;
+        assert_eq!(pr.title, NAMELESS, "{title}");
+        assert!(pr.body.contains("It has a form."), "{}", pr.body);
+    }
+}
+
+/// The story can change after the agent has read it.
+#[tokio::test(start_paused = true)]
+async fn texts_from_before_a_change_stay_private_too() {
+    let words = |summary: &str| json!({ "title": "", "summary": summary, "sections": [] });
+    let team = Team::new([
+        Turn::plans(),
+        says(&words("Now Visa works.")),
+        Turn {
+            adds: "+more",
+            ..says(&words(""))
+        },
+    ]);
+    let plan = Plan {
+        is_public: true,
+        tests_want: Some("more".into()),
+        ..with_message(NAMELESS)
+    };
+    let stage = Stage::with_team(plan, settings(), Some(team.clone()));
+    stage.start().await;
+    let id = stage.works.add(new_work(1)).await.expect("add");
+    stage.until_step(id, Step::Test).await;
+    team.change_story(|now| now.criteria = vec!["Yen work".into()]);
+    stage.until_held(id).await;
+
+    let body = stage.world.truth().prs[0].body.clone();
+    assert!(body.contains("Now the story."), "{body}");
+}

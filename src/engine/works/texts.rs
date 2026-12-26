@@ -13,9 +13,9 @@ use super::saying::Saying;
 use super::test_run;
 use super::words::{LOOK, Words, unread};
 use crate::domain::pr_text::{
-    Filled, Filling, Naming, PartFacts, Places, Private, SecondReview, StoryNames, SummaryFacts,
-    Template, TemplateAt, TitleStory, accepted, add_part, choose_template, fill, headings, name,
-    our_part, reviewed, summary,
+    Filled, Filling, Naming, PartFacts, Places, Private, SecondReview, Shown, StoryNames,
+    SummaryFacts, Template, TemplateAt, TitleStory, accepted, add_part, choose_template, fill,
+    headings, name, our_part, reviewed, summary,
 };
 use crate::domain::proof::CriterionId;
 use crate::domain::review::ReviewAnswer;
@@ -255,8 +255,11 @@ impl Facts<'_> {
         let told = self.saved.beside.told.iter();
         let titles = told.flat_map(|told| told.other_titles.iter().chain([&told.title]));
         let titles: Vec<String> = titles.cloned().collect();
+        let told = self.saved.beside.told.as_ref();
+        let told_texts = told.map_or(&[][..], |told| &told.texts);
         let story = StoryNames {
             titles: &titles,
+            texts: told_texts,
             site: self.site(),
         };
         write(&Private {
@@ -316,7 +319,12 @@ impl Facts<'_> {
         let summary = self.with_private(|private| {
             let review = self.review.as_ref();
             let review = review.map(|Review { answer, criteria }| {
-                reviewed(answer, criteria.as_deref(), &|text| private.taken_out(text))
+                let shown = if self.tells_story() {
+                    Shown::Words(criteria.as_deref())
+                } else {
+                    Shown::Places
+                };
+                reviewed(answer, shown, &|text| private.taken_out(text))
             });
             let state = match &review {
                 Some(review) => review.review(),
@@ -328,7 +336,8 @@ impl Facts<'_> {
                 commit: head,
                 tests: test_run::state(&self.proof, files),
                 review: state,
-                reviewed: words.filter(|_| saying.is_some()),
+                // In public, it has no words of anybody.
+                reviewed: words.filter(|_| saying.is_some() || !self.tells_story()),
                 is_clean: work.described.as_ref() == Some(head),
                 said: saying.and_then(|saying| saying.summary.as_deref()),
                 is_withheld: saying.is_none(),

@@ -9,12 +9,14 @@ use super::confidential::without_secrets;
 use super::summary::{Count, SecondReview};
 use crate::domain::proof::{Answer, Target};
 use crate::domain::review::{
-    AiFinding, CriterionAnswer, Decision, Described, FindingState, Reply, ReviewAnswer, Said,
+    AiFinding, CriterionAnswer, Decision, Described, FindingState, Found, Reply, ReviewAnswer, Said,
 };
 
 /// In characters, for each of the three lists. All of the description has to fit into what
 /// GitHub takes.
 const MOST: usize = 2_000;
+const NO_WORDS: &str = "Everybody can see this repository, so what the agents say about this \
+    stays with the person who started them.\n";
 
 /// A review as the summary tells it.
 pub struct Reviewed {
@@ -28,54 +30,97 @@ impl Reviewed {
     }
 }
 
-/// `criteria` are those of the story if the text may tell them. `told` takes out what only
-/// the engine knows, such as its logins.
+/// How much of a review others may read.
+#[derive(Clone, Copy, Debug)]
+pub enum Shown<'a> {
+    /// Also the words of agents and of the user. The criteria are those of the story, if
+    /// somebody knows them.
+    Words(Option<&'a [String]>),
+    /// Nothing that somebody wrote about the story. A reviewer compares the change with it, so
+    /// its words quote it all the time.
+    Places,
+}
+
+/// `told` takes out what only the engine knows, such as its logins.
 pub fn reviewed(
     answer: &ReviewAnswer,
-    criteria: Option<&[String]>,
+    shown: Shown<'_>,
     told: &dyn Fn(&str) -> String,
 ) -> Reviewed {
     let word = |text: &str| span(&without_secrets(&told(text)));
+    let (criteria, has_words) = match shown {
+        Shown::Words(criteria) => (criteria, true),
+        Shown::Places => (None, false),
+    };
     // Another number of them is another story.
     let names = criteria.filter(|names| names.len() == answer.criteria.len());
     let criteria = answer.criteria.iter().enumerate().map(|(at, criterion)| {
         let name = names.map(|names| word(&names[at]));
         let name = name.unwrap_or_else(|| format!("Criterion {}", at + 1));
-        format!("{name}: {}", met(criterion, &word))
+        let proof = proof(criterion, &word).filter(|_| has_words);
+        let proof = proof.map(|proof| format!(", see {proof}"));
+        format!("{name}: {}{}", met(criterion), proof.unwrap_or_default())
     });
     let mut count = Count::default();
     let mut open = Vec::new();
     for finding in &answer.findings {
         count.found += 1;
-        open.extend(state(finding, &mut count, &word).map(|state| line(finding, &state, &word)));
+        open.extend(state(finding, &mut count).map(|State { text, reason }| {
+            let reason = reason.filter(|_| has_words);
+            let reason = reason.map(|reason| format!(": {}", word(reason.as_str())));
+            let state = format!("{text}{}", reason.unwrap_or_else(|| ".".into()));
+            if has_words {
+                line(finding, &state, &word)
+            } else {
+                format!("{}. {state}", seen_place(finding))
+            }
+        }));
     }
     let left_out = answer.left_out.high + answer.left_out.low;
     count.found += left_out;
     count.open += left_out;
+    let has_more = !answer.findings.is_empty() || !answer.checked.is_empty();
     let checked = answer.checked.iter().map(|said| word(said.as_str()));
+    let checked = list("It has checked:", checked, answer.left_out.checked);
     let unsure = "It can't tell whether the title and the description fit the change.\n";
     let blocks = [
         list("Whether the criteria of the story are met:", criteria, 0),
         list("Its points that nobody has fixed:", open, left_out),
-        list("It has checked:", checked, answer.left_out.checked),
+        checked.filter(|_| has_words),
         (answer.description == Some(Described::Unsure)).then(|| unsure.into()),
+        (!has_words && has_more).then(|| NO_WORDS.into()),
     ];
     let blocks: Vec<String> = blocks.into_iter().flatten().collect();
     let text = blocks.join("\n");
     Reviewed { count, text }
 }
 
+/// What became of a finding.
+struct State<'a> {
+    /// Without a full stop.
+    text: String,
+    reason: Option<&'a Said>,
+}
+
 /// Counts the finding, and says what became of it if it isn't done.
-fn state(finding: &AiFinding, count: &mut Count, word: &dyn Fn(&str) -> String) -> Option<String> {
-    let because = |who: &str, reason: &Said| {
-        let reason = word(reason.as_str());
-        Some(format!("Rejected by {who}: {reason}"))
+fn state<'a>(finding: &'a AiFinding, count: &mut Count) -> Option<State<'a>> {
+    let only = |text: &str| {
+        Some(State {
+            text: text.into(),
+            reason: None,
+        })
+    };
+    let rejected = |who: &str, reason| {
+        Some(State {
+            text: format!("Rejected by {who}"),
+            reason: Some(reason),
+        })
     };
     match (&finding.decision, &finding.state) {
         // The word of the user counts more than what any agent says.
         (Some(Decision::Rejects(reason)), _) => {
             count.dismissed += 1;
-            because("the person who started the agent", reason)
+            rejected("the person who started the agent", reason)
         }
         (_, FindingState::Gone { fixed: Some(_) }) => {
             count.fixed += 1;
@@ -87,17 +132,18 @@ fn state(finding: &AiFinding, count: &mut Count, word: &dyn Fn(&str) -> String) 
         }
         (_, FindingState::Fixed(_)) => {
             count.open += 1;
-            let text = "The agent that wrote the change says that it is fixed. Nobody has \
-                checked that yet.";
-            Some(text.into())
+            only(
+                "The agent that wrote the change says that it is fixed. Nobody has checked that \
+                 yet",
+            )
         }
         (Some(Decision::Wants), _) => {
             count.open += 1;
-            Some("Open. The person who started the agent wants it fixed.".into())
+            only("Open. The person who started the agent wants it fixed")
         }
         (None, FindingState::Open) => {
             count.open += 1;
-            Some("Open.".into())
+            only("Open")
         }
         (None, FindingState::Rejected { reason, reply }) => {
             let reviewer = match reply {
@@ -109,8 +155,22 @@ fn state(finding: &AiFinding, count: &mut Count, word: &dyn Fn(&str) -> String) 
             count.rejected += usize::from(is_agreed);
             count.disputed += usize::from(!is_agreed);
             let who = format!("the agent that wrote the change, {reviewer}");
-            because(&who, reason)
+            rejected(&who, reason)
         }
+    }
+}
+
+/// Where a finding is, if the change really has this place. An agent could write anything
+/// into another one.
+fn seen_place(finding: &AiFinding) -> String {
+    let place = finding.place.as_ref();
+    match place.filter(|place| place.found == Found::Yes) {
+        Some(place) => {
+            let line = place.line.map(|line| format!(", line {line}"));
+            let path = span(&without_secrets(&place.path));
+            format!("{path}{}", line.unwrap_or_default())
+        }
+        None => "No place in the change".into(),
     }
 }
 
@@ -123,23 +183,21 @@ fn line(finding: &AiFinding, state: &str, word: &dyn Fn(&str) -> String) -> Stri
     format!("{words}{}. {state}", place.unwrap_or_default())
 }
 
-fn met(criterion: &CriterionAnswer, word: &dyn Fn(&str) -> String) -> String {
-    let answer = match criterion.proposal.answer {
+fn met(criterion: &CriterionAnswer) -> &'static str {
+    match criterion.proposal.answer {
         Answer::Met => "met",
         Answer::NotMet => "not met",
         Answer::Unsure => "it can't tell",
-    };
-    let place = criterion
-        .proposal
-        .target
-        .as_ref()
-        .map(|target| match target {
-            Target::Test { path, name } => format!("the test {} in {}", word(name), word(path)),
-            Target::Change { path, line } => format!("{}, line {line}", word(path)),
-            Target::Check { name } => format!("the check {}", word(name)),
-        });
-    let place = place.map(|place| format!(", see {place}"));
-    format!("{answer}{}", place.unwrap_or_default())
+    }
+}
+
+fn proof(criterion: &CriterionAnswer, word: &dyn Fn(&str) -> String) -> Option<String> {
+    let target = criterion.proposal.target.as_ref();
+    target.map(|target| match target {
+        Target::Test { path, name } => format!("the test {} in {}", word(name), word(path)),
+        Target::Change { path, line } => format!("{}, line {line}", word(path)),
+        Target::Check { name } => format!("the check {}", word(name)),
+    })
 }
 
 /// As many as fit. `more` were left out before.

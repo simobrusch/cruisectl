@@ -1,5 +1,5 @@
 //! Leaves out of the words of an agent what only this computer or this story knows: the
-//! folders of the work, the logins, and where a repository is public, the title of the story
+//! folders of the work, the logins, and where a repository is public, the texts of the story
 //! and the address of Jira.
 //!
 //! The agent is told to leave them out, but it can be led by what it has read. Its words are
@@ -111,6 +111,9 @@ fn is_path(text: &str) -> bool {
 pub struct StoryNames<'a> {
     /// All that the story had since the agent knows it.
     pub titles: &'a [String],
+    /// The other texts that an agent has read of it: its criteria, the lines of its
+    /// description, and the titles of the stories beside it.
+    pub texts: &'a [String],
     /// The host of Jira, such as `shop.atlassian.net`.
     pub site: Option<&'a str>,
 }
@@ -134,6 +137,10 @@ impl fmt::Debug for Private<'_> {
 /// How often a text that is read as Markdown is read again. Code can show signs of Markdown
 /// or HTML that a reader easily sees through.
 const READINGS: usize = 3;
+/// So many words in a row are no chance any more: somebody has copied them from the story.
+const ROW: usize = 6;
+/// So many letters are in hardly any word that people write for another reason.
+const LONG: usize = 12;
 /// The signs of Markdown that can be inside of a word.
 const SIGNS: [char; 5] = ['\\', '~', '*', '_', '`'];
 
@@ -157,23 +164,27 @@ impl Private<'_> {
     /// Whether a title of the agent says nothing of its own, or what must stay here. Here a
     /// title with a single word counts too.
     pub fn is_title_of_story(&self, title: &str) -> bool {
-        let titles = self.story.map_or(&[][..], |story| story.titles);
+        let Some(story) = &self.story else {
+            return false;
+        };
+        let texts = story.texts.iter().filter(|text| is_telling(text));
+        let names: Vec<Name> = story.titles.iter().chain(texts).map(Name::of).collect();
         ways_to_read(title).iter().any(|text| {
             let words = words(text);
-            let mut titles = titles.iter().map(|title| joined(title));
-            titles.any(|title| !title.is_empty() && find(&words, &title, 0).is_some())
+            let mut names = names.iter().filter(|name| !name.letters.is_empty());
+            names.any(|name| find(&words, name, 0).is_some())
         })
     }
 
     /// How often one can read something private in this Markdown.
     pub fn count_in(&self, markdown: &str) -> usize {
-        ways_to_read(markdown)
-            .iter()
-            .map(|text| self.count_as_it_is(text))
-            .sum()
+        let rows = self.story.map(rows).unwrap_or_default();
+        let texts = ways_to_read(markdown);
+        let counts = texts.iter().map(|text| self.count_as_it_is(text, &rows));
+        counts.sum()
     }
 
-    fn count_as_it_is(&self, text: &str) -> usize {
+    fn count_as_it_is(&self, text: &str, rows: &[String]) -> usize {
         let is_changed = [
             without_places(text, self.places),
             (self.without_logins)(text),
@@ -183,9 +194,10 @@ impl Private<'_> {
             return count;
         };
         let words = words(text);
-        let titles = story.titles.iter().filter(|title| is_telling(title));
-        let site = story.site.into_iter().map(joined);
-        for private in titles.map(|title| joined(title)).chain(site) {
+        let all: String = words.iter().map(|word| &*word.letters).collect();
+        count += rows.iter().filter(|row| all.contains(&***row)).count();
+        let site = story.site.into_iter().map(Name::of);
+        for private in story.names().map(Name::of).chain(site) {
             let mut from = 0;
             while let Some(found) = find(&words, &private, from) {
                 count += 1;
@@ -194,6 +206,28 @@ impl Private<'_> {
         }
         count
     }
+}
+
+impl StoryNames<'_> {
+    /// All texts that are taken out as a whole.
+    fn names(&self) -> impl Iterator<Item = &String> {
+        let all = self.titles.iter().chain(self.texts);
+        all.filter(|text| is_telling(text))
+    }
+}
+
+/// The letters of all rows of words in the texts of the story. A path or an address counts
+/// as one word, since the same place in the code can be in the words of the agent too.
+fn rows(story: StoryNames<'_>) -> Vec<String> {
+    let mut rows = Vec::new();
+    for text in story.titles.iter().chain(story.texts) {
+        let words: Vec<String> = text.split_whitespace().map(joined).collect();
+        let words: Vec<String> = words.into_iter().filter(|word| !word.is_empty()).collect();
+        rows.extend(words.windows(ROW).map(<[String]>::concat));
+    }
+    // Single letters or digits can be together by chance.
+    rows.retain(|row| row.chars().count() >= LONG);
+    rows
 }
 
 /// The text as it is, and as a reader of it sees it.
@@ -297,11 +331,34 @@ fn joined(text: &str) -> String {
     words(text).into_iter().map(|word| word.letters).collect()
 }
 
+/// Something private that is looked for as a whole.
+struct Name {
+    letters: String,
+    /// Written together, it is a usual word that says nothing about the story, as "login" is
+    /// for "Log in".
+    is_usual_together: bool,
+}
+
+impl Name {
+    fn of(text: impl AsRef<str>) -> Self {
+        let words = words(text.as_ref());
+        let letters: String = words.iter().map(|word| &*word.letters).collect();
+        Self {
+            is_usual_together: words.len() == 2 && letters.chars().count() < LONG,
+            letters,
+        }
+    }
+}
+
 /// Which words from this one on have these letters together. Whatever is between them and
 /// wherever they are split, a reader sees the same.
-fn find(words: &[Word], letters: &str, from: usize) -> Option<Range<usize>> {
+fn find(words: &[Word], name: &Name, from: usize) -> Option<Range<usize>> {
     let starts_at = |start: usize| {
-        let mut rest = letters;
+        let is_usual = name.is_usual_together && words[start].letters == name.letters;
+        let mut rest = name.letters.as_str();
+        if is_usual {
+            return None;
+        }
         for (at, word) in words.iter().enumerate().skip(start) {
             rest = rest.strip_prefix(&*word.letters)?;
             if rest.is_empty() {
@@ -318,13 +375,13 @@ fn is_telling(title: &str) -> bool {
     words(title).len() > 1
 }
 
-/// The text without the titles of the story and without addresses of Jira.
+/// The text without the titles and whole lines of the story and without addresses of Jira.
 fn without_story(text: &str, story: &StoryNames<'_>) -> String {
     let mut text = match story.site.map(str::trim).filter(|site| !site.is_empty()) {
         Some(site) => without_site(text, site),
         None => text.into(),
     };
-    let mut titles: Vec<&String> = story.titles.iter().filter(|x| is_telling(x)).collect();
+    let mut titles: Vec<&String> = story.names().collect();
     // One can be the start of another.
     titles.sort_by_key(|title| std::cmp::Reverse(title.len()));
     for title in titles {
@@ -335,7 +392,7 @@ fn without_story(text: &str, story: &StoryNames<'_>) -> String {
 
 fn without_title(text: &str, title: &str) -> String {
     let words = words(text);
-    let letters = joined(title);
+    let name = Name::of(title);
     let title = title.trim();
     // Signs around the words of a title belong to it, such as a bracket at its end.
     let is_letter = |c: char| c.is_alphanumeric();
@@ -344,7 +401,7 @@ fn without_title(text: &str, title: &str) -> String {
     let end = &title[end.len()..];
     let mut safe = String::with_capacity(text.len());
     let (mut done, mut from) = (0, 0);
-    while let Some(found) = find(&words, &letters, from) {
+    while let Some(found) = find(&words, &name, from) {
         let before = &text[done..words[found.start].at.start];
         safe += before.strip_suffix(start).unwrap_or(before);
         safe += "the story";
