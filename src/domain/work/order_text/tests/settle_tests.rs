@@ -1,6 +1,7 @@
 //! What becomes of a finding after the writer has answered.
 
 use super::*;
+use crate::domain::review::{Asked as Reviewed, read_review};
 use crate::domain::work::{Answer, Rejection, Settled};
 
 fn says(id: &str, how: Settled) -> FixAnswers {
@@ -86,22 +87,70 @@ fn an_answer_never_changes_what_the_user_decided() {
     }
 }
 
-#[test]
-fn the_user_can_read_why_the_agent_was_against_it() {
-    let before = AiFinding {
-        decision: Some(Decision::Wants),
-        ..finding("f", "Leaks.")
-    };
-    let answers = FixAnswers {
+fn against_user() -> FixAnswers {
+    FixAnswers {
         answers: Vec::new(),
         against_user: vec![Rejection {
             point: finding_point("f"),
             reason: "Wrong.".into(),
         }],
-    };
-    let after = after(&before, &answers, None);
+    }
+}
+
+/// Whether the agent likes it or not, it has to be fixed. As a rejection, no review
+/// could ever say that it is gone.
+#[test]
+fn a_rejection_never_changes_what_the_user_wants() {
+    let states = [
+        FindingState::Open,
+        FindingState::Fixed(head()),
+        rejected(Reply::No),
+    ];
+    for state in states {
+        let before = AiFinding {
+            state,
+            decision: Some(Decision::Wants),
+            ..finding("f", "Leaks.")
+        };
+        for answers in [against_user(), says("f", no("Something else."))] {
+            // When the agent ends, and once more with the commit.
+            assert_eq!(after(&before, &answers, None), before);
+            assert_eq!(after(&before, &answers, Some(&next_commit())), before);
+        }
+        let fixed = after(&before, &says("f", Settled::Fixed), Some(&next_commit()));
+        assert_eq!(fixed.state, FindingState::Fixed(next_commit()));
+    }
+}
+
+/// The user has taken the decision back before the commit was there.
+#[test]
+fn without_the_wish_the_rejection_counts() {
+    let after = after(&finding("f", "Leaks."), &against_user(), None);
     assert_eq!(after.state, rejected(Reply::NotYet));
-    assert!(after.starts_round());
+}
+
+#[test]
+fn what_the_user_wants_is_done_once_a_review_says_so() {
+    let wanted = AiFinding {
+        decision: Some(Decision::Wants),
+        ..finding("f", "Leaks.")
+    };
+    // The user has repaired it by hand.
+    let after = after(&wanted, &against_user(), None);
+    let commit = next_commit();
+    let asked = Reviewed {
+        commit: &commit,
+        criteria: &[],
+        has_description: false,
+        changes: &[],
+        earlier: &[after],
+    };
+    let answer = json!({
+        "criteria": [], "description": null, "findings": [], "checked": ["All of it"],
+        "earlier": [{ "number": 1, "now": "gone", "line": null, "words": null }],
+    });
+    let review = read_review(&answer, &asked).expect("a review");
+    assert!(review.is_settled(&commit));
 }
 
 /// The same answer can come twice: when the fix ends, and with its commit.

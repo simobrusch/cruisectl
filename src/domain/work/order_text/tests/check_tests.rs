@@ -194,6 +194,153 @@ fn a_blank_log_shows_no_lines() {
     assert_eq!(told["missing"], json!(["The log says nothing"]));
 }
 
+/// Of many failed jobs, only the first ones are read.
+#[test]
+fn a_log_that_nobody_read_is_not_called_silent() {
+    let unread = FailedJob {
+        finding: None,
+        ..job(9, Log::default())
+    };
+    let told = told(unread);
+    assert_eq!(told.get("log"), None);
+    assert_eq!(told["missing"], json!(["Nobody has read the log"]));
+}
+
+const FEW: &str = "Only the lines near the error, or the last ones, were read";
+
+#[test]
+fn without_the_whole_log_the_few_lines_are_called_that() {
+    let mut case = Case::with_job(with_error_at(100, 300));
+    case.are_logs_read = false;
+
+    let told = case.data()["failed_checks"][0]["jobs"][0].clone();
+
+    assert_eq!(lines(&told).len(), 21);
+    assert_eq!(told["log"][0]["left_out_before"], 90);
+    assert_eq!(told["missing"], json!([FEW]));
+}
+
+/// The place of the error belongs to the few lines of the failure.
+#[test]
+fn another_log_is_not_taken_for_the_whole_one() {
+    let (failures, _) = as_read(&[(7, failure(vec![with_error_at(100, 300)]))]);
+    let other = |line| log_of((0..300).map(|at| format!("{line} {at}")).collect());
+    let mut case = Case::with_job(job(9, log(3)));
+    case.failures = failures;
+    let told = |logs: &[(u64, Log)]| {
+        let known = PointFacts {
+            head: &head(),
+            failures: &case.failures,
+            logs,
+            talk: None,
+            review: None,
+            criteria: &[],
+            hide: &ToOwned::to_owned,
+        };
+        fix_order(&[check()], &known).data["failed_checks"][0]["jobs"][0].clone()
+    };
+
+    // Of another attempt, for example.
+    let strange = told(&[(9, other("other"))]);
+    assert_eq!(lines(&strange).len(), 21);
+    assert_eq!(strange["missing"], json!([FEW]));
+    // Of another job.
+    assert_eq!(told(&[(8, other("line"))]), strange);
+
+    let whole = told(&[(9, other("line"))]);
+    assert_eq!(lines(&whole).len(), 225);
+    assert_eq!(whole.get("missing"), None);
+}
+
+/// Nobody has looked for the error in it, but the log was read afterwards.
+#[test]
+fn the_whole_log_of_an_unread_job_is_told() {
+    let few = FailedJob {
+        finding: None,
+        ..job(9, Log::default())
+    };
+    let known = PointFacts {
+        head: &head(),
+        failures: &[(7, failure(vec![few]))],
+        logs: &[(9, log(300))],
+        talk: None,
+        review: None,
+        criteria: &[],
+        hide: &ToOwned::to_owned,
+    };
+    let told = fix_order(&[check()], &known).data["failed_checks"][0]["jobs"][0].clone();
+    assert_eq!(lines(&told).len(), 200);
+    assert_eq!(told.get("missing"), None);
+}
+
+#[test]
+fn of_very_many_failed_jobs_the_rest_is_counted() {
+    let mut case = Case::with_told(vec![whole_run(), check()]);
+    let jobs = (0..1_000).map(|id| job(id, log(3))).collect();
+    case.failures = vec![(7, failure(jobs))];
+
+    let data = case.data();
+
+    let run = &data["failed_checks"][0];
+    assert_eq!(run["jobs"].as_array().map(Vec::len), Some(50));
+    // The other check has one of them.
+    assert_eq!(run["more_jobs"], 949);
+    assert_eq!(data["failed_checks"][1]["jobs"][0]["job"], "tests 9");
+    assert_eq!(data["failed_checks"][1].get("more_jobs"), None);
+}
+
+#[test]
+fn too_many_checks_wait_for_the_next_round() {
+    let check = |job| Open::Check {
+        name: format!("tests {job}"),
+        run: Some(7),
+        job: Some(job),
+    };
+    let mut case = Case::with_told((0..60).map(check).collect());
+    case.failures = vec![(7, failure((0..60).map(|id| job(id, log(3))).collect()))];
+
+    let order = case.order();
+
+    assert_eq!(
+        order.data["failed_checks"].as_array().map(Vec::len),
+        Some(50)
+    );
+    let waiting: Vec<_> = (50..60).map(|id| (check(id), NotTold::TooMany)).collect();
+    assert_eq!(order.not_told, waiting);
+}
+
+#[test]
+fn long_reasons_and_names_stay_small() {
+    let long = |id| {
+        let mut job = job(id, log(3));
+        job.name = "🦀".repeat(5_000);
+        job.step.as_mut().expect("a step").name = "🦀".repeat(5_000);
+        job.finding.as_mut().expect("a finding").text = vec!["🦀".repeat(5_000)];
+        job
+    };
+    let mut case = Case::with_told(vec![whole_run()]);
+    case.failures = vec![(7, failure((0..50).map(long).collect()))];
+
+    let data = case.data();
+
+    let jobs = data["failed_checks"][0]["jobs"].as_array().expect("jobs");
+    let sizes = |of: fn(&Value) -> &Value| -> Vec<usize> {
+        let texts = jobs.iter().filter_map(|job| of(job).as_str());
+        texts.map(str::len).collect()
+    };
+    let reasons = sizes(|job| &job["probably"]["text"]);
+    let sum: usize = reasons.iter().sum();
+    assert!(sum > 30 * 1024 && sum < 33 * 1024, "{sum}");
+    assert!(reasons.iter().all(|size| *size > 600), "{reasons:?}");
+    assert_eq!(sizes(|job| &job["job"]), vec![803; 50]);
+    assert_eq!(sizes(|job| &job["step"]), vec![803; 50]);
+
+    // One alone has the room of all.
+    let one = told(long(9));
+    let text = one["probably"]["text"].as_str().map(str::len);
+    assert_eq!(text, Some(16_003));
+}
+
 #[test]
 fn a_long_message_is_cut() {
     let mut job = job(9, log(3));

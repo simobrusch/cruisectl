@@ -22,17 +22,15 @@ mod log;
 mod tests;
 mod words;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::Open;
 use crate::clean::{clean, clean_lines};
 use crate::domain::review::{About, AiFinding, ReviewAnswer};
-use crate::domain::{Failure, Sha, Talk};
+use crate::domain::{Failure, Log, Sha, Talk};
 
 pub use answers::{FixAnswers, NoAnswers, answers_shape, read_answers, settle_findings};
 use checks::FailedCheck;
-use comments::Rank;
 
 /// An agent does better with a few comments at a time. The rest stays open and
 /// comes with the next round.
@@ -47,6 +45,7 @@ pub struct PointFacts<'a> {
     pub head: &'a Sha,
     /// Why runs failed at their newest attempt, by the ID of the run.
     pub failures: &'a [(u64, Failure)],
+    pub logs: &'a [(u64, Log)],
     /// `None` if nobody could read it.
     pub talk: Option<&'a Talk>,
     /// The newest review of our own.
@@ -70,17 +69,9 @@ pub struct FixOrder {
     pub task: String,
     /// The comments by their number in the order, from 1. [`read_answers`] needs
     /// them.
-    pub asked: Vec<Asked>,
+    pub asked: Vec<Open>,
     /// The points that aren't in the order. They stay open.
     pub not_told: Vec<(Open, NotTold)>,
-}
-
-/// A comment that the agent has to answer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Asked {
-    pub point: Open,
-    /// The user has decided that it has to be fixed.
-    pub is_wanted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +84,8 @@ pub enum NotTold {
     Colleague,
     /// Only the title or the description of the pull request is wrong. See [`needs_code`].
     Description,
+    /// The main branch has to be merged first.
+    NotMerged,
     /// There are too many for one round.
     TooMany,
     /// An order of the user or a weakened check. This order doesn't tell those.
@@ -157,10 +150,7 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
         let files = conflicts(&files, &texts);
         order.add("conflicts", files, words::CONFLICTS, words::FIX_CONFLICTS);
     }
-    let asked = comments.into_iter().map(|(point, comment)| Asked {
-        point: point.clone(),
-        is_wanted: comment.rank == Rank::Wanted,
-    });
+    let asked = comments.into_iter().map(|(point, _)| point.clone());
     order.end(asked.collect(), not_told)
 }
 
@@ -195,7 +185,7 @@ impl Writer {
         self.tasks.push(task);
     }
 
-    fn end(mut self, asked: Vec<Asked>, not_told: Vec<(Open, NotTold)>) -> FixOrder {
+    fn end(mut self, asked: Vec<Open>, not_told: Vec<(Open, NotTold)>) -> FixOrder {
         if !self.tasks.is_empty() {
             let is_asked = !asked.is_empty();
             self.tasks.insert(0, words::TASK);

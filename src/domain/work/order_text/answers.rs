@@ -5,7 +5,6 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::Asked;
 use crate::domain::Sha;
 use crate::domain::review::{AiFinding, FindingState, Reply, Said};
 use crate::domain::work::{Answer, Open, Rejection, Settled};
@@ -78,7 +77,11 @@ pub fn answers_shape() -> Value {
 /// One with no answer, with two that contradict each other, or rejected without a
 /// reason isn't in it. A number that no comment has makes all of them unusable:
 /// who counts in another way means other comments.
-pub fn read_answers(answer: &Value, asked: &[Asked]) -> Result<FixAnswers, NoAnswers> {
+pub fn read_answers(
+    answer: &Value,
+    asked: &[Open],
+    _findings: &[AiFinding],
+) -> Result<FixAnswers, NoAnswers> {
     let all = answer.get("answers").and_then(Value::as_array);
     let all = all.ok_or(NoAnswers::Form)?;
     // A list would be read as the parts of an answer in their order.
@@ -94,11 +97,8 @@ pub fn read_answers(answer: &Value, asked: &[Asked]) -> Result<FixAnswers, NoAns
     let mut read = FixAnswers::default();
     for (number, asked) in (1..).zip(asked) {
         let about: Vec<&RawAnswer> = all.iter().filter(|one| one.number == number).collect();
-        let point = asked.point.clone();
+        let point = asked.clone();
         match settled(&about) {
-            Some(Settled::Rejected(reason)) if asked.is_wanted => {
-                read.against_user.push(Rejection { point, reason });
-            }
             Some(how) => read.answers.push(Answer { point, how }),
             None => {}
         }

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::domain::Answered;
-use crate::domain::proof::CriterionId;
 
 fn wanted(id: &str) -> AiFinding {
     AiFinding {
@@ -47,11 +46,7 @@ fn the_order_says_what_the_user_wants() {
     assert_eq!(comments[0]["text"], "Name it better.");
     assert_eq!(comments[0]["user_wants"], true);
     assert_eq!(comments[1].get("user_wants"), None);
-    let asked = |id, is_wanted| Asked {
-        point: finding_point(id),
-        is_wanted,
-    };
-    assert_eq!(order.asked, [asked("b", true), asked("a", false)]);
+    assert_eq!(order.asked, [finding_point("b"), finding_point("a")]);
     assert!(order.explains.contains("`user_wants`") && order.task.contains("`user_wants`"));
 }
 
@@ -182,6 +177,32 @@ fn a_place_that_nobody_found_is_called_that() {
     );
 }
 
+/// The newest review was unsure about it, so nobody looked at the place again.
+#[test]
+fn a_place_in_an_older_commit_is_called_old() {
+    let note = |found| {
+        let mut old = finding("f", "Leaks.");
+        old.seen = Sha("older".into());
+        old.place.as_mut().expect("a place").found = found;
+        first(&Case::with_findings(vec![old]))["note"].clone()
+    };
+    let old = "The lines may have changed since, so the place may be another one";
+    assert_eq!(note(Found::Yes), old);
+    assert_eq!(
+        note(Found::NoLine),
+        format!("The file has no such line. {old}")
+    );
+
+    // Without a place there is nothing to say about it.
+    let nowhere = AiFinding {
+        place: None,
+        seen: Sha("older".into()),
+        ..finding("f", "Leaks.")
+    };
+    let told = first(&Case::with_findings(vec![nowhere]));
+    assert_eq!(told.get("note"), None);
+}
+
 #[test]
 fn a_comment_without_a_place_has_none() {
     let mut thread = thread(vec![remark("r", "Rounds down.")]);
@@ -252,10 +273,57 @@ fn too_many_comments_wait_for_the_next_round() {
 
     assert_eq!(order.data["comments"].as_array().map(Vec::len), Some(50));
     assert_eq!(order.asked.len(), 50);
-    // What the user wants never waits.
-    assert_eq!(order.asked[0].point, finding_point("f"));
+    // What the user wants comes first.
+    assert_eq!(order.asked[0], finding_point("f"));
     let waiting: Vec<_> = (49..60)
         .map(|id| (remark_point(&format!("r{id}")), NotTold::TooMany))
         .collect();
     assert_eq!(order.not_told, waiting);
+}
+
+#[test]
+fn long_comments_wait_for_the_next_round_too() {
+    let long = |id: usize| remark(&format!("r{id}"), &"ü".repeat(4_000));
+    let mut case = Case::with_thread(thread((0..20).map(long).collect()));
+    case.told.push(finding_point("f"));
+    case.review = Some(review(vec![wanted("f")]));
+
+    let order = case.order();
+
+    let size = order.data["comments"].to_string().len();
+    assert!(size > 55 * 1024 && size < 65 * 1024, "{size}");
+    // What the user wants comes first, and nothing is lost.
+    assert_eq!(order.asked[0], finding_point("f"));
+    let waiting = order.not_told.iter();
+    assert!(waiting.clone().all(|(_, why)| *why == NotTold::TooMany));
+    let waiting = waiting.map(|(point, _)| point.clone());
+    let all: Vec<Open> = order.asked[1..].iter().cloned().chain(waiting).collect();
+    assert_eq!(all, case.told[..20]);
+}
+
+/// Otherwise it would wait for ever.
+#[test]
+fn a_comment_that_is_too_long_alone_is_told() {
+    let mut thread = thread(vec![remark("r", "Slow."), remark("s", "Old.")]);
+    thread.place.as_mut().expect("a place").path = "x".repeat(70_000);
+    assert_eq!(Case::with_thread(thread).order().asked, [remark_point("r")]);
+}
+
+#[test]
+fn a_long_criterion_is_cut() {
+    let words = "ü".repeat(4_001);
+    let one = AiFinding {
+        criterion: Some(CriterionId::of(&words)),
+        ..finding("f", "Leaks.")
+    };
+    let mut case = Case::with_findings(vec![one]);
+    case.criteria = vec![words];
+    let told = first(&case);
+    let count = told["criterion"].as_str().map(|text| text.chars().count());
+    assert_eq!(count, Some(4_001));
+    assert!(
+        told["criterion"]
+            .as_str()
+            .is_some_and(|text| text.ends_with('…'))
+    );
 }

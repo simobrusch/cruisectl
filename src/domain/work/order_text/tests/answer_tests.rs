@@ -4,17 +4,26 @@ use super::*;
 use crate::domain::work::{Answer, Rejection, Settled};
 
 /// A finding, a comment, and a finding that the user wants.
-fn asked() -> Vec<Asked> {
-    let one = |point, is_wanted| Asked { point, is_wanted };
-    vec![
-        one(finding_point("f"), false),
-        one(remark_point("r"), false),
-        one(finding_point("w"), true),
-    ]
+fn asked() -> Vec<Open> {
+    vec![finding_point("f"), remark_point("r"), finding_point("w")]
+}
+
+fn decided(id: &str, decision: Option<Decision>) -> AiFinding {
+    AiFinding {
+        decision,
+        ..finding(id, "Leaks.")
+    }
+}
+
+/// With what the user has decided when the agent ends.
+fn read_with(answers: &Value, now: &[AiFinding]) -> Result<FixAnswers, NoAnswers> {
+    let answer = json!({ "cannot": null, "answers": answers });
+    read_answers(&answer, &asked(), now)
 }
 
 fn read(answers: &Value) -> Result<FixAnswers, NoAnswers> {
-    read_answers(&json!({ "cannot": null, "answers": answers }), &asked())
+    let now = [decided("f", None), decided("w", Some(Decision::Wants))];
+    read_with(answers, &now)
 }
 
 fn one(number: impl Into<Value>, how: &str, reason: impl Into<Value>) -> Value {
@@ -69,6 +78,54 @@ fn a_rejection_without_a_reason_is_open() {
             "{reason}"
         );
     }
+}
+
+#[test]
+fn a_placeholder_is_no_reason() {
+    for reason in [
+        "null",
+        "None",
+        "N/A",
+        " n/a. ",
+        "Not applicable",
+        "undefined",
+        "no reason",
+    ] {
+        let answers = json!([one(2, "rejected", reason)]);
+        assert_eq!(counted(&answers), [], "{reason}");
+        // Beside a real reason it says nothing either.
+        let answers = json!([one(2, "rejected", reason), one(2, "rejected", "Wrong.")]);
+        assert_eq!(counted(&answers), [rejected(remark_point("r"), "Wrong.")]);
+    }
+    let reason = "None of the callers can pass null.";
+    let answers = json!([one(2, "rejected", reason)]);
+    assert_eq!(counted(&answers), [rejected(remark_point("r"), reason)]);
+}
+
+/// The user can decide while the agent works.
+#[test]
+fn what_the_user_wants_when_the_agent_ends_counts() {
+    let answers = json!([one(1, "rejected", "Wrong."), one(3, "rejected", "Wrong.")]);
+    let points = |now: &[AiFinding]| {
+        let read = read_with(&answers, now).expect("answers");
+        let against = read.against_user.into_iter().map(|one| one.point);
+        let answers = read.answers.into_iter().map(|one| one.point);
+        (answers.collect::<Vec<_>>(), against.collect::<Vec<_>>())
+    };
+    let (f, w) = (finding_point("f"), finding_point("w"));
+
+    // Wanted since.
+    let now = [
+        decided("f", Some(Decision::Wants)),
+        decided("w", Some(Decision::Wants)),
+    ];
+    assert_eq!(points(&now), (vec![], vec![f.clone(), w.clone()]));
+    // Not wanted any more.
+    let no = Some(Decision::Rejects(said("Not now")));
+    let now = [decided("f", None), decided("w", no)];
+    assert_eq!(points(&now), (vec![f.clone(), w], vec![]));
+    // Nobody knows what the user thinks of the other one.
+    assert_eq!(points(&[decided("f", None)]), (vec![f], vec![]));
 }
 
 #[test]
@@ -130,6 +187,15 @@ fn a_number_that_no_comment_has_makes_all_unusable() {
     }
 }
 
+/// To JSON Schema, 1.0 is an integer.
+#[test]
+fn a_whole_number_can_be_written_in_two_ways() {
+    let answers = json!([one(1.0, "fixed", Value::Null)]);
+    assert_eq!(counted(&answers), [fixed(finding_point("f"))]);
+    let unknown = json!([one(4.0, "fixed", Value::Null)]);
+    assert_eq!(read(&unknown), Err(NoAnswers::UnknownNumber));
+}
+
 #[test]
 fn what_is_not_in_the_form_is_no_answer() {
     let forms = [
@@ -140,6 +206,7 @@ fn what_is_not_in_the_form_is_no_answer() {
         json!([one(1, "done", Value::Null)]),
         json!([one("1", "fixed", Value::Null)]),
         json!([one(-1, "fixed", Value::Null)]),
+        json!([one(-1.0, "fixed", Value::Null)]),
         json!([one(1.5, "fixed", Value::Null)]),
         json!([one(1, "rejected", 5)]),
         json!([{ "number": 1, "how": "fixed", "reason": null, "more": 1 }]),
@@ -150,7 +217,7 @@ fn what_is_not_in_the_form_is_no_answer() {
         assert_eq!(read(&form), Err(NoAnswers::Form), "{form}");
     }
     let without = json!({ "cannot": null });
-    assert_eq!(read_answers(&without, &asked()), Err(NoAnswers::Form));
+    assert_eq!(read_answers(&without, &asked(), &[]), Err(NoAnswers::Form));
 }
 
 #[test]
@@ -190,7 +257,7 @@ fn the_task_names_every_word_of_the_answer() {
 fn an_order_reads_its_own_answers() {
     let order = Case::new().order();
     let answer = json!({ "answers": [one(2, "fixed", Value::Null)] });
-    let answers = read_answers(&answer, &order.asked).expect("answers");
+    let answers = read_answers(&answer, &order.asked, &[]).expect("answers");
     assert_eq!(answers.answers, [fixed(remark_point("r"))]);
 }
 
