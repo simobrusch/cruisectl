@@ -74,6 +74,11 @@ portable-pty = "0.9"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 vt100 = "0.18"
 
+# Tests spend most of their time in these, above all in the layout of screens.
+# They are built once, so this costs nothing afterwards. Their checks stay on.
+[profile.dev.package."*"]
+opt-level = 1
+
 [lints.rust]
 unsafe_code = "forbid"
 

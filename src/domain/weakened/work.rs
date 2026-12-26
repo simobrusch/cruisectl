@@ -9,7 +9,8 @@ thread_local! {
 /// Notes some steps. Only tests count them.
 #[cfg(test)]
 pub(super) fn add(steps: usize) {
-    STEPS.set(STEPS.get() + steps);
+    // Millions of steps, so it looks for them only once.
+    STEPS.with(|all| all.set(all.get() + steps));
 }
 
 #[cfg(not(test))]
