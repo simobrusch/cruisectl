@@ -82,9 +82,12 @@ fn a_test_of_javascript_behind_a_real_condition_can_run() {
         FILE,
         A,
         &[
-            (Runs, "if (process.env.OLD) { it('a', () => { b(); }); }"),
-            (Runs, "if (old) it('a', () => { b(); });"),
-            (Runs, "if (old) { c(); } else { it('a', () => { b(); }); }"),
+            (Unsure, "if (process.env.OLD) { it('a', () => { b(); }); }"),
+            (Unsure, "if (old) it('a', () => { b(); });"),
+            (
+                Unsure,
+                "if (old) { c(); } else { it('a', () => { b(); }); }",
+            ),
             (Runs, "for (const c of cards) { it('a', () => { b(c); }); }"),
             (Runs, "cards.forEach(c => { it('a', () => { b(c); }); });"),
             (Runs, "it.skipIf(old)('a', () => { b(); });"),

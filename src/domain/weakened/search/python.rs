@@ -8,6 +8,7 @@ use super::super::python_skip::{Names, names};
 use super::super::reading::{Reading, file_name};
 use super::super::scan::Scan;
 use super::super::statements::statements;
+use super::early::{Early, Kind};
 use super::python_marks::{ALIAS, Marks};
 use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, on_level};
 
@@ -31,6 +32,7 @@ pub(super) struct Python<'a> {
     skips: Names<'a>,
     /// The names of Pytest itself, as in `import pytest as p`.
     pytests: HashSet<&'a str>,
+    early: Early<'a>,
     /// What the file says about all of its tests.
     file: Runs,
 }
@@ -66,6 +68,7 @@ impl<'a> Python<'a> {
             lines,
             skips: names(scan),
             file: Runs::Always,
+            early: Early::new(scan),
         };
         python.file = python.whole(None);
         python
@@ -155,7 +158,7 @@ impl<'a> Python<'a> {
             let own = decorators.iter().map(|it| marks.runs(*it, 0));
             Runs::all(own)
                 .and(self.classes(line, start))
-                .and(self.blocks(line, None))
+                .and(self.blocks(line, None).registered())
                 .and(self.meaning(name, end))
         };
         Some((start, code.and(own()).and(self.file)))
@@ -325,7 +328,7 @@ impl<'a> Python<'a> {
         if (from..to).any(is_yield) {
             return YIELDS;
         }
-        let mut runs = Runs::Always;
+        let mut runs = self.early.whole((from, to), Kind::default());
         for i in (from..to).filter(|&i| self.is_skip(i)) {
             let at = self.line_of(i);
             let own = self.skip(i, at);

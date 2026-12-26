@@ -192,7 +192,7 @@ fn the_file_of_a_proposal_is_always_read() {
 fn a_second_test_in_any_form_is_a_doubt() {
     let name = "takes visa";
     let proposal = proposal("a.test.js", name);
-    let one = "if (process.env.OLD) { it('takes visa', () => { expect(pay()).toBe(1); }); }";
+    let one = "it.skipIf(process.env.OLD)('takes visa', () => { expect(pay()).toBe(1); });";
     let others = [
         "for (const c of Object.keys({ visa: 1 })) it(`takes ${c}`, () => {});",
         "test('b', async t => { await t.test('takes visa', () => {}); });",

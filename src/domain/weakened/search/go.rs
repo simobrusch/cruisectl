@@ -8,6 +8,7 @@ use super::super::leaves::leaves_early;
 use super::super::reading::{Effect, Reading};
 use super::super::scan::Scan;
 use super::super::statements::statements;
+use super::early::{Early, Kind};
 use super::functions::{Callee, Function, function};
 use super::go_build::file;
 use super::place::{Around, around};
@@ -30,6 +31,7 @@ pub(super) struct Go<'a> {
     testers: HashSet<&'a str>,
     /// Names that also stand for something else, as in `t := later()`.
     others: HashSet<&'a str>,
+    early: Early<'a>,
     /// What the head of the file says.
     file: Runs,
 }
@@ -57,6 +59,7 @@ impl<'a> Go<'a> {
             scan,
             testers,
             others,
+            early: Early::new(scan),
             file: Runs::all(mains).and(file(scan)),
         }
     }
@@ -197,7 +200,8 @@ impl<'a> Go<'a> {
     fn step(&self, open: usize) -> (Runs, Option<usize>) {
         let scan = self.scan;
         let start = Callee::of(scan, open).map_or(open, |callee| callee.start);
-        let (runs, around) = around(scan, start, Runs::Sometimes);
+        let (runs, around) = around(scan, start, Runs::Always);
+        let runs = runs.registered();
         match around {
             Around::Given { open, code } if self.is_run(open) => {
                 (runs.and(self.skips(code, Some(start))), Some(open))
@@ -245,7 +249,10 @@ impl<'a> Go<'a> {
             return Runs::Never;
         }
         let is_skip = |i: &usize| SKIPS.contains(&scan.code(*i)) && scan.before(*i) == ".";
-        let mut runs = Runs::Always;
+        let mut runs = match until {
+            Some(part) => self.early.before((from, to), part),
+            None => self.early.whole((from, to), Kind::default()),
+        };
         for i in (from..end).filter(is_skip) {
             let callee = Callee::of(scan, i + 1);
             let is_ours = callee.as_ref().is_some_and(|it| match it.words.as_slice() {

@@ -218,7 +218,7 @@ fn an_assumption_of_java_counts_by_its_condition() {
         (Runs, "assumeThat(c, is(1)); b();"),
         (Runs, "if (old) { abort(); } b();"),
         (Runs, "if (old) abort(); b();"),
-        (Runs, "if (old) return; connection.abort(); b();"),
+        (Runs, "connection.abort(); b();"),
         (Runs, "assertThrows(TestAbortedException.class, () -> b());"),
         (Unsure, "for (C c : d) { abort(); } b();"),
         (Unsure, "run(() -> { abort(); }); b();"),

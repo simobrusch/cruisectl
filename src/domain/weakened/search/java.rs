@@ -5,6 +5,7 @@ use super::super::java_annotation::Annotation;
 use super::super::leaves::leaves_early;
 use super::super::scan::Scan;
 use super::super::statements::statements;
+use super::early::{Early, Kind};
 use super::functions::Callee;
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back, condition};
@@ -101,7 +102,10 @@ const IN_LOOP: Runs = Runs::Unknown("a loop skips it");
 const IN_FUNCTION: Runs = Runs::Unknown("a function in it has a skip");
 const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
 
-pub(super) struct Java<'a>(pub &'a Scan<'a>);
+pub(super) struct Java<'a> {
+    scan: &'a Scan<'a>,
+    early: Early<'a>,
+}
 
 /// What stands before a method or a class.
 struct Head<'a> {
@@ -111,9 +115,16 @@ struct Head<'a> {
 }
 
 impl<'a> Java<'a> {
+    pub(super) fn new(scan: &'a Scan<'a>) -> Self {
+        Self {
+            scan,
+            early: Early::new(scan),
+        }
+    }
+
     /// Methods by their names, and texts that may give a test another one.
     pub(super) fn names(&self) -> Vec<(String, usize)> {
-        let scan = self.0;
+        let scan = self.scan;
         let name = |i: usize| {
             if scan.is_text(i) {
                 return Some((super::said(scan, i), i));
@@ -126,7 +137,7 @@ impl<'a> Java<'a> {
 
     /// Whether a method starts here, and no call.
     fn is_declared(&self, name: usize) -> bool {
-        let scan = self.0;
+        let scan = self.scan;
         let before = name.checked_sub(1);
         let is_type = before.is_some_and(|i| {
             let is_word = scan.is_word(i) && !matches!(scan.code(i), "new" | "return" | "else");
@@ -137,7 +148,7 @@ impl<'a> Java<'a> {
     }
 
     pub(super) fn judge(&self, name: usize) -> Option<(usize, Runs)> {
-        let scan = self.0;
+        let scan = self.scan;
         if scan.is_text(name) {
             return self.is_title(name).then_some((name, OTHER_NAME));
         }
@@ -170,7 +181,7 @@ impl<'a> Java<'a> {
 
     /// What stands before the name of a method or before `class`.
     fn head(&self, name: usize) -> Head<'a> {
-        let scan = self.0;
+        let scan = self.scan;
         let mut from = name;
         for _ in 0..MAX_HEAD {
             // `@ValueSource(ints = {1})` has its braces in other brackets.
@@ -196,7 +207,7 @@ impl<'a> Java<'a> {
     }
 
     fn annotation(&self, it: &Annotation, is_class: bool) -> Runs {
-        let scan = self.0;
+        let scan = self.scan;
         let is_known = OF_TESTS.contains(&it.name)
             || it.name.ends_with("Source")
             || is_class && OF_CLASSES.contains(&it.name)
@@ -228,7 +239,7 @@ impl<'a> Java<'a> {
     /// The classes around a method. In a class that lies in a method, there are no
     /// tests.
     fn classes(&self, name: usize) -> Option<Classes> {
-        let scan = self.0;
+        let scan = self.scan;
         let mut all = Classes {
             runs: Runs::Always,
             is_old: false,
@@ -274,7 +285,7 @@ impl<'a> Java<'a> {
 
     /// The word `class` or a similar one, if this brace starts its code.
     fn kind(&self, open: usize) -> Option<usize> {
-        let scan = self.0;
+        let scan = self.scan;
         let mut i = open;
         for _ in 0..MAX_HEAD {
             i = back(scan, i)?;
@@ -291,7 +302,7 @@ impl<'a> Java<'a> {
 
     /// Whether this brace starts the code of a method.
     fn is_method(&self, open: usize) -> bool {
-        let scan = self.0;
+        let scan = self.scan;
         let mut i = open;
         while i > 0 && (scan.is_word(i - 1) || matches!(scan.before(i), "," | ".")) {
             i -= 1;
@@ -304,7 +315,7 @@ impl<'a> Java<'a> {
     /// Whether a text gives a method another name: `@DisplayName("takes visa")`, or
     /// `dynamicTest("takes visa", ...)`.
     fn is_title(&self, text: usize) -> bool {
-        let scan = self.0;
+        let scan = self.scan;
         let Some(open) = scan.outer(text).filter(|open| scan.code(*open) == "(") else {
             return false;
         };
@@ -333,11 +344,11 @@ impl<'a> Java<'a> {
 
     /// Whether a test goes on to its end: an assumption could stop it.
     fn skips(&self, (from, to): Range) -> Runs {
-        let scan = self.0;
+        let scan = self.scan;
         if leaves_early(scan, &statements(scan, from, to)).is_some() {
             return Runs::Never;
         }
-        let mut runs = Runs::Always;
+        let mut runs = self.early.whole((from, to), Kind::default());
         for i in (from..to).filter(|&i| scan.is_word(i) && scan.code(i + 1) == "(") {
             let word = scan.code(i);
             let owner = i.checked_sub(2).map_or("", |i| scan.code(i));
@@ -381,7 +392,7 @@ impl<'a> Java<'a> {
 
     /// The names that only a run shows.
     pub(super) fn made(&self) -> Vec<Range> {
-        let scan = self.0;
+        let scan = self.scan;
         let made = |i: usize| {
             let is_dynamic = matches!(scan.code(i), "dynamicTest" | "dynamicContainer");
             if is_dynamic && scan.code(i + 1) == "(" {

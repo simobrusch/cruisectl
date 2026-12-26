@@ -13,17 +13,21 @@
 //!   function as the usual ones are. The same for `` test`takes visa` ``.
 //! - Tests of Python that a class has from a base class: they are found in the file
 //!   of the base class.
+//! - What [`early`] doesn't see of tests that pass without their checks.
 //! - A skip that is neither in the test nor for its groups or its file: in a helper, in
 //!   `beforeEach`, or in a `TestMain` of another file. The runs show it.
 //! - What other files say about this one: `#[cfg(any())] mod pay;`, a file of Rust that
 //!   no `mod` names, or settings of the runner that leave it out. The runs show it too.
-//! - Whether a condition is ever true, and whether a table has rows.
+//! - Whether a condition of a skip or of the build is ever true, and whether a table has
+//!   rows. A test that is only there under another condition is unsure.
 //! - Tests in files that don't look like tests and are in a language without rules
 //!   here.
 
+mod early;
 mod functions;
 mod go;
 mod go_build;
+mod inner;
 mod java;
 mod made;
 mod place;
@@ -33,6 +37,8 @@ mod runs;
 mod rust;
 mod script;
 mod script_names;
+mod shape;
+mod signs;
 
 use std::collections::{HashMap, HashSet};
 
@@ -79,7 +85,8 @@ pub(crate) struct NamedTest<'n> {
     pub name: &'n str,
     pub line: u32,
     /// Whether it never runs unless somebody asks for it, or can't fail as others do.
-    /// If a condition decides, it isn't skipped here, and the runs show it.
+    /// If a condition decides, it isn't skipped here, and the runs show it. One that may
+    /// return too early isn't named here at all: no run shows that, so it is unsure.
     pub is_skipped: bool,
 }
 
@@ -230,11 +237,11 @@ struct Search<'a> {
 impl<'a> Search<'a> {
     fn new(scan: &'a Scan<'a>, reading: &'a Reading, is_place: bool) -> Self {
         let finder = match scan.tongue() {
-            Tongue::Rust => Finder::Rust(Rust(scan)),
+            Tongue::Rust => Finder::Rust(Rust::new(scan)),
             Tongue::Script => Finder::Script(Script::new(scan)),
             Tongue::Python => Finder::Python(Python::new(scan, reading)),
             Tongue::Go => Finder::Go(Go::new(scan, reading)),
-            Tongue::Java => Finder::Java(Java(scan)),
+            Tongue::Java => Finder::Java(Java::new(scan)),
         };
         let (all, made) = match &finder {
             Finder::Rust(it) => (it.names(), Vec::new()),

@@ -282,11 +282,6 @@ fn a_test_that_runs_sometimes_is_not_skipped() {
         ),
         (
             "p_test.go",
-            "func TestA(t *testing.T) { if testing.Short() { return }\n t.Error(1) }",
-            "TestA",
-        ),
-        (
-            "p_test.go",
             "//go:build linux\npackage p\nfunc TestA(t *testing.T) {}",
             "TestA",
         ),

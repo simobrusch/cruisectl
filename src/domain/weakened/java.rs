@@ -311,7 +311,7 @@ fn assumption(found: &mut Collector, scan: &Scan, i: usize) {
     found.mark_inside(i, mark.with_rule(&rule));
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     scan.code(i + 1) == "("
         && (word.starts_with("assert")

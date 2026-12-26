@@ -46,6 +46,15 @@ impl Runs {
         }
     }
 
+    /// What it means for a test that something decides whether the runner hears of it at
+    /// all. Then a run can't show that it was left out.
+    pub(super) fn registered(self) -> Self {
+        match self {
+            Self::Sometimes => Self::Unknown("a condition decides whether it is there"),
+            _ => self,
+        }
+    }
+
     /// All of them have to run. It stops where more can't change the answer.
     pub(super) fn all(parts: impl IntoIterator<Item = Self>) -> Self {
         let mut all = Self::Always;

@@ -4,6 +4,7 @@
 use super::super::search::tests_named;
 use super::*;
 
+mod early;
 mod go;
 mod java;
 mod odd;

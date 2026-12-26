@@ -8,6 +8,7 @@ use super::super::given_skip::given_skip;
 use super::super::leaves::leaves_early;
 use super::super::scan::{Scan, without_quotes};
 use super::super::statements::statements;
+use super::early::{Early, Kind};
 use super::functions::{Callee, function};
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, condition, on_level};
@@ -92,6 +93,7 @@ const SKIPS_MANY: Runs = Runs::Unknown("the file has too many skips");
 pub(super) struct Script<'a> {
     scan: &'a Scan<'a>,
     aliases: Aliases<'a>,
+    early: Early<'a>,
     redefined: HashSet<&'a str>,
     /// Calls such as `test.skip()`, for all that is around them.
     loose: Vec<Loose>,
@@ -114,6 +116,7 @@ impl<'a> Script<'a> {
             redefined: redefined(scan, &aliases),
             scan,
             aliases,
+            early: Early::new(scan),
             loose: Vec::new(),
             end: end(scan),
             has_only: false,
@@ -269,8 +272,8 @@ impl<'a> Script<'a> {
         let mut runs = Runs::Always;
         let mut at = start;
         for _ in 0..MAX_DEPTH {
-            let (reached, around) = around(scan, at, Runs::Sometimes);
-            runs = runs.and(reached);
+            let (reached, around) = around(scan, at, Runs::Always);
+            runs = runs.and(reached.registered());
             let (open, code) = match around {
                 Around::Nothing => return runs,
                 Around::Given { open, code } => (open, code),
@@ -284,6 +287,7 @@ impl<'a> Script<'a> {
             if leaves_early(scan, &early).is_some_and(|early| early.to <= at) {
                 return Runs::Never;
             }
+            runs = runs.and(self.early.before(code, at));
             let call = self.call(callee.start);
             let call = call.filter(|call| call.args == Some(open) && call.base != Base::Running);
             let is_context = callee.words == ["context"] && scan.is_text(open + 1);
@@ -291,7 +295,7 @@ impl<'a> Script<'a> {
                 Some(call) if call.is_group() => Runs::Always,
                 Some(_) => return runs.and(IN_TEST),
                 None if is_context => Runs::Always,
-                None if LOOPS.contains(&callee.last()) => Runs::Sometimes,
+                None if LOOPS.contains(&callee.last()) => Runs::Always,
                 None => return runs.and(IN_FUNCTION),
             });
             at = callee.start;
@@ -452,7 +456,12 @@ impl<'a> Script<'a> {
             .map(|i| scan.code(i))
             .collect();
         let skip = given_skip(scan, &[part]);
-        let mut runs = Runs::Always;
+        let is_done = |word: &&str| matches!(*word, "done" | "cb" | "callback" | "next" | "finish");
+        let kind = Kind {
+            is_value: scan.before(from) != "{",
+            has_done: given.first().is_some_and(is_done),
+        };
+        let mut runs = self.early.whole((from, to), kind);
         let is_tester = |i: usize| {
             let owner = scan.code(i);
             given.contains(&owner) || USUAL.contains(&owner)

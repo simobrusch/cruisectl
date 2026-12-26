@@ -317,7 +317,7 @@ fn constraints(found: &mut Collector, scan: &Scan, path: &str) {
     }
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     let of_testing = matches!(
         word,

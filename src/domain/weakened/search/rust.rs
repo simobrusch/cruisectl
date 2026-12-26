@@ -5,6 +5,7 @@ use super::super::rust_attribute::Attribute;
 use super::super::rust_item::Item;
 use super::super::scan::Scan;
 use super::super::statements::statements;
+use super::early::{Early, Kind};
 use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back};
 
 /// How many tokens can stand between a brace and the word that says what it is for.
@@ -67,23 +68,35 @@ const OTHER_CONDITION: Runs = Runs::Unknown("it has a condition that isn't known
 const IN_MACRO: Runs = Runs::Unknown("it is in a macro that isn't known here");
 const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
 
-pub(super) struct Rust<'a>(pub &'a Scan<'a>);
+pub(super) struct Rust<'a> {
+    scan: &'a Scan<'a>,
+    early: Early<'a>,
+}
 
 /// What the attributes before a function or a module say.
 struct Attributes {
     is_test: bool,
+    /// `#[should_panic]`
+    has_to_panic: bool,
     runs: Runs,
 }
 
-impl Rust<'_> {
+impl<'a> Rust<'a> {
+    pub(super) fn new(scan: &'a Scan<'a>) -> Self {
+        Self {
+            scan,
+            early: Early::new(scan),
+        }
+    }
+
     pub(super) fn names(&self) -> Vec<(String, usize)> {
-        let scan = self.0;
+        let scan = self.scan;
         let names = (1..scan.tokens.len()).filter(|&i| scan.is_word(i) && scan.before(i) == "fn");
         names.map(|i| (scan.code(i).to_string(), i)).collect()
     }
 
     pub(super) fn judge(&self, name: usize) -> Option<(usize, Runs)> {
-        let scan = self.0;
+        let scan = self.scan;
         let start = name - 1;
         let first = self.first(start);
         let own = self.attributes(first);
@@ -95,13 +108,19 @@ impl Rust<'_> {
         let body = Item::at(scan, first).body(scan);
         let early = body
             .is_some_and(|(from, to)| leaves_early(scan, &statements(scan, from, to)).is_some());
-        let body = if early { Runs::Never } else { Runs::Always };
+        let body = match body {
+            _ if early => Runs::Never,
+            // Without a panic it fails.
+            Some(_) if own.has_to_panic => Runs::Always,
+            Some(code) => self.early.whole(code, Kind::default()),
+            None => Runs::Always,
+        };
         Some((start, own.runs.and(around).and(body)))
     }
 
     /// The first token behind the attributes, such as `pub`.
     fn first(&self, start: usize) -> usize {
-        let scan = self.0;
+        let scan = self.scan;
         let words = ["pub", "async", "const", "unsafe", "extern", "default"];
         let mut first = start;
         for _ in 0..MAX_BEFORE {
@@ -121,9 +140,10 @@ impl Rust<'_> {
 
     /// The attributes that end before a token.
     fn attributes(&self, first: usize) -> Attributes {
-        let scan = self.0;
+        let scan = self.scan;
         let mut all = Attributes {
             is_test: false,
+            has_to_panic: false,
             runs: Runs::Always,
         };
         let mut end = first;
@@ -139,7 +159,7 @@ impl Rust<'_> {
 
     /// Reads one attribute, or those that a `cfg_attr` stands for.
     fn attribute(&self, span: Range, when: Runs, all: &mut Attributes, depth: usize) {
-        let scan = self.0;
+        let scan = self.scan;
         let attribute = Attribute::of(scan, span, None);
         let says = |runs: Runs| match when {
             Runs::Never => Runs::Always,
@@ -164,6 +184,7 @@ impl Rust<'_> {
                 }
             }
             "cfg" => all.runs = all.runs.and(says(self.condition(args, 0))),
+            "should_panic" if when == Runs::Always => all.has_to_panic = true,
             "ignore" => all.runs = all.runs.and(says(Runs::Never)),
             _ if TESTS.contains(&name) => {
                 all.is_test = true;
@@ -176,12 +197,12 @@ impl Rust<'_> {
 
     /// `rustfmt::skip`, `clippy::cognitive_complexity`, `case::visa`
     fn is_of_tool(&self, (from, _): Range) -> bool {
-        matches!(self.0.code(from), "rustfmt" | "clippy" | "case")
+        matches!(self.scan.code(from), "rustfmt" | "clippy" | "case")
     }
 
     /// The value of a condition in a run of the tests.
     fn condition(&self, (from, to): Range, depth: usize) -> Runs {
-        let scan = self.0;
+        let scan = self.scan;
         // A comma can stand behind the last one.
         let to = to - usize::from(to > from && scan.before(to) == ",");
         let inner = || {
@@ -208,7 +229,7 @@ impl Rust<'_> {
     /// Whether the code around a function has it, and whether that is in a macro that
     /// isn't known. There is none in the code of another function.
     fn around(&self, first: usize) -> Option<(Runs, bool)> {
-        let scan = self.0;
+        let scan = self.scan;
         let mut runs = Runs::Always;
         let mut is_in_macro = false;
         let mut at = first;
@@ -240,9 +261,10 @@ impl Rust<'_> {
 
     /// The attributes in some code for all of it: `#![cfg(test)]`.
     fn inner(&self, from: usize) -> Runs {
-        let scan = self.0;
+        let scan = self.scan;
         let mut all = Attributes {
             is_test: false,
+            has_to_panic: false,
             runs: Runs::Always,
         };
         let mut i = from;
@@ -259,7 +281,7 @@ impl Rust<'_> {
 
     /// Whether this brace starts the code of a function.
     fn is_function(&self, open: usize) -> bool {
-        let scan = self.0;
+        let scan = self.scan;
         let mut i = open;
         for _ in 0..MAX_HEAD {
             let Some(before) = back(scan, i) else {
@@ -277,7 +299,7 @@ impl Rust<'_> {
     /// Whether an attribute gives this name to a test: `#[case::visa(1)]`, or
     /// `#[test_case(1; "takes visa")]`.
     pub(super) fn is_in_attribute(&self, name: &str) -> bool {
-        let scan = self.0;
+        let scan = self.scan;
         let has_name = |i: usize| {
             if !scan.is_text(i) {
                 return scan.code(i) == name;

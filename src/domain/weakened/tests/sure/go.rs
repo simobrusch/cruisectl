@@ -57,11 +57,11 @@ fn the_plain_tests_of_go_are_sure() {
             "for _, c := range cards {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
         ),
         (
-            Runs,
+            Unsure,
             "if old {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
         ),
         (
-            Runs,
+            Unsure,
             "if c := d(); c != nil {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
         ),
         (
@@ -108,7 +108,7 @@ fn a_part_counts_by_its_place() {
         (Runs, &format!("{PART}\nreturn\nt.Error(1)")),
         (Runs, &format!("{PART}\nt.Skip()")),
         (Runs, &format!("{PART}\nif old {{ return }}\nt.Error(1)")),
-        (Runs, &format!("if old {{ return }}\n{PART}")),
+        (Unsure, &format!("if old {{ return }}\n{PART}")),
         (Runs, &format!("if old {{ t.Skip() }}\n{PART}")),
         (Runs, &format!("if testing.Short() {{ t.Skip() }}\n{PART}")),
         (Skipped, &format!("t.Error(1)\nreturn\n{PART}")),

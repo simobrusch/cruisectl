@@ -224,7 +224,7 @@ impl<'a> Walk<'a> {
     }
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     scan.code(i + 1) == "!" && (word.contains("assert") || matches!(word, "panic" | "unreachable"))
 }
