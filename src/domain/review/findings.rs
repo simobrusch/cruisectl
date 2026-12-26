@@ -82,20 +82,12 @@ enum RawKind {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFinding {
-    about: RawAbout,
+    about: About,
     criterion: Option<u64>,
     path: Option<String>,
     line: Option<Number>,
     words: String,
     weight: Weight,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RawAbout {
-    Code,
-    NotDone,
-    NotDescribed,
 }
 
 #[derive(Deserialize)]
@@ -196,13 +188,14 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
         .collect();
     let mut criteria = criteria(&raw.criteria, &ids, asked)?;
     let words = words(&raw.earlier, asked.earlier.len())?;
-    let not_met: Vec<About> = (criteria.iter())
+    let not_met: Vec<CriterionId> = (criteria.iter())
         .filter(|it| it.is(Answer::NotMet))
-        .map(CriterionAnswer::about)
+        .map(|it| it.proposal.criterion.clone())
         .collect();
+    let is_not_met = |it: &AiFinding| it.criterion.as_ref().is_some_and(|id| not_met.contains(id));
     // What isn't met is never a small thing.
     let with_weight = |finding: AiFinding| AiFinding {
-        weight: if not_met.contains(&finding.about) {
+        weight: if is_not_met(&finding) {
             Weight::High
         } else {
             finding.weight
@@ -219,18 +212,25 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
     }
     // An old rejection that the reviewer doesn't mention can be about something else.
     let explains = |(old, word): &(&AiFinding, &Word)| {
-        word.now == Now::StillThere || old.state.after(word.now, old.weight).stands()
+        let after = || AiFinding {
+            state: old.state.after(word.now),
+            ..(*old).clone()
+        };
+        word.now == Now::StillThere || after().stands()
     };
     for one in criteria.iter().filter(|it| it.is(Answer::NotMet)) {
-        let about = one.about();
         let mut old = earlier.iter().zip(&words).filter(explains);
         let is_told =
-            new.iter().any(|(it, _)| it.about == about) || old.any(|(it, _)| it.about == about);
+            new.iter().any(|(it, _)| one.is_against(it)) || old.any(|(it, _)| one.is_against(it));
         if !is_told {
             let words = one.words.clone().ok_or(NoReview::NoWords)?;
             let text = words.0.clone();
             let place = place_of(one.proposal.target.as_ref(), &mut files);
-            let found = new_finding(about, place, words, Weight::High, asked);
+            let criterion = Some(one.proposal.criterion.clone());
+            let found = AiFinding {
+                criterion,
+                ..new_finding(About::Code, place, words, Weight::High, asked)
+            };
             new.push((found, text));
         }
     }
@@ -238,18 +238,19 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
     let new = each_with_id(new, &mut files);
     let (mut findings, mut new) = carry_over(&earlier, words, new, asked.commit, &mut files);
     new.sort_by_key(|one| std::cmp::Reverse(one.weight));
+    let cut = new.split_off(new.len().min(MOST_FINDINGS));
+    let count = |weight| cut.iter().filter(|it| it.weight == weight).count();
     let left_out = LeftOut {
-        findings: new.len().saturating_sub(MOST_FINDINGS),
+        high: count(Weight::High),
+        low: count(Weight::Low),
         checked: checked.len().saturating_sub(MOST_CHECKED),
     };
-    findings.extend(new.into_iter().take(MOST_FINDINGS));
+    findings.extend(new);
 
     for one in criteria.iter_mut().filter(|it| it.is(Answer::Met)) {
-        let about = one.about();
-        let mut against = findings
-            .iter()
-            .filter(|it| it.state.stands() && it.about == about);
-        one.proposal.dispute = against.next().map(|it| it.words.0.clone());
+        let against = |it: &&AiFinding| it.stands() && one.is_against(it);
+        let words = findings.iter().find(against).map(|it| it.words.0.clone());
+        one.proposal.dispute = words;
     }
     let told = raw.description.filter(|_| asked.has_description);
     let description = told.map(|told| described(told, &findings)).transpose()?;
@@ -368,15 +369,12 @@ fn finding(
         Some(number) => Some(numbered(ids, number).ok_or(NoReview::UnknownCriterion)?),
         None => None,
     };
-    let about = match (raw.about, criterion) {
-        (RawAbout::NotDone, _) => About::NotDone,
-        (RawAbout::NotDescribed, _) => About::NotDescribed,
-        (RawAbout::Code, Some(id)) => About::Criterion(id.clone()),
-        (RawAbout::Code, None) => About::Code,
-    };
     let path = raw.path.as_deref().unwrap_or_default();
     let place = files.place(path, raw.line.as_ref());
-    let found = new_finding(about, place, words, raw.weight, asked);
+    let found = AiFinding {
+        criterion: criterion.cloned(),
+        ..new_finding(raw.about, place, words, raw.weight, asked)
+    };
     Ok((found, Said::whole(&raw.words)))
 }
 
@@ -391,10 +389,12 @@ fn new_finding(
     AiFinding {
         id: FindingId(String::new()),
         about,
+        criterion: None,
         place,
         words,
         weight,
         state: FindingState::Open,
+        decision: None,
         seen: asked.commit.clone(),
         more: None,
     }
@@ -423,11 +423,11 @@ fn words(raw: &[RawWord], count: usize) -> Result<Vec<Word>, NoReview> {
 fn described(told: Described, findings: &[AiFinding]) -> Result<Described, NoReview> {
     let about = |it: &&AiFinding| matches!(it.about, About::NotDone | About::NotDescribed);
     let differs = || findings.iter().filter(about);
-    let is_told = differs().any(|it| it.state != FindingState::Gone);
+    let is_told = differs().any(|it| !matches!(it.state, FindingState::Gone { .. }));
     if told == Described::Differs && !is_told {
         return Err(NoReview::NoWords);
     }
-    let stands = differs().any(|it| it.state.stands());
+    let stands = differs().any(AiFinding::stands);
     Ok(if stands { Described::Differs } else { told })
 }
 
@@ -436,7 +436,7 @@ impl CriterionAnswer {
         self.proposal.answer == answer
     }
 
-    fn about(&self) -> About {
-        About::Criterion(self.proposal.criterion.clone())
+    fn is_against(&self, finding: &AiFinding) -> bool {
+        finding.criterion.as_ref() == Some(&self.proposal.criterion)
     }
 }

@@ -4,17 +4,25 @@ use super::*;
 
 const REASON: &str = "The log is only for tests.";
 
-fn rejected(by: By) -> FindingState {
+fn rejected(reply: Reply) -> FindingState {
     FindingState::Rejected {
         reason: said(REASON),
-        by,
+        reply,
     }
 }
 
-fn disputed() -> FindingState {
-    FindingState::Disputed {
-        reason: said(REASON),
+fn fixed() -> FindingState {
+    FindingState::Fixed(Sha("d4e5f6".into()))
+}
+
+fn gone(fixed: Option<&str>) -> FindingState {
+    FindingState::Gone {
+        fixed: fixed.map(|commit| Sha(commit.into())),
     }
+}
+
+fn no() -> Decision {
+    Decision::Rejects(said(REASON))
 }
 
 /// A review with one finding, which has this state since.
@@ -24,56 +32,122 @@ fn before(state: FindingState) -> ReviewAnswer {
     review
 }
 
-/// What the next review makes of it, if its answer is this one.
-fn next(state: FindingState, answer: &Value) -> ReviewAnswer {
-    let review = before(state);
-    let next = Case::after(&review, CODE).review(answer);
+fn decided(state: FindingState, decision: Decision) -> ReviewAnswer {
+    let mut review = before(state);
+    review.findings[0].decision = Some(decision);
+    review
+}
+
+fn lower(mut review: ReviewAnswer) -> ReviewAnswer {
+    review.findings[0].weight = Weight::Low;
+    review
+}
+
+/// What the next review makes of this one, if its answer is this.
+fn after(review: &ReviewAnswer, answer: &Value) -> ReviewAnswer {
+    let next = Case::after(review, CODE).review(answer);
     assert_eq!(next.findings[0].id, review.findings[0].id);
     next
 }
 
-fn only_state(review: &ReviewAnswer) -> FindingState {
+fn next(state: FindingState, answer: &Value) -> ReviewAnswer {
+    after(&before(state), answer)
+}
+
+fn only(review: &ReviewAnswer) -> &AiFinding {
     let [finding] = &review.findings[..] else {
         panic!("{review:?}");
     };
-    finding.state.clone()
+    finding
+}
+
+/// How many findings wait for the writer, for the user and for a review.
+fn left(review: &ReviewAnswer) -> [usize; 3] {
+    let open = review.open_for(&review.commit).expect("a review");
+    let left = [
+        open.len(),
+        review.disputes().len(),
+        review.unanswered().len(),
+    ];
+    assert_eq!(review.is_settled(&review.commit), left == [0, 0, 0]);
+    left
 }
 
 #[test]
 fn an_answer_carries_over_to_the_same_finding() {
     let again = found(vec![finding(2, LEAK)]);
-    for answer in [&again, &earlier("still_there")] {
-        let review = next(rejected(By::User), answer);
+    for state in [FindingState::Open, fixed(), rejected(Reply::NotYet)] {
+        let review = decided(state, no());
+        assert_eq!(left(&review), [0, 0, 0]);
+        for answer in [&again, &earlier("still_there"), &nothing_found()] {
+            let next = after(&review, answer);
 
-        assert_eq!(only_state(&review), rejected(By::User));
-        assert_eq!(review.open_for(&review.commit), Some(Vec::new()));
-        assert_eq!(review.disputes(), Vec::<&AiFinding>::new());
+            assert_eq!(only(&next).decision, Some(no()));
+            assert_eq!(left(&next), [0, 0, 0]);
+        }
     }
 }
 
 #[test]
 fn a_dispute_goes_to_the_user() {
     let again = found(vec![finding(2, LEAK)]);
-    for state in [rejected(By::Writer), disputed()] {
-        for answer in [&again, &earlier("still_there")] {
-            let review = next(state.clone(), answer);
+    for answer in [&again, &earlier("still_there")] {
+        let review = next(rejected(Reply::NotYet), answer);
 
-            assert_eq!(only_state(&review), disputed());
-            assert_eq!(review.disputes(), [&review.findings[0]]);
-            // The writer has said what it thinks.
-            assert_eq!(review.open_for(&review.commit), Some(Vec::new()));
-        }
+        assert_eq!(only(&review).state, rejected(Reply::No));
+        assert_eq!(review.disputes(), [&review.findings[0]]);
+        // The writer has said what it thinks.
+        assert_eq!(left(&review), [0, 1, 0]);
     }
+}
+
+/// Otherwise an agent could approve its own work.
+#[test]
+fn only_a_word_of_the_reviewer_settles_a_rejection() {
+    let review = before(rejected(Reply::NotYet));
+    assert_eq!(left(&review), [0, 0, 1], "nobody has seen it");
+    assert_eq!(review.unanswered(), [&review.findings[0]]);
+
+    for answer in [nothing_found(), earlier("unsure")] {
+        assert_eq!(left(&after(&review, &answer)), [0, 1, 0]);
+    }
+    let agreed = after(&review, &earlier("gone"));
+    assert_eq!(only(&agreed).state, rejected(Reply::Agrees));
+    assert_eq!(left(&agreed), [0, 0, 0]);
 }
 
 #[test]
 fn a_low_finding_is_never_disputed() {
-    let mut review = before(rejected(By::Writer));
-    review.findings[0].weight = Weight::Low;
+    let review = lower(before(rejected(Reply::NotYet)));
+    assert_eq!(left(&review), [0, 0, 0]);
 
-    let next = Case::after(&review, CODE).review(&earlier("still_there"));
+    let next = after(&review, &earlier("still_there"));
 
-    assert_eq!(only_state(&next), rejected(By::Writer));
+    assert_eq!(left(&next), [0, 0, 0]);
+}
+
+/// Neither a claim nor a review takes the word of the user away.
+#[test]
+fn what_the_user_wants_stays_wanted() {
+    let states = [
+        (FindingState::Open, 1),
+        (fixed(), 1),
+        (rejected(Reply::NotYet), 1),
+        (rejected(Reply::Agrees), 1),
+        (gone(Some("d4e5f6")), 0),
+    ];
+    for (state, open) in states {
+        let review = lower(decided(state.clone(), Decision::Wants));
+        assert_eq!(left(&review), [open, 0, 0], "{state:?}");
+
+        let next = after(&review, &earlier("still_there"));
+
+        assert_eq!(only(&next).decision, Some(Decision::Wants));
+        assert_eq!(left(&next), [1, 0, 0], "{state:?} and still there");
+        let next = after(&review, &earlier("gone"));
+        let is_open = matches!(state, FindingState::Rejected { .. });
+        assert_eq!(left(&next), [usize::from(is_open), 0, 0], "{state:?}");
+    }
 }
 
 /// Otherwise it would be enough to say it once more, but lower.
@@ -89,29 +163,31 @@ fn a_finding_never_becomes_a_smaller_one() {
 
 #[test]
 fn each_state_has_its_next_one() {
-    let fixed = || FindingState::Fixed(Sha("d4e5f6".into()));
-    let (open, wanted, gone) = (FindingState::Open, FindingState::Wanted, FindingState::Gone);
-    let (writer, user) = (rejected(By::Writer), rejected(By::User));
+    let open = FindingState::Open;
+    let (not_yet, not_agreed, agreed) = (
+        rejected(Reply::NotYet),
+        rejected(Reply::No),
+        rejected(Reply::Agrees),
+    );
     // The state, and what it becomes if it is still there, unsure and gone.
     let table = [
-        (open.clone(), [&open, &open, &gone]),
-        // Only a claim.
-        (fixed(), [&open, &open, &gone]),
-        (wanted.clone(), [&wanted, &wanted, &gone]),
-        (writer.clone(), [&disputed(), &writer, &writer]),
-        (user.clone(), [&user, &user, &user]),
-        // The reviewer has given in.
-        (disputed(), [&disputed(), &disputed(), &writer]),
+        (open.clone(), [&open, &open, &gone(None)]),
+        // The claim stays until a review has looked.
+        (fixed(), [&open, &fixed(), &gone(Some("d4e5f6"))]),
+        (not_yet, [&not_agreed, &not_agreed, &agreed]),
+        (not_agreed.clone(), [&not_agreed, &not_agreed, &agreed]),
+        (agreed.clone(), [&not_agreed, &agreed, &agreed]),
         // It has come back.
-        (gone.clone(), [&open, &gone, &gone]),
+        (gone(None), [&open, &gone(None), &gone(None)]),
+        (gone(Some("a")), [&open, &gone(Some("a")), &gone(Some("a"))]),
     ];
     for (state, expected) in table {
         for (now, expected) in ["still_there", "unsure", "gone"].iter().zip(expected) {
             let review = next(state.clone(), &earlier(now));
-            assert_eq!(&only_state(&review), expected, "{state:?}, {now}");
+            assert_eq!(&only(&review).state, expected, "{state:?}, {now}");
         }
         let silent = next(state.clone(), &nothing_found());
-        assert_eq!(&only_state(&silent), expected[1], "{state:?}, no word");
+        assert_eq!(&only(&silent).state, expected[1], "{state:?}, no word");
     }
 }
 
@@ -127,7 +203,7 @@ fn a_finding_that_nobody_mentions_stays_open() {
 /// The commit that was reviewed still has it.
 #[test]
 fn a_claim_to_have_fixed_it_closes_nothing() {
-    let review = before(FindingState::Fixed(Sha("d4e5f6".into())));
+    let review = before(fixed());
 
     assert_eq!(
         review.open_for(&review.commit).map(|open| open.len()),
@@ -135,64 +211,28 @@ fn a_claim_to_have_fixed_it_closes_nothing() {
     );
 }
 
-#[test]
-fn what_the_user_wants_starts_a_round_however_small() {
-    let mut review = before(FindingState::Wanted);
-    review.findings[0].weight = Weight::Low;
-
-    assert!(review.findings[0].starts_round());
-}
-
 /// Lines move with every commit.
 #[test]
 fn a_finding_is_known_by_its_code_and_not_by_its_number() {
-    let review = before(rejected(By::User));
+    let review = decided(FindingState::Open, no());
     let moved = format!("// New\n\n{}", CODE.replace("    take", "\ttake"));
 
     let case = Case::after(&review, &moved);
     let next = case.review(&found(vec![finding(4, LEAK)]));
 
-    assert_eq!(only_state(&next), rejected(By::User));
+    assert_eq!(only(&next).decision, Some(no()));
     let place = next.findings[0].place.as_ref().expect("place");
     assert_eq!(place.line, Some(4));
     assert_eq!(next.findings[0].seen, case.commit);
 }
 
-/// The user has rejected one place and not all others that look like it.
 #[test]
-fn an_answer_never_covers_another_place() {
-    let review = before(rejected(By::User));
-    let other = found(vec![finding(3, LEAK)]);
-    let both = found(vec![finding(2, LEAK), finding(4, LEAK)]);
-
-    let states = |answer: &Value| -> Vec<FindingState> {
-        let next = Case::after(&review, CODE).review(answer);
-        next.findings.into_iter().map(|one| one.state).collect()
-    };
-
-    let open = FindingState::Open;
-    assert_eq!(states(&other), [rejected(By::User), open.clone()]);
-    // Nobody can tell which of the two was meant, so both are asked about.
-    assert_eq!(states(&both), [rejected(By::User), open.clone(), open]);
-}
-
-#[test]
-fn the_worst_word_about_an_earlier_finding_counts() {
-    let word = |now: &str| json!({"number": 1, "now": now, "line": null, "words": now});
-    for (words, state) in [
-        (["gone", "still_there"], FindingState::Open),
-        (["still_there", "gone"], FindingState::Open),
-        (["unsure", "gone"], FindingState::Open),
-        (["gone", "gone"], FindingState::Gone),
-    ] {
-        let answer = with("/earlier", json!([word(words[0]), word(words[1])]));
-        let review = next(FindingState::Open, &answer);
-        assert_eq!(only_state(&review), state, "{words:?}");
-    }
-    // It is gone and there at once.
+fn a_finding_that_is_gone_and_found_again_is_there() {
     let answer = changed(earlier("gone"), "/findings", json!([finding(2, LEAK)]));
+
     let review = next(FindingState::Open, &answer);
-    assert_eq!(only_state(&review), FindingState::Open);
+
+    assert_eq!(only(&review).state, FindingState::Open);
 }
 
 #[test]
@@ -264,28 +304,24 @@ fn a_criterion_that_is_still_not_met_is_no_second_finding() {
     let gone = earlier("gone")["earlier"].clone();
     let next = case.review(&changed(not_met("Now it crashes."), "/earlier", gone));
     assert_eq!(words(&next), ["Amex is taken too.", "Now it crashes."]);
-    assert_eq!(next.findings[1].state, FindingState::Open);
+    assert!(next.findings[1].starts_round());
 }
 
-/// The user has rejected what was wrong then.
+/// It was about what was wrong then.
 #[test]
 fn a_rejection_never_covers_what_else_is_wrong_with_a_criterion() {
     let not_met = with("/criteria/1/answer", json!("not_met"));
     let not_met = |words: &str| changed(not_met.clone(), "/criteria/1/words", json!(words));
     let mut review = Case::new().review(&not_met("Nothing tells about Amex."));
-    review.findings[0].state = rejected(By::User);
+    review.findings[0].decision = Some(no());
     let case = Case::after(&review, CODE);
-    let states = |answer: &Value| -> Vec<FindingState> {
-        let next = case.review(answer);
-        next.findings.into_iter().map(|one| one.state).collect()
-    };
 
     let crash = not_met("It crashes.");
-    let still = earlier("still_there")["earlier"].clone();
-    assert_eq!(states(&crash), [rejected(By::User), FindingState::Open]);
+    assert_eq!(left(&case.review(&crash)), [1, 0, 0]);
     // The reviewer says that it is the same.
-    let same = changed(crash, "/earlier", still);
-    assert_eq!(states(&same), [rejected(By::User)]);
+    let still = earlier("still_there")["earlier"].clone();
+    let same = case.review(&changed(crash, "/earlier", still));
+    assert_eq!(left(&same), [0, 0, 0]);
 }
 
 #[test]

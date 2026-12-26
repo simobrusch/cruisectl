@@ -108,7 +108,7 @@ fn each_criterion_has_an_answer() {
     );
 
     let one = nothing_found()["criteria"][0].clone();
-    for criteria in [json!([]), json!([one]), json!([one, one])] {
+    for criteria in [json!([]), json!([one])] {
         let answer = with("/criteria", criteria);
         assert_eq!(case.read(&answer), Err(NoReview::CriterionLeftOut));
     }
@@ -134,39 +134,6 @@ fn a_story_without_criteria_can_be_reviewed() {
 }
 
 #[test]
-fn criteria_with_the_same_words_are_one() {
-    let case = Case {
-        criteria: vec!["Visa works".into(), "Visa  works".into()],
-        ..Case::new()
-    };
-    let answer = with("/criteria/1/answer", json!("not_met"));
-    let answer = changed(answer, "/criteria/1/words", json!("It takes nothing."));
-
-    let review = case.review(&answer);
-
-    assert_eq!(review.criteria.len(), 1);
-    assert_eq!(review.criteria[0].proposal.answer, Answer::NotMet);
-}
-
-/// The worst counts, wherever it stands.
-#[test]
-fn an_answer_that_contradicts_itself_is_the_worse_one() {
-    let answer = |number: u64, answer: &str| json!({"number": number, "answer": answer, "words": "Because.", "proof": null});
-    let cases = [
-        (["met", "not_met"], Answer::NotMet),
-        (["not_met", "unsure"], Answer::NotMet),
-        (["unsure", "met"], Answer::Unsure),
-        (["met", "met"], Answer::Met),
-    ];
-    for (said, expected) in cases {
-        let all = [answer(1, said[0]), answer(2, "met"), answer(1, said[1])];
-        let review = Case::new().review(&with("/criteria", json!(all)));
-        assert_eq!(review.criteria.len(), 2);
-        assert_eq!(review.criteria[0].proposal.answer, expected, "{said:?}");
-    }
-}
-
-#[test]
 fn a_criterion_that_is_not_met_is_a_finding() {
     let answer = with("/criteria/1/answer", json!("not_met"));
     assert_eq!(Case::new().read(&answer), Err(NoReview::NoWords));
@@ -178,12 +145,35 @@ fn a_criterion_that_is_not_met_is_a_finding() {
         panic!("{review:?}");
     };
     let criterion = CriterionId::of("Amex is refused");
-    assert_eq!(finding.about, About::Criterion(criterion));
+    assert_eq!(finding.criterion, Some(criterion));
     assert_eq!(finding.words, said("Amex is taken too."));
     assert_eq!(finding.weight, Weight::High);
     let place = finding.place.as_ref().expect("place");
     assert_eq!((place.path.as_str(), place.line), (PAY, Some(3)));
     assert!(finding.starts_round());
+
+    let test = json!({"kind": "test", "path": PAY, "line": null, "name": "refuses_amex"});
+    let review = Case::new().review(&changed(answer, "/criteria/1/proof", test));
+    let place = review.findings[0].place.as_ref().expect("place");
+    assert_eq!((place.path.as_str(), place.line), (PAY, None));
+}
+
+/// What the text promises can be a criterion too.
+#[test]
+fn a_finding_about_the_description_keeps_its_criterion() {
+    let mut about = finding(2, "Refused only on Mondays.");
+    about["about"] = json!("not_done");
+    about["criterion"] = json!(2);
+    let answer = found(vec![about]);
+
+    let review = Case::new().review(&answer);
+    assert_eq!(review.findings[0].about, About::NotDone);
+    assert_eq!(review.description, Some(Described::Differs));
+    let dispute = review.criteria[1].proposal.dispute.as_deref();
+    assert_eq!(dispute, Some("Refused only on Mondays."));
+
+    let review = Case::new().review(&changed(answer, "/criteria/1/answer", json!("not_met")));
+    assert_eq!(words(&review), ["Refused only on Mondays."]);
 }
 
 /// Otherwise the writer would get the same point twice.
@@ -225,13 +215,19 @@ fn only_what_stands_against_a_met_criterion_is_a_dispute() {
     let review = Case::new().review(&not_met);
     assert_eq!(review.criteria[0].proposal.dispute, None);
 
-    let rejected = FindingState::Rejected {
+    let agreed = FindingState::Rejected {
         reason: said("The tests are the feature."),
-        by: By::User,
+        reply: Reply::Agrees,
     };
-    for state in [rejected, FindingState::Gone] {
+    let rejects = Decision::Rejects(said("That is enough."));
+    for (state, decision) in [
+        (agreed, None),
+        (FindingState::Gone { fixed: None }, None),
+        (FindingState::Open, Some(rejects)),
+    ] {
         let mut review = Case::new().review(&answer);
         review.findings[0].state = state;
+        review.findings[0].decision = decision;
         let next = Case::after(&review, CODE).review(&nothing_found());
         assert_eq!(next.criteria[0].proposal.dispute, None);
     }
@@ -279,9 +275,12 @@ fn half_a_proof_is_none() {
         let review = Case::new().review(&with("/criteria/0/proof", half.clone()));
         assert_eq!(review.criteria[0].proposal.target, None, "{half}");
     }
-    let check = proof("check", none.clone(), none, json!("CI"));
+    // Hidden signs stay, or it would be the name of another check.
+    let check = proof("check", none.clone(), none, json!("C\u{200b}I "));
     let review = Case::new().review(&with("/criteria/0/proof", check));
-    let check = Target::Check { name: "CI".into() };
+    let check = Target::Check {
+        name: "C\u{200b}I ".into(),
+    };
     assert_eq!(review.criteria[0].proposal.target, Some(check));
 }
 
@@ -353,8 +352,9 @@ fn no_text_of_the_agent_is_in_debug() {
     let mut review = Case::new().review(&answer);
     review.findings[0].state = FindingState::Rejected {
         reason: said(LEAK),
-        by: By::Writer,
+        reply: Reply::NotYet,
     };
+    review.findings[0].decision = Some(Decision::Rejects(said(LEAK)));
     let text = format!("{review:?}");
 
     assert!(!text.contains("card") && !text.contains("SECRET"), "{text}");

@@ -28,51 +28,52 @@ fn sample() -> ReviewAnswer {
         })
     };
     let reason = || words("The log is only for tests.");
-    let (user, writer) = (By::User, By::Writer);
-    let rejected = |by| FindingState::Rejected {
+    let rejected = |reply| FindingState::Rejected {
         reason: reason(),
-        by,
+        reply,
     };
+    let code = About::Code;
+    let gone = |fixed| FindingState::Gone { fixed };
     let findings = [
-        (About::Code, place(Some(2), Found::Yes), FindingState::Open),
+        (code, place(Some(2), Found::Yes), FindingState::Open),
         (
-            About::Criterion(criterion.clone()),
+            About::NotDone,
             place(None, Found::NoFile),
             FindingState::Fixed(commit.clone()),
         ),
         (
-            About::NotDone,
-            place(Some(9), Found::NoLine),
-            rejected(user),
-        ),
-        (
             About::NotDescribed,
-            place(Some(9), Found::Unread),
-            rejected(writer),
+            place(Some(9), Found::NoLine),
+            rejected(Reply::NotYet),
         ),
-        (
-            About::Code,
-            None,
-            FindingState::Disputed { reason: reason() },
-        ),
-        (About::Code, None, FindingState::Wanted),
-        (About::Code, None, FindingState::Gone),
+        (code, place(Some(9), Found::Unread), rejected(Reply::No)),
+        (code, None, rejected(Reply::Agrees)),
+        (code, None, gone(Some(commit.clone()))),
+        (code, None, gone(None)),
     ];
     let findings = findings.into_iter().zip(1..);
-    let findings = findings.map(|((about, place, state), number)| AiFinding {
-        id: FindingId(format!("f{number}")),
-        about,
-        place,
-        words: words(LEAK),
-        weight: if number == 1 {
-            Weight::High
-        } else {
-            Weight::Low
-        },
-        state,
-        seen: commit.clone(),
-        more: (number == 1).then(|| words("Still there.")),
-    });
+    let findings: Vec<_> = findings
+        .map(|((about, place, state), number)| AiFinding {
+            id: FindingId(format!("f{number}")),
+            about,
+            criterion: (number == 1).then(|| criterion.clone()),
+            place,
+            words: words(LEAK),
+            weight: if number == 1 {
+                Weight::High
+            } else {
+                Weight::Low
+            },
+            state,
+            decision: match number {
+                1 => Some(Decision::Wants),
+                2 => Some(Decision::Rejects(reason())),
+                _ => None,
+            },
+            seen: commit.clone(),
+            more: (number == 1).then(|| words("Still there.")),
+        })
+        .collect();
     ReviewAnswer {
         criteria: vec![CriterionAnswer {
             proposal: Proposal {
@@ -85,11 +86,12 @@ fn sample() -> ReviewAnswer {
             words: Some(words("It takes the card.")),
         }],
         description: Some(Described::Differs),
-        findings: findings.collect(),
+        findings,
         checked: vec![words("Every path that takes a card")],
         left_out: LeftOut {
-            findings: 1,
-            checked: 2,
+            high: 1,
+            low: 2,
+            checked: 3,
         },
         commit,
     }

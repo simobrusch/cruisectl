@@ -71,6 +71,8 @@ fn each_difference_is_another_finding() {
         other("about", json!("not_described")),
         other("criterion", json!(1)),
         other("criterion", json!(2)),
+        // The same code as in line 2.
+        other("line", json!(4)),
     ];
     let count = all.len();
 
@@ -92,7 +94,7 @@ fn of_too_many_findings_the_important_ones_stay() {
     let review = Case::new().review(&found(many.collect()));
 
     assert_eq!(review.findings.len(), MOST_FINDINGS);
-    assert_eq!(review.left_out.findings, 20);
+    assert_eq!((review.left_out.high, review.left_out.low), (0, 20));
     let important = review.findings.iter().filter(|one| one.starts_round());
     assert_eq!(important.count(), 20);
 }
@@ -144,6 +146,6 @@ fn a_huge_answer_takes_no_minute() {
 
     let review = case.review(&answer);
 
-    assert_eq!(review.left_out.findings, 8_000 - MOST_FINDINGS);
+    assert_eq!(review.left_out.high, 8_000 - MOST_FINDINGS);
     assert!(began.elapsed() < std::time::Duration::from_secs(20));
 }

@@ -74,7 +74,9 @@ pub struct ReviewAnswer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LeftOut {
-    pub findings: usize,
+    /// Findings that the writer would have to do something about.
+    pub high: usize,
+    pub low: usize,
     pub checked: usize,
 }
 
@@ -103,11 +105,17 @@ pub enum Described {
 pub struct AiFinding {
     pub id: FindingId,
     pub about: About,
+    /// The criterion that isn't met because of it.
+    pub criterion: Option<CriterionId>,
     /// `None` if the reviewer names no file.
     pub place: Option<Place>,
     pub words: Said,
     pub weight: Weight,
+    /// What the writer and the reviewer say.
     pub state: FindingState,
+    /// What the user says, which counts more than `state`. No review and no
+    /// answer of the writer changes it.
+    pub decision: Option<Decision>,
     /// The newest commit in which a review saw it. `place` is about this one.
     pub seen: Sha,
     /// What the newest review adds, for example why a fix isn't enough.
@@ -115,11 +123,10 @@ pub struct AiFinding {
     pub more: Option<Said>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum About {
     Code,
-    /// What stops this criterion from being met.
-    Criterion(CriterionId),
     /// The title or the description of the pull request tells of something that
     /// the change doesn't do.
     NotDone,
@@ -160,33 +167,43 @@ pub enum Weight {
     High,
 }
 
-/// What became of a finding.
+/// How far the writer and the reviewer are with a finding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FindingState {
     Open,
     /// The writer says that this commit fixes it. That is only a claim until a
-    /// review of the commit.
+    /// review says that the finding is gone.
     Fixed(Sha),
-    /// Without a reason it stays `Open`.
+    /// The writer says that it is wrong. Without a reason it stays `Open`.
     Rejected {
         reason: Said,
-        by: By,
+        reply: Reply,
     },
-    /// The writer rejected it for this reason, and the reviewer still says that
-    /// it is one. The user decides: `Rejected` by them, or `Wanted`.
-    Disputed {
-        reason: Said,
+    /// A review doesn't see it any more.
+    Gone {
+        /// The commit that fixes it, by the word of the writer. Without one, the
+        /// reviewer took it back, or another change has settled it.
+        fixed: Option<Sha>,
     },
-    /// The user wants it fixed, so the writer can't reject it any more.
-    Wanted,
-    /// A later review says that it isn't there any more.
-    Gone,
 }
 
+/// What the reviewer says to a rejection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum By {
-    Writer,
-    User,
+pub enum Reply {
+    /// No review has seen the rejection.
+    NotYet,
+    /// It still sees the finding, can't tell, or says nothing about it.
+    No,
+    /// It takes the finding back.
+    Agrees,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Decision {
+    /// It has to be fixed, whatever the writer says.
+    Wants,
+    /// Nobody has to do anything about it, for this reason.
+    Rejects(Said),
 }
 
 /// One line that an agent or the user wrote. It says something, and nothing in
@@ -231,38 +248,64 @@ impl AiFinding {
     /// Whether the writer has to do something about it. A claim to have fixed it
     /// changes nothing: the commit of this review still has it.
     pub fn starts_round(&self) -> bool {
-        match &self.state {
-            FindingState::Wanted => true,
-            FindingState::Open | FindingState::Fixed(_) => self.weight == Weight::High,
-            FindingState::Rejected { .. } | FindingState::Disputed { .. } | FindingState::Gone => {
-                false
+        match &self.decision {
+            Some(Decision::Rejects(_)) => false,
+            Some(Decision::Wants) => !matches!(self.state, FindingState::Gone { .. }),
+            None => {
+                let is_open = matches!(self.state, FindingState::Open | FindingState::Fixed(_));
+                is_open && self.weight == Weight::High
             }
         }
     }
-}
 
-impl FindingState {
-    /// Whether the finding still speaks against the change.
+    /// Whether it still speaks against the change.
     fn stands(&self) -> bool {
-        !matches!(self, Self::Rejected { .. } | Self::Gone)
+        match (&self.decision, &self.state) {
+            (Some(Decision::Rejects(_)), _) | (_, FindingState::Gone { .. }) => false,
+            (None, FindingState::Rejected { reply, .. }) => *reply != Reply::Agrees,
+            _ => true,
+        }
+    }
+
+    /// Whether it is important, the writer has rejected it with this reply, and
+    /// the user hasn't said anything.
+    fn is_rejected(&self, wanted: Reply) -> bool {
+        let is_so = matches!(self.state, FindingState::Rejected { reply, .. } if reply == wanted);
+        is_so && self.weight == Weight::High && self.decision.is_none()
     }
 }
 
 impl ReviewAnswer {
     /// The findings that the writer has to do something about, or `None` if this
-    /// is no review of `head`. Disputes aren't among them.
+    /// is no review of `head`. That there are none doesn't mean that all is
+    /// settled: see [`is_settled`](Self::is_settled).
     pub fn open_for(&self, head: &Sha) -> Option<Vec<FindingId>> {
         let open = self.findings.iter().filter(|one| one.starts_round());
         let ids = open.map(|one| one.id.clone());
         (self.commit == *head).then(|| ids.collect())
     }
 
-    /// The findings that only the user can decide about. As long as there is one,
-    /// the pull request isn't clean.
+    /// The findings that the writer has rejected and the reviewer hasn't taken
+    /// back. Only the user can decide about them.
     pub fn disputes(&self) -> Vec<&AiFinding> {
-        let is_disputed = |state: &FindingState| matches!(state, FindingState::Disputed { .. });
-        let disputes = self.findings.iter().filter(|one| is_disputed(&one.state));
-        disputes.collect()
+        let all = self.findings.iter();
+        all.filter(|one| one.is_rejected(Reply::No)).collect()
+    }
+
+    /// The findings that the writer has rejected since the last review. They need
+    /// one more, also if the commit is still the same.
+    pub fn unanswered(&self) -> Vec<&AiFinding> {
+        let all = self.findings.iter();
+        all.filter(|one| one.is_rejected(Reply::NotYet)).collect()
+    }
+
+    /// Whether no finding stands in the way of `head`: none is open, disputed or
+    /// unanswered, and no important one was left out. It says nothing about the
+    /// criteria.
+    pub fn is_settled(&self, head: &Sha) -> bool {
+        self.open_for(head).is_some_and(|open| open.is_empty())
+            && self.disputes().is_empty()
+            && self.unanswered().is_empty()
     }
 }
 

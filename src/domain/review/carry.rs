@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use super::places::Files;
-use super::{AiFinding, By, FindingState, Said, Weight};
+use super::{AiFinding, FindingState, Reply, Said};
 use crate::domain::Sha;
 
 /// What the reviewer says about an earlier finding.
@@ -25,24 +25,21 @@ pub(super) struct Word {
 }
 
 impl FindingState {
-    /// The state after one more review. The user has the last word about a
-    /// finding, and the writer never has it.
-    pub(super) fn after(&self, now: Now, weight: Weight) -> Self {
+    /// The state after one more review. Only the reviewer can take back what it
+    /// has found, so its silence never settles a claim of the writer.
+    pub(super) fn after(&self, now: Now) -> Self {
         match (now, self.clone()) {
-            (
-                Now::StillThere,
-                Self::Rejected {
-                    reason,
-                    by: By::Writer,
-                },
-            ) if weight == Weight::High => Self::Disputed { reason },
-            (Now::StillThere, Self::Gone) | (Now::StillThere | Now::Unsure, Self::Fixed(_)) => {
-                Self::Open
-            }
-            (Now::Gone, Self::Open | Self::Fixed(_) | Self::Wanted) => Self::Gone,
-            (Now::Gone, Self::Disputed { reason }) => Self::Rejected {
+            (now, Self::Rejected { reason, reply }) => Self::Rejected {
                 reason,
-                by: By::Writer,
+                reply: match (now, reply) {
+                    (Now::Gone, _) | (Now::Unsure, Reply::Agrees) => Reply::Agrees,
+                    _ => Reply::No,
+                },
+            },
+            (Now::StillThere, _) => Self::Open,
+            (Now::Gone, Self::Open) => Self::Gone { fixed: None },
+            (Now::Gone, Self::Fixed(commit)) => Self::Gone {
+                fixed: Some(commit),
             },
             (_, state) => state,
         }
@@ -79,7 +76,7 @@ pub(super) fn carry_over(
         known.push(AiFinding {
             place,
             weight,
-            state: old.state.after(now, weight),
+            state: old.state.after(now),
             seen: if is_seen { commit } else { &old.seen }.clone(),
             more: word.more,
             ..old.clone()

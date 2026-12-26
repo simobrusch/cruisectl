@@ -137,12 +137,13 @@ pub(super) fn each_with_id(
 }
 
 fn key(finding: &AiFinding, text: &str, files: &mut Files) -> String {
-    let (about, criterion) = match &finding.about {
-        About::Code => ("code", ""),
-        About::Criterion(id) => ("criterion", id.0.as_str()),
-        About::NotDone => ("not done", ""),
-        About::NotDescribed => ("not described", ""),
+    let about = match finding.about {
+        About::Code => "code",
+        About::NotDone => "not done",
+        About::NotDescribed => "not described",
     };
+    let criterion = finding.criterion.as_ref();
+    let criterion = criterion.map_or("", |id| id.0.as_str());
     let place = finding.place.as_ref();
     let path = place.map_or("", |place| &place.path);
     let line = place.and_then(|place| place.line);

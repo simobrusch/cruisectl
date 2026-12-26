@@ -16,7 +16,8 @@
   "findings": [
     {
       "id": "f1",
-      "about": "Code",
+      "about": "code",
+      "criterion": "visa",
       "place": {
         "path": "src/pay.rs",
         "line": 2,
@@ -25,14 +26,14 @@
       "words": "The card number gets into the log.",
       "weight": "high",
       "state": "Open",
+      "decision": "Wants",
       "seen": "a1b2c3",
       "more": "Still there."
     },
     {
       "id": "f2",
-      "about": {
-        "Criterion": "visa"
-      },
+      "about": "not_done",
+      "criterion": null,
       "place": {
         "path": "src/pay.rs",
         "line": null,
@@ -43,12 +44,16 @@
       "state": {
         "Fixed": "a1b2c3"
       },
+      "decision": {
+        "Rejects": "The log is only for tests."
+      },
       "seen": "a1b2c3",
       "more": null
     },
     {
       "id": "f3",
-      "about": "NotDone",
+      "about": "not_described",
+      "criterion": null,
       "place": {
         "path": "src/pay.rs",
         "line": 9,
@@ -59,15 +64,17 @@
       "state": {
         "Rejected": {
           "reason": "The log is only for tests.",
-          "by": "User"
+          "reply": "NotYet"
         }
       },
+      "decision": null,
       "seen": "a1b2c3",
       "more": null
     },
     {
       "id": "f4",
-      "about": "NotDescribed",
+      "about": "code",
+      "criterion": null,
       "place": {
         "path": "src/pay.rs",
         "line": 9,
@@ -78,43 +85,59 @@
       "state": {
         "Rejected": {
           "reason": "The log is only for tests.",
-          "by": "Writer"
+          "reply": "No"
         }
       },
+      "decision": null,
       "seen": "a1b2c3",
       "more": null
     },
     {
       "id": "f5",
-      "about": "Code",
+      "about": "code",
+      "criterion": null,
       "place": null,
       "words": "The card number gets into the log.",
       "weight": "low",
       "state": {
-        "Disputed": {
-          "reason": "The log is only for tests."
+        "Rejected": {
+          "reason": "The log is only for tests.",
+          "reply": "Agrees"
         }
       },
+      "decision": null,
       "seen": "a1b2c3",
       "more": null
     },
     {
       "id": "f6",
-      "about": "Code",
+      "about": "code",
+      "criterion": null,
       "place": null,
       "words": "The card number gets into the log.",
       "weight": "low",
-      "state": "Wanted",
+      "state": {
+        "Gone": {
+          "fixed": "a1b2c3"
+        }
+      },
+      "decision": null,
       "seen": "a1b2c3",
       "more": null
     },
     {
       "id": "f7",
-      "about": "Code",
+      "about": "code",
+      "criterion": null,
       "place": null,
       "words": "The card number gets into the log.",
       "weight": "low",
-      "state": "Gone",
+      "state": {
+        "Gone": {
+          "fixed": null
+        }
+      },
+      "decision": null,
       "seen": "a1b2c3",
       "more": null
     }
@@ -123,7 +146,8 @@
     "Every path that takes a card"
   ],
   "left_out": {
-    "findings": 1,
-    "checked": 2
+    "high": 1,
+    "low": 2,
+    "checked": 3
   }
 }
