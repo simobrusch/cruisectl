@@ -7,6 +7,7 @@
 mod about;
 mod account;
 mod claude;
+mod company;
 mod copy;
 mod disks;
 mod ending;

@@ -12,6 +12,8 @@ pub(super) enum Refusal {
     TooLarge,
     /// The program is another one than cruisectl knows.
     Version(AiError),
+    /// What a company has set for the program, as a sentence.
+    Company(String),
     /// The program didn't answer a question about itself.
     Silent,
     /// The disk is nearly full.
@@ -35,7 +37,7 @@ impl fmt::Display for Refusal {
                  login with an account there. Log in for the agents again, and choose the key."
             ),
             Self::Home(HomeError::Lost) => f.write_str("The conversation of the agent is gone."),
-            Self::Home(HomeError::Unusable(why)) => f.write_str(why),
+            Self::Home(HomeError::Unusable(why)) | Self::Company(why) => f.write_str(why),
             Self::Version(error) => error.fmt(f),
             Self::Silent => f.write_str(
                 "The program of the agent didn't answer a question about itself, so the agent \
@@ -59,6 +61,10 @@ impl Refusal {
             Self::Home(HomeError::Lost) => ("The conversation of the agent is gone", true),
             Self::Version(_) => (
                 "Agents can't use this version of the program, its own words say why",
+                false,
+            ),
+            Self::Company(_) => (
+                "Settings of your company for this program stop agents, its own words say which",
                 false,
             ),
             Self::Silent => ("The program of the agent doesn't answer", true),

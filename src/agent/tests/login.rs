@@ -44,7 +44,9 @@ async fn a_link_to_the_data_is_followed_once() {
     let mut stage = Stage::playing("");
     let link = stage.fake.root.join("link to data");
     symlink(&stage.data, &link).expect("link");
+    let company = stage.runner.company.clone();
     stage.runner = Runner::new(&link, stage.runner.env.clone());
+    stage.runner.company = company;
     stage.runner.registry = Arc::clone(&stage.people) as _;
     let end = stage.run(job()).await;
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);

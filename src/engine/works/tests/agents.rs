@@ -2,9 +2,15 @@
 
 use super::world::*;
 use super::*;
+use crate::ai::Program;
 
 #[async_trait]
 impl StepRunner for World {
+    async fn why_company_stops(&self, program: Program) -> Option<String> {
+        assert_eq!(program, Program::Claude);
+        self.truth().plan.company_stops.clone()
+    }
+
     async fn run(
         &self,
         work: &WorkId,

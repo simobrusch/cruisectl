@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::agent::live::{Brief, LiveAgents, LiveJob, NotOpened, Opened};
+use crate::agent::tests::company::RAN;
 use crate::ai::Choice;
-use crate::clean::clean;
 use crate::domain::samples::details;
 use crate::domain::work::Conversation;
 use crate::pty::tests::fake::finish;
@@ -366,65 +366,18 @@ async fn while_it_is_asked_about_its_rules_it_reaches_and_changes_nothing() {
 /// its rules, so it may not run at all.
 #[tokio::test]
 async fn a_company_that_can_allow_more_stops_the_start_before_anything_runs() {
-    let mut stage = Open::new();
-    let program = stage.0.fake.root.join("bin/opencode");
-    script(&program, "#!/bin/sh\necho ran >>\"$TMPDIR/ran\"; exit 1");
-    let company = stage.0.runner.company.clone();
-    let rule =
-        |action: &str, effect: &str| json!({"action": action, "resource": "*", "effect": effect});
-    let file = company.join("opencode.json");
-    for (key, value) in [
-        ("permissions", json!([rule("shell", "allow")])),
-        (
-            "permissions",
-            json!([rule("shell", "deny"), rule("shell", "later")]),
-        ),
-        ("permissions", json!([rule("*", "ask")])),
-        ("permissions", json!([rule("exec?te", "ask")])),
-        ("permissions", json!([rule("execute", "ask")])),
-        ("permissions", json!([{"effect": "ask"}])),
-        ("permissions", json!({"shell": "allow"})),
-        ("policies", json!([rule("mcp.use", "allow")])),
-        ("policies", json!([rule("mcp.use", "ask")])),
-        ("mcp", json!({"servers": {}})),
-        ("plugins", json!([])),
-        ("share", json!("auto")),
-        ("update", json!("auto")),
-        ("automations", json!(true)),
-        ("formatter", json!({})),
-        ("lsp", json!(true)),
-        ("model", json!("openai/gpt-5")),
-        ("new\u{1b}[31m", json!(1)),
-    ] {
-        write(&file, &json!({"share": "disabled", key: value}).to_string());
-        let why = failed(stage.open(live_job()).await);
-        let name = format!("{:?} in {}", clean(key), file.display());
-        assert!(why.contains(&name), "{key} {value}: {why}");
-        assert!(why.contains("can allow more than cruisectl does"), "{why}");
-    }
-    for text in ["{} // a comment", "[]", ""] {
-        write(&file, text);
-        let why = failed(stage.open(live_job()).await);
-        let name = format!("can't read {}", file.display());
-        assert!(why.contains(&name), "{text:?}: {why}");
-    }
-    write(&file, "{}");
-    // The second file counts as well.
-    let second = company.join("opencode.jsonc");
-    write(&second, r#"{"mcp": {}}"#);
-    let why = failed(stage.open(live_job()).await);
-    assert!(why.contains(&second.display().to_string()), "{why}");
-    fs::remove_file(second).expect("remove");
-    // Its programs need no settings.
-    write(&company.join("plugins/own.js"), "");
-    let why = failed(stage.open(live_job()).await);
-    let name = format!("and {} can allow more", company.join("plugins").display());
-    assert!(why.contains(&name), "{why}");
-    // Not a folder.
-    stage.0.runner.company = file;
-    let why = failed(stage.open(live_job()).await);
-    assert!(why.contains("can't read"), "{why}");
+    let stage = Open::new();
+    script(&stage.0.fake.root.join("bin/opencode"), RAN);
+    let file = stage
+        .0
+        .of_company(Program::OpenCode, "opencode.json", r#"{"mcp": {}}"#);
 
+    let why = failed(stage.open(live_job()).await);
+
+    assert!(
+        why.contains(&format!("\"mcp\" in {}", file.display())),
+        "{why}"
+    );
     assert!(!stage.0.fake.temp.join("ran").exists());
     assert!(stage.is_clean());
 }
@@ -435,21 +388,12 @@ async fn a_company_that_only_forbids_more_counts_for_the_agent() {
         return;
     }
     let stage = Open::new();
-    let file = stage.0.runner.company.join("opencode.json");
     let settings = json!({
-        "$schema": "https://example.com/schema.json",
-        "permissions": [
-            {"action": "shell", "resource": "git push*", "effect": "deny"},
-            {"action": "webfetch", "resource": "*", "effect": "ask"},
-        ],
-        "policies": [{"action": "mcp.use", "resource": "*", "effect": "deny"}],
-        "share": "disabled",
-        "update": "disable",
-        "automations": false,
-        "formatter": false,
-        "lsp": false,
+        "permissions": [{"action": "shell", "resource": "git push*", "effect": "deny"}],
     });
-    write(&file, &settings.to_string());
+    let file = stage
+        .0
+        .of_company(Program::OpenCode, "opencode.json", &settings.to_string());
     let look = format!("cat '{}' >\"$TMPDIR/company\"", file.display());
     stage.answering("2.6.7", &look);
 

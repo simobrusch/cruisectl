@@ -33,9 +33,6 @@ pub(super) const DATABASE: &str = "opencode.db";
 const SETTINGS: &str = "opencode";
 /// Gone after the step.
 const FRESH: [&str; 3] = ["cache", "data", "state"];
-/// Where a company says what `OpenCode` may do on this computer. That counts for an agent
-/// as well.
-pub(in crate::agent) const COMPANY: &str = "/etc/opencode";
 
 /// The user picks a service and gives its key. `OpenCode` would keep it in its database,
 /// which nothing else can read, so it has to write it down for us. Without a data folder
@@ -74,7 +71,7 @@ impl StepHome {
 
 /// Prepares a home for one step of this conversation, with the key. This reads and writes
 /// files, and it can wait a moment for another one. The values are those that no result
-/// may hold.
+/// may hold. What a company has set in its folder counts for an agent as well.
 pub(super) fn open(
     data_dir: &Path,
     work: &WorkId,

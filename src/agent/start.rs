@@ -117,6 +117,7 @@ impl Runner {
         agent: &Agent,
         stop: &CancellationToken,
     ) -> Result<(Piped, Care), Refusal> {
+        self.check_company(job.choice.program).await?;
         match agent {
             Agent::Claude(program) => {
                 let started = self.start_claude(work, place, job, program.as_ref()).await;
@@ -127,6 +128,12 @@ impl Runner {
                 started.map(|(piped, step)| (piped, Care::Key(step)))
             }
         }
+    }
+
+    /// Before anything of the program runs.
+    pub(super) async fn check_company(&self, program: ai::Program) -> Result<(), Refusal> {
+        let why = self.why_company_stops(program).await;
+        why.map_or(Ok(()), |why| Err(Refusal::Company(why)))
     }
 
     async fn start_claude(

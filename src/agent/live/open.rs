@@ -125,6 +125,7 @@ impl Runner {
         } = job;
         // It is the only conversation of this home, so its name says it all.
         let work = WorkId(conversation.id);
+        self.check_company(choice.program).await?;
         match choice.program {
             Program::Claude => {
                 let opened = self.open_home(&work, choice.program, conversation.id).await;

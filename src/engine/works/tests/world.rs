@@ -59,6 +59,8 @@ pub fn weak_change(id: &str) -> WeakChange {
 )]
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
+    /// Why the settings of a company stop all agents.
+    pub company_stops: Option<String>,
     /// The first files that are pushed have a failed check.
     pub needs_fix: bool,
     /// A run is cancelled at its first attempt.
