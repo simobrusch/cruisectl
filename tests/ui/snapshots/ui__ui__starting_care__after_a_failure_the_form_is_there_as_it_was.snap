@@ -22,6 +22,6 @@ expression: ui.text()
  │  Line 1 of the story                                                       │
  │  Line 2 of the story                                                       │
  │ There is no login for agents yet. Run this in a terminal, then start it    │
- │ again: cd '/home/user/data' && claude auth login                           │
+ │ again: cd '/home/alex/data' && claude auth login                           │
  │ Ctrl+s Start   Tab Next   Ctrl+e Editor   Esc Cancel                       │
  └────────────────────────────────────────────────────────────────────────────┘

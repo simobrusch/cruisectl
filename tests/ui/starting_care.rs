@@ -82,7 +82,7 @@ fn a_second_start_right_after_a_change_does_not_count() {
 fn after_a_failure_the_form_is_there_as_it_was() {
     let (mut ui, ask) = sent();
     let why = "There is no login for agents yet. Run this in a terminal, then start it again: \
-               cd '/home/user/data' && claude auth login";
+               cd '/home/alex/data' && claude auth login";
     answer(&mut ui, ask, AgentAnswer::Failed(why.into()));
     assert_snapshot!(ui.text());
     let (_, start) = starts(&ui.ctrl('s'));
