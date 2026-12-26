@@ -225,7 +225,7 @@ fn an_old_place_is_called_old() {
     let told = first(&Case::with_thread(thread));
     assert_eq!(
         told["note"],
-        "The lines have changed since, so the place may be another one"
+        "The lines may have changed since, so the place may be another one"
     );
 }
 

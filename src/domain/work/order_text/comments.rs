@@ -10,6 +10,7 @@ use crate::domain::work::FindingId;
 
 /// In characters. A longer one is hardly about one thing.
 const LONGEST: usize = 4_000;
+const OLD_PLACE: &str = "The lines may have changed since, so the place may be another one";
 
 /// Which comments come first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,8 +69,14 @@ pub(super) fn finding(
             Found::NoLine => Some("The file has no such line"),
             Found::Unread => Some("Nobody could look whether the file has this line"),
         };
-        if let Some(note) = note {
-            data["note"] = note.into();
+        // The newest review was unsure about it, so the place is an older one.
+        let is_old = finding.seen != review.commit;
+        let notes: Vec<_> = note
+            .into_iter()
+            .chain(is_old.then_some(OLD_PLACE))
+            .collect();
+        if !notes.is_empty() {
+            data["note"] = notes.join(". ").into();
         }
     }
     let rank = if is_wanted {
@@ -109,8 +116,7 @@ pub(super) fn remark(id: &RemarkId, known: &PointFacts, texts: &Texts) -> Result
     if let Some(place) = &thread.place {
         add_place(&mut data, &place.path, place.line, texts);
         if thread.is_outdated {
-            let note = "The lines have changed since, so the place may be another one";
-            data["note"] = note.into();
+            data["note"] = OLD_PLACE.into();
         }
     }
     let rank = Rank::Remark;
