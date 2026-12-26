@@ -30,7 +30,7 @@ async fn an_agent_works_with_the_user_and_its_commits_get_onto_the_branch() {
     }
     std::fs::create_dir_all(site.world.path("bin")).expect("folder");
     site.world.script("bin/claude", AGENT);
-    let mut stage = Stage::without_agents().await;
+    let stage = Stage::without_agents().await;
     let text = site.settings.lock().expect("no panic").clone();
     *stage.settings.lock().expect("no panic") = text;
     let word = |part: OsString| part.into_string().expect("text");

@@ -31,6 +31,8 @@ pub struct Folder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakePr {
     pub id: PrId,
+    /// The login that opened it.
+    pub by: String,
     pub branch: String,
     pub title: String,
     pub state: State,

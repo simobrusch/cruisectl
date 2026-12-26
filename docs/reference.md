@@ -156,6 +156,8 @@ If the tests fail, the agent gets their output and tries to repair the code. If 
 | `C` | Tell the agent what to do, on the Agent tab, when it asks something or has finished. `PgDn` and `PgUp` move a long question |
 | `x` | Drop the work. It first shows what is only on this computer. The agent stops for good, and its branch and its work folder stay |
 
+Once a pull request is merged, or you drop a story, cruisectl forgets the agent's work on it after 30 days. The story in Jira, the branch, the pull request and the work folder stay as they are. The work stays on the list if something was only on your computer when it ended, such as files that nobody had committed, if you asked for something that no agent has done, or if cruisectl can't read all that it has saved about it. What you change in the folder by hand after the end doesn't count.
+
 Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
 
 - You need version 2, from 2.2.6 on.

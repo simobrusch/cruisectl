@@ -75,6 +75,7 @@ fn left_over() -> LeftOver {
         done: vec![wish()],
         commit: Some(sha()),
         change: Change::Yes,
+        is_incomplete: false,
     }
 }
 

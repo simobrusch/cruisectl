@@ -88,6 +88,7 @@ fn what_is_left_behind_is_named_as_a_whole() {
         done: vec![order(3, "three"), order(4, "four"), order(5, "five")],
         commit: Some(Sha("a1".into())),
         change: Change::Yes,
+        is_incomplete: false,
     };
     assert_eq!(left.details(), ["the commit \"a1\"", "uncommitted changes"]);
     let unsaid = left.unsaid();
