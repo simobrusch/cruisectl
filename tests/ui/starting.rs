@@ -1,7 +1,9 @@
 //! Starting an agent for a story: the form, and what follows.
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart};
+use cruisectl::domain::{
+    AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart, Alone, Reviewer,
+};
 use cruisectl::domain::{Session, SessionState, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
@@ -19,7 +21,19 @@ pub fn agent(id: &str, name: &str, why_not: Option<&str>) -> AgentKind {
         name: name.into(),
         model: None,
         why_not: why_not.map(Into::into),
-        by_itself: why_not.map_or(Ok(None), |why| Err(why.into())),
+        by_itself: why_not.map_or_else(|| Ok(alone(None)), |why| Err(why.into())),
+    }
+}
+
+/// It works by itself with this model, and another one reviews that.
+pub fn alone(model: Option<&str>) -> Alone {
+    Alone {
+        model: model.map(Into::into),
+        reviewer: Reviewer {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            model: Some("openai/gpt-5".into()),
+        },
     }
 }
 

@@ -16,6 +16,7 @@ use crate::agent::Logins;
 use crate::config::Config;
 use jiff::Timestamp;
 
+use crate::domain::Reviewer;
 use crate::domain::work::{HandOver, Hold, Phase, UserWish, WorkId, WorkRequest, WorkView};
 use crate::engine::hosting::{AgentLogins, Host};
 use crate::engine::server::Server;
@@ -211,6 +212,11 @@ impl Office {
             agent: None,
             model: None,
             branch: self.branch(story),
+            reviewer: Reviewer {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                model: None,
+            },
         }
     }
 

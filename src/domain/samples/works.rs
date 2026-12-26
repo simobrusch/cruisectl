@@ -2,7 +2,7 @@
 
 use super::{account, at, key, pr_id, sha};
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, StoryKey};
+use crate::domain::{Gap, RemarkId, Reviewer, StoryKey};
 use uuid::Uuid;
 
 /// Fails to compile when a variant is added. Then add it to [`work_requests`].
@@ -217,6 +217,11 @@ pub fn work_requests() -> Vec<WorkRequest> {
             agent: is_known.then(|| "claude".into()),
             model: is_known.then(|| "opus".into()),
             branch: "feat/PAY-2".into(),
+            reviewer: Reviewer {
+                id: "opencode".into(),
+                name: "OpenCode".into(),
+                model: is_known.then(|| "openai/gpt-5".into()),
+            },
         })
     };
     let wishes = [

@@ -4,7 +4,9 @@ use super::stage::*;
 use crate::agent::live::NotOpened;
 use crate::ai::Program;
 use crate::domain::fixtures::key;
-use crate::domain::{AgentAnswer, AgentRequest, AgentStart, ByItself, JiraAccount};
+use crate::domain::{
+    AgentAnswer, AgentRequest, AgentStart, Alone, ByItself, JiraAccount, Reviewer,
+};
 use crate::protocol::ActionOutcome;
 use crate::terminal::Colors;
 
@@ -371,14 +373,51 @@ agents = [\"claude: opus\", \"opencode\"]
         let repo = offer.repo(repo).expect("a repo");
         repo.agent(agent).expect("an agent").by_itself.clone()
     };
-    assert_eq!(of("shop/billing-api", "claude"), Ok(None));
-    let model = Some("anthropic/claude-sonnet-5".into());
-    assert_eq!(of("shop/billing-api", "opencode"), Ok(model));
+    let reviewer = |id: &str, name: &str, model: Option<&str>| Reviewer {
+        id: id.into(),
+        name: name.into(),
+        model: model.map(Into::into),
+    };
+    let model = Some("anthropic/claude-sonnet-5");
+    let claude = Alone {
+        model: None,
+        reviewer: reviewer("opencode", "OpenCode", model),
+    };
+    assert_eq!(of("shop/billing-api", "claude"), Ok(claude));
+    let opencode = Alone {
+        model: model.map(Into::into),
+        reviewer: reviewer("claude", "Claude Code", None),
+    };
+    assert_eq!(of("shop/billing-api", "opencode"), Ok(opencode));
     let why = of("shop/billing-api", "copilot").expect_err("it can't");
     assert!(why.contains("can't work on a story by itself yet"), "{why}");
-    assert_eq!(of("shop/api", "claude"), Ok(Some("opus".into())));
+    // The other one has no model, so the same one looks at it again.
+    let same = Alone {
+        model: Some("opus".into()),
+        reviewer: reviewer("claude", "Claude Code", Some("opus")),
+    };
+    assert_eq!(of("shop/api", "claude"), Ok(same));
     let why = of("shop/api", "opencode").expect_err("it has no model");
     assert!(why.contains("no single model"), "{why}");
+}
+
+/// Otherwise the user would hear of it only after they have handed the story over.
+#[tokio::test]
+async fn an_offer_says_if_nobody_can_review() {
+    let stage = Stage::new().await;
+    *stage.settings.lock().expect("no panic") = "
+[[repos]]
+path = \"~/billing\"
+github = \"shop/billing-api\"
+agents = [\"claude\", \"gemini\"]
+reviewer = \"gemini\"
+"
+    .into();
+    let offer = stage.look().await;
+    let agent = offer.repos[0].agent("claude").expect("an agent");
+    let why = agent.by_itself.clone().expect_err("nobody can review");
+    assert!(why.contains("name it as the \"reviewer\""), "{why}");
+    assert_eq!(agent.why_not, None, "in a terminal, the user looks");
 }
 
 /// Nobody should see a choice that can't be made.

@@ -276,14 +276,16 @@ impl AgentSheet {
         }
         let both = self.repo().zip(self.agent());
         let (repo, agent) = both.ok_or("There is nothing to start.")?;
+        let alone = agent.by_itself.clone()?;
         Ok(HandOver {
             story: self.offer.story.clone(),
             account: None,
             me: None,
             repo: repo.name.clone(),
             agent: Some(agent.id.clone()),
-            model: agent.by_itself.clone()?,
+            model: alone.model,
             branch: repo.branch.clone()?,
+            reviewer: alone.reviewer,
         })
     }
 

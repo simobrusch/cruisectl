@@ -24,7 +24,17 @@ fn offer() -> AgentOffer {
         name: "Claude Code".into(),
         model: model.map(Into::into),
         why_not: why_not.map(Into::into),
-        by_itself: why_not.map_or(Ok(model.map(Into::into)), |why| Err(why.into())),
+        by_itself: match why_not {
+            None => Ok(Alone {
+                model: model.map(Into::into),
+                reviewer: Reviewer {
+                    id: "opencode".into(),
+                    name: "OpenCode".into(),
+                    model: Some("openai/gpt-5".into()),
+                },
+            }),
+            Some(why) => Err(why.into()),
+        },
     };
     let repo = |branch, agents| AgentRepo {
         name: "shop/pay".into(),
