@@ -44,9 +44,14 @@ impl Programs for MadeUp {
             () = cancel.cancelled() => return Err(AiError::Cancelled),
             () = sleep(TIME) => {}
         }
-        let note = job.data["note"].as_str();
+        let answer = match job.data["note"].as_str() {
+            Some(note) => story(note),
+            // Only a story that is checked has comments.
+            None if job.data["comments"].is_array() => check(&job.data["title"]),
+            None => ideas(),
+        };
         Ok(Reply {
-            answer: Answer::Checked(note.map_or_else(ideas, story)),
+            answer: Answer::Checked(answer),
             left_out: Vec::new(),
         })
     }
@@ -79,6 +84,23 @@ fn ideas() -> serde_json::Value {
             &["Which reasons may we show?"],
         ),
     ]})
+}
+
+/// Not each story is ready, so that there is something to see.
+fn check(title: &serde_json::Value) -> serde_json::Value {
+    let has_questions = title.as_str().is_some_and(|title| title.len() % 2 == 1);
+    if !has_questions {
+        return json!({"readiness": "ready", "reason": "", "parts": [], "questions": []});
+    }
+    json!({
+        "readiness": "unclear",
+        "reason": "The story doesn't say who may use this. The AI of the demo made this up.",
+        "parts": [],
+        "questions": [
+            "Is this for all customers, or only for those with an account?",
+            "What do customers see while it doesn't work?",
+        ],
+    })
 }
 
 /// Fits the template that cruisectl brings along.

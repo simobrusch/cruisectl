@@ -71,6 +71,7 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:log-time` | Log time on the story |
 | `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
+| `:ready` | Let an AI check whether the story is ready to start, or stop that. `:ready yes` and `:ready no` are your own word, and `:ready ask` puts the open questions into a comment |
 | `:sprint` | Create, start or complete a sprint |
 | `:link` | Choose the story of a pull request |
 | `:pr` | Open a pull request |

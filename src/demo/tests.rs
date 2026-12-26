@@ -10,6 +10,7 @@ use crate::ports::{
 };
 
 mod changes;
+mod checks;
 mod deeds;
 mod details;
 mod github;
