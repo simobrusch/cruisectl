@@ -133,6 +133,44 @@ fn a_story_without_criteria_can_be_reviewed() {
     assert_eq!(review.criteria, []);
 }
 
+/// None of the two answers gets lost.
+#[test]
+fn criteria_with_the_same_words_have_an_answer_each() {
+    let case = Case {
+        criteria: vec!["Visa works".into(), "Visa  works".into()],
+        ..Case::new()
+    };
+    let not_met = |number: u64, words: &str| json!({"number": number, "answer": "not_met", "words": words, "proof": null});
+    let both = json!([not_met(2, "It crashes."), not_met(1, "It takes nothing.")]);
+
+    let review = case.review(&with("/criteria", both));
+
+    let of_criteria: Vec<_> = (review.criteria.iter())
+        .map(|one| one.words.clone().expect("words"))
+        .collect();
+    assert_eq!(
+        of_criteria,
+        [said("It takes nothing."), said("It crashes.")]
+    );
+    assert_eq!(words(&review), ["It takes nothing.", "It crashes."]);
+}
+
+/// One of the two would be lost, and nobody knows which one is meant.
+#[test]
+fn who_answers_twice_is_asked_again() {
+    let mut answer = nothing_found();
+    let criteria = answer["criteria"].as_array_mut().expect("list");
+    criteria.push(criteria[0].clone());
+    assert_eq!(Case::new().read(&answer), Err(NoReview::AnsweredTwice));
+
+    let mut answer = earlier("gone");
+    let words = answer["earlier"].as_array_mut().expect("list");
+    words.push(words[0].clone());
+    let review = Case::new().review(&found(vec![finding(2, LEAK)]));
+    let read = Case::after(&review, CODE).read(&answer);
+    assert_eq!(read, Err(NoReview::AnsweredTwice));
+}
+
 #[test]
 fn a_criterion_that_is_not_met_is_a_finding() {
     let answer = with("/criteria/1/answer", json!("not_met"));
@@ -293,6 +331,13 @@ fn the_description_has_to_be_compared() {
     assert_eq!(unsure.description, Some(Described::Unsure));
     let differs = with("/description", json!("differs"));
     assert_eq!(case.read(&differs), Err(NoReview::NoWords));
+
+    // Bad code says nothing about the description.
+    let of_code = json!([finding(2, LEAK)]);
+    let differs = case.read(&changed(differs, "/findings", of_code.clone()));
+    assert_eq!(differs, Err(NoReview::NoWords));
+    let fits = case.review(&with("/findings", of_code));
+    assert_eq!(fits.description, Some(Described::Fits));
 
     // Nobody can compare what they never got.
     let case = Case {

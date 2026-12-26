@@ -53,6 +53,8 @@ fn a_file_that_nobody_could_read_is_not_called_wrong() {
         changes: vec![
             file("big.json", Some(Text::TooLarge("1a2b".into()))),
             file("logo.png", Some(Text::NotText("3c4d".into()))),
+            file("latest", Some(Text::Link("../releases/2".into()))),
+            file("vendor", Some(Text::Submodule("5e6f".into()))),
             file("gone.rs", None),
         ],
         ..Case::new()
@@ -60,6 +62,8 @@ fn a_file_that_nobody_could_read_is_not_called_wrong() {
     let cases = [
         ("big.json", Some(7), Found::Unread),
         ("logo.png", Some(1), Found::Unread),
+        ("latest", Some(1), Found::Unread),
+        ("vendor", Some(1), Found::Unread),
         ("big.json", None, Found::Yes),
         // A deleted file has no lines any more.
         ("gone.rs", Some(1), Found::NoLine),
@@ -108,4 +112,29 @@ fn the_path_of_a_changed_file_stays_exact() {
     let found = place_of(&case, json!(strange), json!(1));
 
     assert_eq!(found, Some(place(strange, Some(1), Found::Yes)));
+}
+
+#[test]
+fn the_old_name_of_a_renamed_file_leads_to_the_new_one() {
+    let renamed = |now: Option<Text>| FilePair {
+        old_path: Some("src/old.rs".into()),
+        ..file(PAY, now)
+    };
+    let case = Case {
+        changes: vec![renamed(Some(Text::Whole(CODE.into())))],
+        ..Case::new()
+    };
+    let found = place_of(&case, json!("src/old.rs"), json!(2));
+    assert_eq!(found, Some(place(PAY, Some(2), Found::Yes)));
+
+    // There can be a new file with the old name.
+    let new = file("src/old.rs", Some(Text::Whole("one\n".into())));
+    for changes in [vec![renamed(None), new.clone()], vec![new, renamed(None)]] {
+        let case = Case {
+            changes,
+            ..Case::new()
+        };
+        let found = place_of(&case, json!("src/old.rs"), json!(1));
+        assert_eq!(found, Some(place("src/old.rs", Some(1), Found::Yes)));
+    }
 }

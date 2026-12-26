@@ -12,7 +12,7 @@ mod quiet;
 mod temp;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,17 +23,23 @@ use tokio_util::sync::CancellationToken;
 pub(super) use self::beside::Beside;
 use self::failure::{failed, question};
 use self::linked::Linked;
+pub(super) use self::linked::repo_in;
 use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
 use crate::domain::Sha;
-use crate::domain::work::{Merged, Tree, WeakId, WorkPlace};
+use crate::domain::weakened::WeakChange;
+use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::create::on_disk;
-use crate::engine::works::{Cut, Failure, Folders, Newest, Start};
+use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, TestRun, Tested};
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
+use crate::pty::Network;
+
+/// Where a repo says how to work in it.
+const GUIDES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
 
 pub(super) struct GitFolders {
     linked: Linked,
@@ -63,6 +69,34 @@ impl GitFolders {
     async fn clean_up_at(&self, now: Timestamp) {
         self.temps.delete_old().await;
         self.linked.clean_up(now).await;
+    }
+
+    /// In a copy with a Git folder of its own, so that nothing the tests do there can be
+    /// taken for the work of the agent.
+    async fn test_copy(
+        &self,
+        work: &WorkPlace,
+        [copy, git, temp]: &[PathBuf; 3],
+        test: (&str, Network),
+        limit: Duration,
+        stop: CancellationToken,
+    ) -> Result<Cut<Tested>, Failure> {
+        let (folders, folder) = self.open(work).await?;
+        if !folders.store().has_sandbox() {
+            return Err(failed(GitError::NoSandbox));
+        }
+        let copied = folders.copy(&folder, copy, git).await.map_err(failed)?;
+        let (command, network) = test;
+        let place = AgentPlace {
+            network,
+            ..AgentPlace::new(&copied.git, temp.clone())
+        };
+        let run = self.runner.run_test(&place, command, limit, stop).await;
+        let end = run.map_err(|why| Failure {
+            why: without_stop(&why),
+            again: true,
+        })?;
+        result_of(tree_of(&copied.tree), command, end)
     }
 
     /// The folder of a work that has one.
@@ -119,7 +153,7 @@ impl Folders for GitFolders {
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
         let (folders, folder) = self.open(work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
-        let git = folders.prepare_agent(&folder).await.map_err(failed)?;
+        let git = folders.prepare_unattended(&folder).await.map_err(failed)?;
         let temp = self.temps.create().await?;
         Ok(AgentPlace {
             network: repo.network,
@@ -135,20 +169,40 @@ impl Folders for GitFolders {
         self.clean_up_at(Timestamp::now()).await;
     }
 
-    async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
+    async fn test(
+        &self,
+        work: &WorkPlace,
+        stop: CancellationToken,
+    ) -> Result<Cut<Tested>, Failure> {
         let (config, repo) = self.linked.settings_of(&work.repo).await?;
         let Some(command) = repo.test else {
-            return Ok(Cut::Done(true));
+            let tree = self.tree(work).await?;
+            return Ok(Cut::Done(Tested { tree, run: None }));
         };
-        let place = self.agent_place(work).await?;
         let limit = Duration::from_secs(u64::from(config.of_loop.minutes) * 60);
-        let run = self.runner.run_test(&place, &command, limit, stop).await;
-        self.leave_place(&place).await;
-        let TestEnd { how, code, .. } = run.map_err(|why| Failure {
-            why: without_stop(&why),
-            again: true,
-        })?;
-        result_of(how, code)
+        let temps = self.temps.several().await?;
+        let test = (command.as_str(), repo.network);
+        let tested = self.test_copy(work, &temps, test, limit, stop).await;
+        self.temps.delete_all(&temps).await;
+        tested
+    }
+
+    async fn guide(&self, work: &WorkPlace) -> Result<Guide, Failure> {
+        let folders = self.linked.folders(&work.repo).await?;
+        let main = main_of(&folders).await?;
+        let mut guide = Guide::default();
+        for name in GUIDES {
+            match folders.store().file_at(&main, name).await {
+                Ok(Some(text)) => guide.files.push((name.into(), text)),
+                Ok(None) => {}
+                Err(GitError::File { why, .. }) => {
+                    let why = without_stop(&why);
+                    guide.left_out.push(format!("{name}, since {why}"));
+                }
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        Ok(guide)
     }
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
@@ -189,7 +243,7 @@ impl Folders for GitFolders {
         Ok(committed.commit.as_ref().map(sha))
     }
 
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure> {
         // The last fetch can be hours ago, and what the checks use can have changed since.
         let folders = self.linked.newest(&work.repo).await?;
         let folder = folder_of(&folders, work).await?;
@@ -363,16 +417,21 @@ fn commit_of(sha: &Sha) -> Result<Commit, Failure> {
     Commit::parse(&sha.0).ok_or_else(|| question("Nobody knows which commit it is about"))
 }
 
-fn result_of(how: TestStop, code: Option<i32>) -> Result<Cut<bool>, Failure> {
-    match how {
+fn result_of(tree: Tree, command: &str, end: TestEnd) -> Result<Cut<Tested>, Failure> {
+    match end.how {
         TestStop::Stopped => Ok(Cut::Stopped),
         TestStop::DiskFull => Err(Failure {
             why: "The disk is nearly full, so the tests were stopped".into(),
             again: true,
         }),
         // An agent can have written a loop without an end, and can repair it.
-        TestStop::TimeUp => Ok(Cut::Done(false)),
-        TestStop::Ended => Ok(Cut::Done(code == Some(0))),
+        TestStop::TimeUp | TestStop::Ended => Ok(Cut::Done(Tested {
+            tree,
+            run: Some(TestRun {
+                command: command.into(),
+                end,
+            }),
+        })),
     }
 }
 

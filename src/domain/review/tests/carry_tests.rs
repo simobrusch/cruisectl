@@ -226,6 +226,61 @@ fn a_finding_is_known_by_its_code_and_not_by_its_number() {
     assert_eq!(next.findings[0].seen, case.commit);
 }
 
+/// The user has rejected one place and not all others that look like it.
+#[test]
+fn an_answer_never_covers_another_place() {
+    let review = decided(FindingState::Open, no());
+    let answers = |answer: &Value| -> Vec<Option<Decision>> {
+        let next = Case::after(&review, CODE).review(answer);
+        next.findings.into_iter().map(|one| one.decision).collect()
+    };
+
+    // Line 4 has the same code as line 2.
+    for line in [3, 4] {
+        let other = found(vec![finding(line, LEAK)]);
+        assert_eq!(answers(&other), [Some(no()), None], "{line}");
+    }
+    let both = found(vec![finding(2, LEAK), finding(4, LEAK)]);
+    assert_eq!(answers(&both), [Some(no()), None]);
+}
+
+/// Nobody can tell which one of the lines it was.
+#[test]
+fn an_answer_is_lost_if_one_of_the_same_lines_goes() {
+    let review = decided(FindingState::Open, no());
+    let one_less = CODE.replacen("    take(visa);\n", "", 1);
+
+    let case = Case::after(&review, &one_less);
+    let next = case.review(&found(vec![finding(3, LEAK)]));
+
+    assert_eq!(next.findings.len(), 2);
+    assert!(next.findings[1].starts_round());
+}
+
+/// Without its lines, only the same file has the same line.
+#[test]
+fn an_answer_about_a_file_that_nobody_could_read_ends_with_its_change() {
+    let kinds = [Text::TooLarge, Text::NotText, Text::Link, Text::Submodule];
+    for (kind, line) in kinds
+        .iter()
+        .flat_map(|kind| [(kind, Some(1)), (kind, None)])
+    {
+        let changes = |content: &str| vec![file(PAY, Some(kind(content.into())))];
+        let mut case = Case {
+            changes: changes("1a2b"),
+            ..Case::new()
+        };
+        let answer = found(vec![finding(line, LEAK)]);
+        case.earlier = case.review(&answer).findings;
+        assert_eq!(case.review(&answer).findings.len(), 1);
+
+        case.changes = changes("3c4d");
+
+        let next = case.review(&answer);
+        assert_eq!(next.findings.len(), 2, "{:?}, {line:?}", case.changes);
+    }
+}
+
 #[test]
 fn a_finding_that_is_gone_and_found_again_is_there() {
     let answer = changed(earlier("gone"), "/findings", json!([finding(2, LEAK)]));
@@ -322,6 +377,35 @@ fn a_rejection_never_covers_what_else_is_wrong_with_a_criterion() {
     let still = earlier("still_there")["earlier"].clone();
     let same = case.review(&changed(crash, "/earlier", still));
     assert_eq!(left(&same), [0, 0, 0]);
+}
+
+/// It was about what differed then.
+#[test]
+fn a_rejection_never_covers_another_difference() {
+    let mut differs = finding(json!(null), "Refunds are missing.");
+    differs["about"] = json!("not_described");
+    let review = Case::new().review(&found(vec![differs]));
+    let with_answer = |state: FindingState, decision: Option<Decision>| {
+        let mut review = review.clone();
+        review.findings[0].state = state;
+        review.findings[0].decision = decision;
+        Case::after(&review, CODE)
+    };
+    let differs = |answer: Value| changed(answer, "/description", json!("differs"));
+
+    let by_user = with_answer(FindingState::Open, Some(no()));
+    for answer in [nothing_found(), earlier("unsure"), earlier("gone")] {
+        let read = by_user.read(&differs(answer));
+        assert_eq!(read, Err(NoReview::NoWords));
+    }
+    let same = by_user.review(&differs(earlier("still_there")));
+    assert_eq!(same.description, Some(Described::Differs));
+
+    let by_writer = with_answer(rejected(Reply::NotYet), None);
+    let read = by_writer.read(&differs(earlier("gone")));
+    assert_eq!(read, Err(NoReview::NoWords));
+    let silent = by_writer.review(&differs(nothing_found()));
+    assert_eq!(left(&silent), [0, 1, 0]);
 }
 
 #[test]

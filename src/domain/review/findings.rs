@@ -26,6 +26,8 @@ pub enum NoReview {
     CriterionLeftOut,
     #[error("the reviewer named a criterion that the story doesn't have")]
     UnknownCriterion,
+    #[error("the reviewer answered twice about the same thing")]
+    AnsweredTwice,
     #[error("the reviewer named an earlier finding that doesn't exist")]
     UnknownFinding,
     #[error("the reviewer objects to something, but doesn't say what")]
@@ -53,8 +55,7 @@ struct RawCriterion {
     proof: Option<RawProof>,
 }
 
-/// From the worst to the best.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RawVerdict {
     NotMet,
@@ -168,7 +169,8 @@ fn object(parts: &Value) -> Value {
 
 /// What the answer says, together with what was known before.
 ///
-/// Of parts that contradict each other the worse one counts.
+/// A finding counts more than the parts that contradict it: than a criterion that
+/// is met, a description that fits, or an earlier finding that is gone.
 pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoReview> {
     if !has_objects(answer) {
         return Err(NoReview::Form);
@@ -218,11 +220,18 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
         };
         word.now == Now::StillThere || after().stands()
     };
+    let explained = earlier.iter().zip(&words).filter(explains);
+    let explained: Vec<&AiFinding> = explained.map(|(old, _)| old).collect();
+    let is_told = |is_it: &dyn Fn(&AiFinding) -> bool| {
+        new.iter().any(|(it, _)| is_it(it)) || explained.iter().any(|it| is_it(it))
+    };
+    let told = raw.description.filter(|_| asked.has_description);
+    if told == Some(Described::Differs) && !is_told(&AiFinding::is_about_description) {
+        return Err(NoReview::NoWords);
+    }
+    let mut unexplained = Vec::new();
     for one in criteria.iter().filter(|it| it.is(Answer::NotMet)) {
-        let mut old = earlier.iter().zip(&words).filter(explains);
-        let is_told =
-            new.iter().any(|(it, _)| one.is_against(it)) || old.any(|(it, _)| one.is_against(it));
-        if !is_told {
+        if !is_told(&|it| one.is_against(it)) {
             let words = one.words.clone().ok_or(NoReview::NoWords)?;
             let text = words.0.clone();
             let place = place_of(one.proposal.target.as_ref(), &mut files);
@@ -231,13 +240,23 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
                 criterion,
                 ..new_finding(About::Code, place, words, Weight::High, asked)
             };
-            new.push((found, text));
+            unexplained.push((found, text));
         }
     }
+    new.extend(unexplained);
 
     let new = each_with_id(new, &mut files);
     let (mut findings, mut new) = carry_over(&earlier, words, new, asked.commit, &mut files);
-    new.sort_by_key(|one| std::cmp::Reverse(one.weight));
+    let differs = |it: &AiFinding| it.stands() && it.is_about_description();
+    let differs = findings.iter().chain(&new).any(differs);
+    let description = told.map(|told| if differs { Described::Differs } else { told });
+    for one in criteria.iter_mut().filter(|it| it.is(Answer::Met)) {
+        let against = |it: &&AiFinding| it.stands() && one.is_against(it);
+        let words = findings.iter().chain(&new).find(against);
+        one.proposal.dispute = words.map(|it| it.words.0.clone());
+    }
+
+    new.sort_by_key(|one| std::cmp::Reverse((one.weight, one.criterion.is_some())));
     let cut = new.split_off(new.len().min(MOST_FINDINGS));
     let count = |weight| cut.iter().filter(|it| it.weight == weight).count();
     let left_out = LeftOut {
@@ -247,13 +266,6 @@ pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoRevi
     };
     findings.extend(new);
 
-    for one in criteria.iter_mut().filter(|it| it.is(Answer::Met)) {
-        let against = |it: &&AiFinding| it.stands() && one.is_against(it);
-        let words = findings.iter().find(against).map(|it| it.words.0.clone());
-        one.proposal.dispute = words;
-    }
-    let told = raw.description.filter(|_| asked.has_description);
-    let description = told.map(|told| described(told, &findings)).transpose()?;
     Ok(ReviewAnswer {
         commit: asked.commit.clone(),
         criteria,
@@ -280,7 +292,11 @@ fn has_objects(answer: &Value) -> bool {
 
 /// The entry of a list that has this number, from 1.
 fn numbered<T>(all: &[T], number: u64) -> Option<&T> {
-    all.get(usize::try_from(number).ok()?.checked_sub(1)?)
+    all.get(index(number)?)
+}
+
+fn index(number: u64) -> Option<usize> {
+    usize::try_from(number).ok()?.checked_sub(1)
 }
 
 fn criteria(
@@ -288,23 +304,22 @@ fn criteria(
     ids: &[CriterionId],
     asked: &Asked,
 ) -> Result<Vec<CriterionAnswer>, NoReview> {
-    if raw.iter().any(|it| numbered(ids, it.number).is_none()) {
-        return Err(NoReview::UnknownCriterion);
+    let mut all: Vec<Option<CriterionAnswer>> = vec![None; ids.len()];
+    for raw in raw {
+        let index = index(raw.number).filter(|index| *index < ids.len());
+        let index = index.ok_or(NoReview::UnknownCriterion)?;
+        fill(&mut all[index], criterion(raw, &ids[index], asked))?;
     }
-    let is_answered = |number: u64| raw.iter().any(|it| it.number == number);
-    if !(1..).zip(ids).all(|(number, _)| is_answered(number)) {
-        return Err(NoReview::CriterionLeftOut);
+    let all: Option<Vec<_>> = all.into_iter().collect();
+    all.ok_or(NoReview::CriterionLeftOut)
+}
+
+/// Which one of two answers about the same thing is meant, nobody knows.
+fn fill<T>(place: &mut Option<T>, answer: T) -> Result<(), NoReview> {
+    match place.replace(answer) {
+        Some(_) => Err(NoReview::AnsweredTwice),
+        None => Ok(()),
     }
-    let mut all: Vec<CriterionAnswer> = Vec::new();
-    for id in ids {
-        if all.iter().any(|it| it.proposal.criterion == *id) {
-            continue;
-        }
-        let about = raw.iter().filter(|it| numbered(ids, it.number) == Some(id));
-        let worst = about.min_by_key(|it| it.answer);
-        all.extend(worst.map(|raw| criterion(raw, id, asked)));
-    }
-    Ok(all)
 }
 
 fn criterion(raw: &RawCriterion, id: &CriterionId, asked: &Asked) -> CriterionAnswer {
@@ -404,31 +419,16 @@ fn new_finding(
 fn words(raw: &[RawWord], count: usize) -> Result<Vec<Word>, NoReview> {
     let mut words: Vec<Option<Word>> = vec![None; count];
     for raw in raw {
-        let index = usize::try_from(raw.number).ok();
-        let index = index.and_then(|number| number.checked_sub(1));
-        let place = index.and_then(|index| words.get_mut(index));
+        let place = index(raw.number).and_then(|index| words.get_mut(index));
         let place = place.ok_or(NoReview::UnknownFinding)?;
-        if place.as_ref().is_none_or(|before| before.now < raw.now) {
-            *place = Some(Word {
-                now: raw.now,
-                line: raw.line.clone(),
-                more: raw.words.as_deref().and_then(Said::of),
-            });
-        }
+        let word = Word {
+            now: raw.now,
+            line: raw.line.clone(),
+            more: raw.words.as_deref().and_then(Said::of),
+        };
+        fill(place, word)?;
     }
     Ok(words.into_iter().map(Option::unwrap_or_default).collect())
-}
-
-/// One that differs has to be a finding, or nobody knows what to do about it.
-fn described(told: Described, findings: &[AiFinding]) -> Result<Described, NoReview> {
-    let about = |it: &&AiFinding| matches!(it.about, About::NotDone | About::NotDescribed);
-    let differs = || findings.iter().filter(about);
-    let is_told = differs().any(|it| !matches!(it.state, FindingState::Gone { .. }));
-    if told == Described::Differs && !is_told {
-        return Err(NoReview::NoWords);
-    }
-    let stands = differs().any(AiFinding::stands);
-    Ok(if stands { Described::Differs } else { told })
 }
 
 impl CriterionAnswer {
@@ -438,5 +438,11 @@ impl CriterionAnswer {
 
     fn is_against(&self, finding: &AiFinding) -> bool {
         finding.criterion.as_ref() == Some(&self.proposal.criterion)
+    }
+}
+
+impl AiFinding {
+    fn is_about_description(&self) -> bool {
+        matches!(self.about, About::NotDone | About::NotDescribed)
     }
 }

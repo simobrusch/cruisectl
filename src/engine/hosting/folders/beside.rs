@@ -10,9 +10,10 @@ use tokio_util::task::AbortOnDropHandle;
 
 use crate::agent::AgentPlace;
 use crate::domain::Sha;
-use crate::domain::work::{Merged, Tree, WeakId, WorkPlace};
+use crate::domain::weakened::WeakChange;
+use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::own_thread::OwnThread;
-use crate::engine::works::{Cut, Failure, Folders, Newest, Start};
+use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, Tested};
 
 pub struct Beside<F> {
     inner: Arc<F>,
@@ -106,9 +107,19 @@ impl<F: Folders + 'static> Folders for Beside<F> {
         note(cleaned.await);
     }
 
-    async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
+    async fn test(
+        &self,
+        work: &WorkPlace,
+        stop: CancellationToken,
+    ) -> Result<Cut<Tested>, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.test(&work, stop).await })
+            .await
+    }
+
+    async fn guide(&self, work: &WorkPlace) -> Result<Guide, Failure> {
+        let work = work.clone();
+        self.run(|inner| async move { inner.guide(&work).await })
             .await
     }
 
@@ -131,7 +142,7 @@ impl<F: Folders + 'static> Folders for Beside<F> {
             .await
     }
 
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.inspect(&work).await })
             .await

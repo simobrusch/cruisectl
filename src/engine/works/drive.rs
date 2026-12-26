@@ -15,16 +15,17 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::carry_out::{Task, carry_out};
-use super::entries::{accepted, learned, lines};
+use super::entries::{accepted, agreed, learned, lines};
 use super::look_up::look_up;
 use super::outside::Page;
 use super::shelf::Hub;
 use crate::agent::PriceBefore;
+use crate::domain::weakened::SeenChange;
 use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
-    after_restart, next,
+    after_restart, inspect_anew, next,
 };
-use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError};
+use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError, ToldStory};
 
 /// How long a deed waits for the time of GitHub. Without it, one whose answer
 /// gets lost can be harder to find.
@@ -50,6 +51,10 @@ pub(super) struct Outcome {
     /// What the conversation has cost by now.
     pub price: Option<(Uuid, PriceBefore)>,
     pub run: Option<RunNotes>,
+    /// The story that the agent was told.
+    pub story: Option<ToldStory>,
+    /// What an inspection has found.
+    pub weakened: Option<Vec<SeenChange>>,
     pub notes: Vec<(NoteKind, Note)>,
 }
 
@@ -59,6 +64,8 @@ impl From<Event> for Outcome {
             event,
             price: None,
             run: None,
+            story: None,
+            weakened: None,
             notes: Vec::new(),
         }
     }
@@ -80,7 +87,7 @@ struct Running {
 enum News {
     /// The engine has just started.
     Restart,
-    Outcome(Outcome),
+    Outcome(Box<Outcome>),
     Mail(Mail),
 }
 
@@ -150,7 +157,7 @@ impl Driver {
                 () = closing.cancelled(), if !self.is_closing => self.close(),
                 outcome = end_of(&mut self.running) => {
                     self.running = None;
-                    self.news.push_back(News::Outcome(outcome));
+                    self.news.push_back(News::Outcome(Box::new(outcome)));
                 }
                 mail = self.mail.recv(), if !self.is_closing => match mail {
                     Some(mail) => self.news.push_back(News::Mail(mail)),
@@ -223,11 +230,18 @@ impl Driver {
         let (event, outcome) = match news {
             News::Restart => (None, None),
             News::Mail(mail) => (Some(&mail.event), None),
-            News::Outcome(outcome) => (Some(&outcome.event), Some(outcome)),
+            News::Outcome(outcome) => (Some(&outcome.event), Some(&**outcome)),
         };
         let Next { work, order } = match event {
             Some(event) => next(&before.work, event, &rules, now),
-            None => after_restart(&before.work),
+            None => {
+                let is_lost = matches!(&before.work.hold,
+                    Some(Hold::Weakened(checks)) if !before.beside.knows(checks));
+                // Nobody can judge what isn't shown.
+                let anew = is_lost.then(|| inspect_anew(&before.work, &rules, now));
+                anew.flatten()
+                    .unwrap_or_else(|| after_restart(&before.work))
+            }
         };
         let order = order.or_else(|| self.look_at_github(&work, event, now));
         if order == Some(Order::Stop) {
@@ -245,13 +259,17 @@ impl Driver {
             }
             price = prepare(&self.hub, &mut beside, record).await;
         }
-        let saved = SavedWork { work, beside };
-        let lines = lines(&before.work, event, &saved.work, now);
         let notes = match news {
             News::Outcome(outcome) => outcome.notes.clone(),
-            News::Mail(mail) => accepted(&before.work, mail, now),
+            News::Mail(mail) => agreed(&before.work, mail, now).map_or_else(Vec::new, |yes| {
+                let (checks, agreed) = yes;
+                beside.agree(&checks, &agreed);
+                accepted(&checks, &agreed)
+            }),
             News::Restart => Vec::new(),
         };
+        let saved = SavedWork { work, beside };
+        let lines = lines(&before.work, event, &saved.work, now);
         let has_changed = saved != *before || !lines.is_empty() || !notes.is_empty();
         let is_new = has_changed || order.is_some();
         if has_changed {

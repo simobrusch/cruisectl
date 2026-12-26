@@ -15,7 +15,8 @@
 //! Workflows, settings of the tools, commands and instructions for an AI are
 //! treated the other way round: any change to them is part of one question,
 //! [`Judged::controls`], unless it is on the closed list of `harmless.rs`. That
-//! includes files that are new, gone, somewhere else or not readable.
+//! includes files that are new, gone, somewhere else or not readable, and every link and
+//! submodule that changed: what lies behind it isn't in the change.
 //!
 //! # What this doesn't see
 //!
@@ -62,9 +63,12 @@
 //!   named. If its `mod` is gone and the file did not change, that is a note.
 //! - What `@generated` hides in a file that had it before: findings in it are
 //!   notes. A caller that knows `.gitattributes` can say more.
-//! - A script that only another script starts, or that only settings of more than
-//!   1 MB name. What counts is named by a file that controls the checks itself, so a
-//!   review has to look at every changed script.
+//! - A script that only another script starts, or that only another repo names, also
+//!   if it is a submodule. What counts is named by a file that controls the checks
+//!   itself, so a review has to look at every changed script.
+//! - A file that is used by a path through several links, if one of them leads to a
+//!   folder above itself or comes twice. Such links can give each file thousands of
+//!   names, and then every changed file would ask. A changed link itself always asks.
 //! - Other files that the checks use: named in settings or instructions without a
 //!   `./`, `../`, `/` or `@` in front, by a pattern such as `src/*.ts`, by a
 //!   program that puts the name together, or in a folder that a tool reads by
@@ -116,6 +120,7 @@ mod java_annotation;
 mod kept;
 mod leaves;
 mod lex;
+mod links;
 mod marks;
 mod modules;
 mod moved;
@@ -136,6 +141,7 @@ mod rust_attribute;
 mod rust_item;
 mod scan;
 mod script;
+mod seen;
 mod sides;
 mod snapshots;
 mod statements;
@@ -157,6 +163,7 @@ pub use change::{
     ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
     WeakKind, Weakened,
 };
+pub use seen::{Agreed, SeenChange, WeakChange};
 pub use used::{NotRead, UsedByChecks, WantedTexts};
 
 use code::Code;
@@ -166,6 +173,8 @@ use snapshots::Snapshots;
 
 /// How many findings of one file are named one by one.
 const MAX_FINDINGS: usize = 100;
+/// The same for all files together.
+const MAX_ALL_FINDINGS: usize = 500;
 /// The same for notes.
 const MAX_NOTES: usize = 20;
 
@@ -183,23 +192,48 @@ pub(crate) trait Rules {
 ///
 /// Many megabytes take many seconds, so call it where nothing else waits.
 pub fn weakened_from(files: &[FilePair], used: &UsedByChecks) -> Judged {
+    let (found, notes) = judge_all(files);
     Judged {
         controls: question::ask(files, used),
-        ..weakened(files)
+        weakened: only(few(found, MAX_ALL_FINDINGS, words::too_many_files)),
+        notes,
     }
 }
 
 /// Only the tests and the exceptions in the code.
+#[cfg(test)]
 fn weakened(files: &[FilePair]) -> Judged {
-    let code = Code::new(files);
-    let rules: [&dyn Rules; 3] = [&code, &Snapshots, &OtherTests];
-    files
-        .iter()
-        .map(|file| judge(&rules, file, files))
-        .fold(Judged::default(), Judged::and)
+    let (found, notes) = judge_all(files);
+    Judged {
+        weakened: only(found),
+        notes,
+        controls: None,
+    }
 }
 
-fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> Judged {
+/// A finding with the kinds of all that it stands for.
+struct Found {
+    weak: Weakened,
+    kinds: Vec<WeakKind>,
+}
+
+fn only(found: Vec<Found>) -> Vec<Weakened> {
+    found.into_iter().map(|found| found.weak).collect()
+}
+
+fn judge_all(files: &[FilePair]) -> (Vec<Found>, Vec<Note>) {
+    let code = Code::new(files);
+    let rules: [&dyn Rules; 3] = [&code, &Snapshots, &OtherTests];
+    let (mut all, mut all_notes) = (Vec::new(), Vec::new());
+    for file in files {
+        let (found, notes) = judge(&rules, file, files);
+        all.extend(found);
+        all_notes.extend(notes);
+    }
+    (all, all_notes)
+}
+
+fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> (Vec<Found>, Vec<Note>) {
     let judged = rules
         .iter()
         .filter(|rules| rules.applies(&file.path) || rules.applies(file.path_before()))
@@ -207,20 +241,18 @@ fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> Judged {
         .fold(Judged::default(), Judged::and);
     let mut weakened = judged.weakened;
     weakened.sort_by_key(|weak| weak.line);
-    let weakened = few(with_own_ids(weakened));
+    let one = |weak: Weakened| Found {
+        kinds: vec![weak.kind],
+        weak,
+    };
+    let found = with_own_ids(weakened).into_iter().map(one).collect();
+    let found = few(found, MAX_FINDINGS, words::too_many);
     let mut notes = judged.notes;
     if is_generated(file) {
-        notes.extend(weakened.into_iter().map(words::in_generated));
-        return Judged {
-            notes: few_notes(notes),
-            ..Judged::default()
-        };
+        notes.extend(only(found).into_iter().map(words::in_generated));
+        return (Vec::new(), few_notes(notes));
     }
-    Judged {
-        weakened,
-        notes: few_notes(notes),
-        ..Judged::default()
-    }
+    (found, few_notes(notes))
 }
 
 /// The same as [`few`] for notes. What may be weaker comes first then.
@@ -254,21 +286,25 @@ fn with_own_ids(weakened: Vec<Weakened>) -> Vec<Weakened> {
 
 /// Nobody reads hundreds of findings, so the last one stands for the rest. The
 /// tests come first then, so that nothing can hide them.
-fn few(mut weakened: Vec<Weakened>) -> Vec<Weakened> {
-    if weakened.len() <= MAX_FINDINGS {
-        return weakened;
+fn few(mut found: Vec<Found>, max: usize, say: fn(usize, &[WeakKind]) -> String) -> Vec<Found> {
+    if found.len() <= max {
+        return found;
     }
     // The kinds are declared in the order of their weight.
-    weakened.sort_by_key(|weak| weak.kind);
-    let rest = weakened.split_off(MAX_FINDINGS);
-    let ids: Vec<_> = rest.iter().map(|weak| weak.id.0.as_str()).collect();
-    let mut kinds: Vec<_> = rest.iter().map(|weak| weak.kind).collect();
-    kinds.dedup();
-    let more = rest.first().map(|first| {
+    found.sort_by_key(|found| found.weak.kind);
+    let rest = found.split_off(max);
+    let ids: Vec<_> = rest.iter().map(|found| found.weak.id.0.as_str()).collect();
+    // One of them can be the rest of a file.
+    let mut kinds: Vec<_> = rest.iter().flat_map(|found| found.kinds.clone()).collect();
+    kinds.sort_unstable();
+    let count = kinds.len();
+    let more = rest.first().map(|Found { weak: first, .. }| {
+        let mut named = kinds.clone();
+        named.dedup();
         Weakened::new(first.kind, &first.path, ["", ""], &ids.join("\n"))
             .at(first.line)
-            .saying(words::too_many(rest.len(), &kinds))
+            .saying(say(count, &named))
     });
-    weakened.extend(more);
-    weakened
+    found.extend(more.map(|weak| Found { weak, kinds }));
+    found
 }

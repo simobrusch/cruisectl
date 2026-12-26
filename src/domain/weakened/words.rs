@@ -291,11 +291,23 @@ pub(super) fn unreadable(why: &str) -> String {
 
 /// The kinds come in the order of their weight, each once.
 pub(super) fn too_many(count: usize, kinds: &[WeakKind]) -> String {
-    let named: Vec<_> = kinds.iter().map(|kind| kind_of(*kind)).collect();
     format!(
         "There are {count} more findings in this file, about {}. Look at the whole file.",
-        named.join(", ")
+        all_kinds(kinds)
     )
+}
+
+/// The same for the findings of all files.
+pub(super) fn too_many_files(count: usize, kinds: &[WeakKind]) -> String {
+    format!(
+        "There are {count} more findings, about {}. Look at all changed files.",
+        all_kinds(kinds)
+    )
+}
+
+fn all_kinds(kinds: &[WeakKind]) -> String {
+    let named: Vec<_> = kinds.iter().map(|kind| kind_of(*kind)).collect();
+    named.join(", ")
 }
 
 fn kind_of(kind: WeakKind) -> &'static str {

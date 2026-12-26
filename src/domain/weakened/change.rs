@@ -33,6 +33,10 @@ pub enum Text {
     TooLarge(String),
     /// The same for a file that is no text.
     NotText(String),
+    /// A link, with the path that it leads to, or its hash if that is no text.
+    Link(String),
+    /// Another repo in this one, with its commit.
+    Submodule(String),
 }
 
 /// The same change has the same ID on every computer and in every version of
@@ -187,7 +191,11 @@ pub struct Controls {
     /// It knows the whole texts of all these files on both sides, so any other
     /// change to one of them is another question.
     pub id: WeakId,
+    /// Those that hold commands come first.
     pub files: Vec<ControlFile>,
+    /// How many more there are.
+    #[serde(default)]
+    pub more: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
