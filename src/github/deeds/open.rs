@@ -1,4 +1,4 @@
-//! Opens a pull request, and describes it.
+//! Opens a pull request.
 
 use jiff::Timestamp;
 use reqwest::Method;
@@ -183,10 +183,10 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
         .since
         .and_then(|since| Timestamp::from_second(since.as_second()).ok());
     let is_mine = |pr: &Listed| {
-        let by_me = pr
-            .user
-            .as_ref()
-            .is_some_and(|by| by.id.to_string() == on.me().id);
+        let by_me = pr.user.as_ref().is_some_and(|by| {
+            let id = by.id.to_string();
+            id == on.me().id || sent.earlier.contains(&id)
+        });
         let is_new = since.is_some_and(|since| pr.created_at >= since);
         by_me && pr.base.r#ref == *base && (pr.state == "open" || is_new)
     };

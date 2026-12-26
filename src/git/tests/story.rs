@@ -5,6 +5,8 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use tempfile::TempDir;
+
 use super::world::World;
 use crate::git::{
     AgreedFiles, Commit, Committed, ForgottenMerge, GitError, MainMerged, MarkedFile,
@@ -46,6 +48,13 @@ impl Story {
         let trashed = story.world.remove(&story.folder).await;
         trashed.expect("should remove");
         Self::in_world(story.world).await
+    }
+
+    /// Goes back to where [`World::save`] was called.
+    pub async fn rewind(&mut self, saved: &TempDir) {
+        self.world.rewind(saved).await;
+        // The files are new ones for Git, and this lets it know them again.
+        self.status();
     }
 
     pub fn path(&self, file: impl AsRef<Path>) -> PathBuf {

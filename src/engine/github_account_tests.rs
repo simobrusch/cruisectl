@@ -391,6 +391,30 @@ async fn a_login_that_ended_is_looked_for_anew() {
     assert!(repos(&account).await.is_ok());
 }
 
+/// The next sync looks for another login then.
+#[tokio::test]
+async fn a_look_at_one_pull_request_notices_that_the_login_ended() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+    world.fake.edit(|data| {
+        data.expire(TOKEN);
+        data.let_in("ghp_made-up-new", 101, "alex");
+    });
+    world.save("ghp_made-up-new");
+    let id = PrId {
+        repo: "shop/pay".into(),
+        number: 7,
+    };
+    let read = account.pr(&id).await;
+    assert!(matches!(read, Err(PortError::Login { .. })), "{read:?}");
+
+    account.try_login_again();
+
+    assert!(repos(&account).await.is_ok());
+    assert_eq!(world.logins(), 2);
+}
+
 #[tokio::test]
 async fn a_new_login_is_used_at_once() {
     let world = World::new();

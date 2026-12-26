@@ -65,6 +65,7 @@ impl Trail {
             sent: Sent {
                 since: saved.since,
                 id: saved.given.clone(),
+                ..Sent::default()
             },
             is_id_earlier: saved.is_given_earlier,
             is_taken: saved.state == DeedState::Taken,

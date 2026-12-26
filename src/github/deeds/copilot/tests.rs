@@ -218,10 +218,7 @@ async fn a_wish_to_copilot_that_nobody_knows_the_time_of_is_unclear() {
     let pr = json!({"timelineItems": {"nodes": [event]}});
     let data = Data::default().query("LastWishes", about(&pr));
     let (_fake, client) = github(data).await;
-    let sent = Sent {
-        since: None,
-        id: None,
-    };
+    let sent = Sent::default();
     let on = Reader::new(client.for_user());
     let found = super::find(&on, &copilot(Effort::Lite), &sent).await;
     assert_eq!(found, Ok(Found::Unclear));

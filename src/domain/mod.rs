@@ -21,6 +21,7 @@ mod draft;
 mod edit;
 mod entries;
 mod likeness;
+mod live;
 mod merging;
 mod new_story;
 mod plain;
@@ -31,6 +32,7 @@ pub mod proof;
 mod quote;
 mod ready;
 mod repo;
+pub mod review;
 mod rich;
 mod run;
 mod run_index;
@@ -81,6 +83,7 @@ pub use edit::{
 };
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
+pub use live::{AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };

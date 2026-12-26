@@ -6,6 +6,7 @@ pub(super) mod checks;
 use jiff::Timestamp;
 use serde::Deserialize;
 
+use super::error::Failed;
 use super::found::{Denied, Missing};
 use super::mentions::mentions;
 use super::one::Full;
@@ -468,6 +469,13 @@ pub(super) fn denied<'a>(missing: Option<&'a Missing>, path: &str) -> Vec<&'a De
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     };
     denied.iter().filter(is_below).collect()
+}
+
+/// Whether GitHub says that there is nothing at exactly this path. Something that is
+/// missing below it says nothing about the rest.
+pub(super) fn is_not_found(missing: Option<&Missing>, path: &str) -> bool {
+    let is_it = |denied: &&Denied| denied.path == path && denied.why == Failed::NotFound;
+    denied(missing, path).iter().any(is_it)
 }
 
 /// Whether GitHub didn't give the checks, and whether it didn't give anything else,

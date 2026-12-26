@@ -10,8 +10,8 @@ use super::error::Failed;
 use super::found::{Found, Missing};
 use super::prs::checks::{Checks, Context, Suite, may_go_on, of_contexts, of_suite};
 use super::prs::{
-    About, Account, Answer, Listed, Mark, Node, Oid, PageInfo, context, denied, is_same, person,
-    reviewer, shown, without_and_with_teams,
+    About, Account, Answer, Listed, Mark, Node, Oid, PageInfo, context, denied, is_not_found,
+    is_same, person, reviewer, shown, without_and_with_teams,
 };
 use super::reader::Reader;
 use crate::domain::{
@@ -260,7 +260,7 @@ pub(super) struct Wish<'a> {
 
 pub(super) enum Read {
     Done(Box<(About, Listed, Full)>),
-    /// There is no such pull request.
+    /// Its repo says that there is no such pull request.
     Gone,
     /// Somebody pushed meanwhile, so the pages don't belong together.
     Moved,
@@ -268,7 +268,7 @@ pub(super) enum Read {
 
 pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read, Failed> {
     let Some((owner, name)) = id.repo.split_once('/') else {
-        return Ok(Read::Gone);
+        return Err(Failed::Refused("This repo has no owner.".into()));
     };
     let mut all = Gathered::default();
     let mut first = None;
@@ -293,12 +293,12 @@ pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read
         let (answer, missing) = found.split();
         let path = "repository.pullRequest";
         let Some(mut pr) = answer.repository.pull_request else {
-            let mut why = denied(missing.as_ref(), path).into_iter();
-            return match why.next().map(|denied| denied.why.clone()) {
-                Some(Failed::NotFound) => Ok(Read::Gone),
-                Some(why) => Err(why),
-                None => Err(Failed::Unreadable("GitHub didn't give it.".into())),
-            };
+            if is_not_found(missing.as_ref(), path) {
+                return Ok(Read::Gone);
+            }
+            let unreadable = || Failed::Unreadable("GitHub didn't give it.".into());
+            let why = denied(missing.as_ref(), path).into_iter().next();
+            return Err(why.map_or_else(unreadable, |denied| denied.why.clone()));
         };
         if page == 0 {
             let node = pr.node.take().ok_or_else(super::error::unreadable)?;

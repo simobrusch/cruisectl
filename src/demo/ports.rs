@@ -1,27 +1,28 @@
 //! The ports of the demo: the made-up sprint, kept in memory.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::agents::agents;
+use super::agents::{agents, started};
 use super::edit::Issues;
 use super::posts::Posts;
 use super::sprints::Sprints;
 use super::{create, data, github};
 use crate::domain::{
     Changed, Choice, Content, Created, Deed, FieldAsk, IssueId, Landed, Made, NewStory, OpenStory,
-    PostKind, Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange, StoryDetails,
-    StoryForm, StoryKey, Subject, ranked,
+    PostKind, Pr, PrId, Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange,
+    StoryDetails, StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, Jira,
     JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place, PortError, Ports,
-    Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
+    Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned, other_login,
 };
+use crate::pty::Launch;
 
 /// The story that the demo never lets into the last column, to show a refusal.
 const NEEDS_APPROVAL: &str = "PAY-133";
@@ -45,6 +46,7 @@ pub fn ports(now: Timestamp) -> Ports {
         fresh: Mutex::default(),
         issues: Mutex::default(),
         posts: Mutex::default(),
+        folder: OnceLock::new(),
     });
     Ports {
         jira: demo.clone(),
@@ -69,6 +71,8 @@ struct Demo {
     issues: Mutex<Issues>,
     /// Comments and logged time since the start.
     posts: Mutex<Posts>,
+    /// Where the programs that play agents run.
+    folder: OnceLock<PathBuf>,
 }
 
 impl Demo {
@@ -104,13 +108,9 @@ impl Demo {
         self.github.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn check_login(&self, me: &str) -> Result<(), PortError> {
+    fn is_logged_in(&self, me: &str) -> bool {
         let github = self.github();
-        if github.data.me.as_ref().is_some_and(|now| now.id == me) {
-            return Ok(());
-        }
-        let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
-        Err(PortError::NotSent(text.into()))
+        github.data.me.as_ref().is_some_and(|now| now.id == me)
     }
 }
 
@@ -267,6 +267,10 @@ impl GitHub for Demo {
         })
     }
 
+    async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError> {
+        Ok(github::find(&self.github().data, id).cloned())
+    }
+
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
         github::look(at, &self.github())
     }
@@ -275,12 +279,17 @@ impl GitHub for Demo {
 #[async_trait]
 impl GitHubHands for Demo {
     async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError> {
-        self.check_login(me)?;
+        if !self.is_logged_in(me) {
+            let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
+            return Err(PortError::NotSent(text.into()));
+        }
         github::deeds::make(deed, &mut self.github(), self.now)
     }
 
     async fn find_out(&self, me: &str, _: &Deed, _: &Sent) -> Result<Found, PortError> {
-        self.check_login(me)?;
+        if !self.is_logged_in(me) {
+            return Err(other_login());
+        }
         Ok(Found::NotMade(None))
     }
 
@@ -296,7 +305,12 @@ impl Agents for Demo {
     }
 
     fn of_demo(&self, folder: &Path) -> Vec<DemoAgent> {
+        let _ = self.folder.set(folder.into());
         agents(&self.sessions, folder)
+    }
+
+    fn play(&self, instructions: &str) -> Option<Launch> {
+        Some(started(instructions, self.folder.get()?))
     }
 }
 

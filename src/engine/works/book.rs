@@ -11,7 +11,7 @@ use super::entries::ACCEPTED;
 use super::outside::{Book, Page};
 use crate::domain::weakened::Agreed;
 use crate::domain::work::{WeakId, WorkId};
-use crate::store::{Loaded, NoteKind, SavedWork, Store, StoreError};
+use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, Store, StoreError};
 
 /// How long to try while another program has locked the database.
 const LOCKED_LIMIT: Duration = Duration::from_secs(5);
@@ -54,12 +54,24 @@ impl Book for StoreBook {
         self.call(|store| store.works()).await
     }
 
+    async fn lost(&self) -> Result<Vec<LostWork>, StoreError> {
+        self.call(|store| store.lost_works()).await
+    }
+
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
         self.call(|store| store.queue()).await
     }
 
+    async fn steps(&self, work: WorkId) -> Result<Loaded<StepLine>, StoreError> {
+        self.call(move |store| store.work_steps(work)).await
+    }
+
+    async fn notes(&self, kind: NoteKind, work: WorkId) -> Result<Loaded<Note>, StoreError> {
+        self.call(move |store| store.notes(kind, work)).await
+    }
+
     async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError> {
-        let notes = self.call(move |store| store.notes(NoteKind::Accepted, work));
+        let notes = self.notes(NoteKind::Accepted, work);
         // What can't be read is asked about once more.
         let notes = notes.await?.items.into_iter();
         let notes = notes.filter(|note| note.version == ACCEPTED);
@@ -74,6 +86,10 @@ impl Book for StoreBook {
         let save =
             move |store: &mut Store| store.save_work_with(&page.saved, &page.lines, &page.notes);
         self.call(save).await
+    }
+
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
+        self.call(move |store| store.forget_work(work)).await
     }
 
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError> {
