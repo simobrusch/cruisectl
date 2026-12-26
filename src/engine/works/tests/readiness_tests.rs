@@ -947,6 +947,8 @@ async fn an_agent_that_is_not_allowed_never_sees_the_story() {
         again: false,
     };
     *team(&stage).means.lock().expect("means") = Err(refused.clone());
+    // Our rules would have a question about it, which costs nothing.
+    team(&stage).change_story(|story| story.criteria = Vec::new());
 
     let hold = stage.until_held(id).await;
 
