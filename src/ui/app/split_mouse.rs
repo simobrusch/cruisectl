@@ -114,7 +114,7 @@ impl App {
         now: Timestamp,
     ) -> Option<Vec<Effect>> {
         let target = self.hits.at(place).map(|hit| hit.target);
-        if !self.panes.area.get().contains(place) {
+        if !self.panes.area.get().contains(place) || self.is_behind_message(place) {
             return None;
         }
         let pane = self.pane_at(place);
@@ -184,6 +184,11 @@ impl App {
         if is_left {
             self.panes.drag = Some(Drag::Moving(load, Pull::new(place)));
         }
+    }
+
+    /// A long message lies over the lowest rows of the panes.
+    pub(super) fn is_behind_message(&self, place: Position) -> bool {
+        self.covered.get().contains(place)
     }
 
     /// `None` between the panes and outside.
@@ -323,8 +328,9 @@ impl App {
 
     /// The wheel scrolls what is under the pointer, and the focus stays.
     fn scroll_other(&mut self, event: MouseEvent, lines: isize) -> Option<Vec<Effect>> {
-        let pane = self.pane_at(Position::new(event.column, event.row))?;
-        if pane == self.panes.focused() {
+        let place = Position::new(event.column, event.row);
+        let pane = self.pane_at(place)?;
+        if pane == self.panes.focused() || self.is_behind_message(place) {
             return None;
         }
         self.last_click = None;

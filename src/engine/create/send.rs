@@ -7,6 +7,7 @@ use super::super::text::{Label, OFFLINE, one_line};
 use super::claim::{Claimed, Typed};
 use super::desk::{at_stage, remarks};
 use super::{Account, Engine, GONE, IS_SENT, State};
+use crate::domain::sprint_name::{id_if_needed, in_text};
 use crate::domain::{Created, NewStory, StoryAnswer, in_line, quoted};
 use crate::ports::PortError;
 use crate::story_draft::{Draft, DraftStage};
@@ -301,7 +302,9 @@ impl State {
         let mut sprints = self.board.sprints.iter();
         let sprint = sprints.find(|sprint| Some(sprint.id) == draft.sprint)?;
         let place = quoted(&one_line(&sprint.name));
-        let place = in_line(&format!("This story goes into the active sprint.\n{place}"));
+        let id = id_if_needed(&self.board.sprints, sprint.id, &sprint.name);
+        let which = in_text("the active sprint", id.as_deref());
+        let place = in_line(&format!("This story goes into {which}.\n{place}"));
         sprint
             .active
             .then(|| format!("{place} The whole team sees it at once. Create it?"))

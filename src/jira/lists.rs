@@ -9,6 +9,7 @@ use super::reading::BATCH;
 use super::stories::{is_epic, key, story};
 use super::wire::issue_id;
 use crate::clock::Moment;
+use crate::domain::sprint_name::{id_if_needed, in_text};
 use crate::domain::{IssueId, ON_BOARD, Sprint, Story};
 
 /// Now and then everything is read again, in case we missed something.
@@ -345,5 +346,11 @@ pub(super) fn name(source: Source, sprints: &[Sprint]) -> String {
         return format!("the {name}");
     };
     let sprint = sprints.iter().find(|sprint| sprint.id == id);
-    sprint.map_or_else(|| format!("sprint {id}"), |x| format!("\"{}\"", x.name))
+    sprint.map_or_else(
+        || format!("sprint {id}"),
+        |x| {
+            let name = format!("\"{}\"", x.name);
+            in_text(&name, id_if_needed(sprints, id, &x.name).as_deref())
+        },
+    )
 }

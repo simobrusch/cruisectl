@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use super::words::{self, Named};
+use crate::domain::sprint_name::THE_BACKLOG;
 use crate::domain::{Choice, Sprint, SprintFacts, SprintReport, SprintRequest, is_same_name};
 use crate::ui::app::choices::list::List;
 use crate::ui::app::choices::page::{Asks, Entry, Page};
@@ -16,7 +17,6 @@ use crate::ui::app::hints::{Hint, place};
 use crate::ui::app::questions::{INNER, draw_box};
 use crate::ui::app::shown::Shown;
 use crate::ui::hits::{Hits, Pane, Target};
-use crate::ui::screens::sprint_name::THE_BACKLOG;
 use crate::ui::text::wrap;
 use crate::ui::theme::Theme;
 
@@ -90,8 +90,8 @@ impl SprintBox {
     }
 
     /// `active` are the names of the sprints that are active already.
-    pub fn start(
-        title: String,
+    pub(super) fn start(
+        name: &Named,
         sprint: SprintFacts,
         active: &[String],
         today: Date,
@@ -103,7 +103,7 @@ impl SprintBox {
         let last = planned.or_else(|| first.checked_add(jiff::Span::new().days(USUAL_DAYS)).ok());
         let pages = vec![
             page(
-                &words::first_day(&sprint.name, active),
+                &words::first_day(name, active),
                 Entry::filled(&first.to_string()),
             ),
             page(
@@ -112,7 +112,7 @@ impl SprintBox {
             ),
             page(words::GOAL, Entry::optional(&sprint.goal)),
         ];
-        Self::new(title, What::Start(sprint), pages)
+        Self::new(name.start(), What::Start(sprint), pages)
     }
 
     /// `sprints` are those of the board, where the open stories can go.

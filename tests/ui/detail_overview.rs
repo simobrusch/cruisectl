@@ -30,6 +30,25 @@ fn the_overview_shows_the_state() {
 }
 
 #[test]
+fn the_overview_says_which_of_two_sprints_with_one_name_it_is() {
+    let mut data = snapshot();
+    for sprint in &mut data.sprints {
+        sprint.name = "Sa\u{202e}me".into();
+    }
+    let ui = tab(data, story(142), "1");
+    assert_eq!(value(&ui, "Sprint"), "Same (ID 42)", "{}", ui.text());
+
+    // Thirty wide characters take sixty columns.
+    let mut data = snapshot();
+    for sprint in &mut data.sprints {
+        sprint.name = "決済".repeat(15);
+    }
+    let mut ui = tab(data, story(142), "1");
+    ui.size = (80, 24);
+    assert!(value(&ui, "Sprint").ends_with("… (ID 42)"), "{}", ui.text());
+}
+
+#[test]
 fn the_overview_counts_what_is_open() {
     let ui = overview(139);
     assert_eq!(value(&ui, "Checks"), "● 1 running, 2 queued, 1 passed");

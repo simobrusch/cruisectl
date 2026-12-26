@@ -97,6 +97,8 @@ pub struct Holder {
     pub run: Option<Uuid>,
     /// Missing while the engine starts, stops or moves its socket.
     pub socket: Option<PathBuf>,
+    /// Whether it has never named a socket so far.
+    pub is_starting: bool,
 }
 
 /// Finds the running engine, from whatever environment it was started.
@@ -124,12 +126,16 @@ fn look(path: &Path) -> io::Result<Option<Holder>> {
 fn parse(text: &[u8]) -> Holder {
     let mut parts = text.splitn(2, |byte| *byte == b'\n');
     let run = parts.next().and_then(|run| Uuid::try_parse_ascii(run).ok());
-    let socket = parts
-        .next()
+    let rest = parts.next();
+    let socket = rest
         .and_then(|rest| rest.strip_suffix(b"\n"))
         .map(|path| PathBuf::from(OsString::from_vec(path.to_vec())))
         .filter(|path| run.is_some() && is_own_socket(path));
-    Holder { run, socket }
+    Holder {
+        run,
+        socket,
+        is_starting: run.is_some() && rest == Some(b""),
+    }
 }
 
 fn is_own_socket(path: &Path) -> bool {
@@ -218,6 +224,30 @@ mod tests {
         let next = take(&path).expect("free");
         assert_ne!(Some(next.run), running.run);
         assert_eq!(found(&path).socket, None, "nothing old is left");
+    }
+
+    #[test]
+    fn an_engine_is_starting_until_it_names_a_socket() {
+        let folder = TempDir::new().expect("temp dir");
+        let path = folder.path().join("engine.lock");
+        let socket = folder.path().join("sock");
+        let listener = bind(&socket);
+        let lock = take(&path).expect("free");
+        assert!(found(&path).is_starting);
+
+        lock.announce(&socket).expect("should write");
+        assert!(!found(&path).is_starting, "it runs");
+
+        drop(listener);
+        fs::remove_file(&socket).expect("remove");
+        assert_eq!(found(&path).socket, None);
+        assert!(!found(&path).is_starting, "it stops");
+
+        // As for a moment while the file changes, or of somebody else.
+        for text in ["", "\n", "nobody\n", &lock.run.to_string()] {
+            fs::write(&path, text).expect("write");
+            assert!(!found(&path).is_starting, "{text:?}");
+        }
     }
 
     #[test]

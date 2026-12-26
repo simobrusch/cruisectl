@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Check, Cleanliness, FilePlace, Flaw, MergeBlock, MergeState, Person, RemarkId, RemarkKind,
-    ResolvedThread, Sha, StoryKey, ThreadId,
+    Repeat, ResolvedThread, Sha, StoryKey, ThreadId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -60,6 +60,10 @@ pub struct Pr {
     /// The threads that are resolved on GitHub, as far as they were read.
     #[serde(default)]
     pub resolved: Vec<ResolvedThread>,
+    /// Which remarks of an AI say what it has said before. Only the engine needs them, and
+    /// it takes them out before it shows the pull request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeats: Vec<Repeat>,
     pub updated: Timestamp,
 }
 

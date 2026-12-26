@@ -40,6 +40,7 @@ struct Programs {
 
 struct Note {
     text: String,
+    name: String,
     must_be_seen: bool,
 }
 
@@ -47,6 +48,8 @@ struct Message {
     text: String,
     /// What a click on it does.
     offer: Option<Target>,
+    /// The name of the program in the text, without its number.
+    name: Option<String>,
     /// The story that an agent could start for now.
     agent_for: Option<StoryKey>,
 }
@@ -58,6 +61,11 @@ pub(super) struct Shown<'a> {
     /// How many failures wait behind it.
     pub more: usize,
     pub offer: Option<&'a Target>,
+    /// Whether this is about what the user did, and not about a program. One of
+    /// those could cover the others with its messages.
+    pub is_ours: bool,
+    /// The name of the program in the text, which can be shorter.
+    pub name: Option<&'a str>,
     pub agent_for: Option<&'a StoryKey>,
 }
 
@@ -78,6 +86,7 @@ impl Messages {
             text,
             offer,
             agent_for: None,
+            name: None,
         };
         self.news = Some(message).filter(|message| !message.text.is_empty());
         self.news_seen.set(false);
@@ -90,21 +99,26 @@ impl Messages {
         }
     }
 
-    /// Something that a program says.
-    pub fn pass_on(&mut self, text: &str) {
-        let text = clean(text);
+    /// Something that a program says. `name` is what the text calls it.
+    pub fn pass_on(&mut self, text: &str, name: &str) {
+        let (text, name) = (clean(text), clean(name));
         let waits = self.programs.next.as_ref();
         if !text.trim().is_empty() && !waits.is_some_and(|note| note.must_be_seen) {
             let must_be_seen = false;
-            self.programs.next = Some(Note { text, must_be_seen });
+            self.programs.next = Some(Note {
+                text,
+                name,
+                must_be_seen,
+            });
         }
     }
 
     /// Something that a program did to the user. Nothing that programs say can
     /// hide it.
-    pub fn report(&mut self, text: &str) {
+    pub fn report(&mut self, text: &str, name: &str) {
         self.programs.next = Some(Note {
             text: clean(text),
+            name: clean(name),
             must_be_seen: true,
         });
     }
@@ -120,13 +134,14 @@ impl Messages {
         if since.is_some_and(|since| (SignedDuration::ZERO..PAUSE).contains(&since)) {
             return;
         }
-        if let Some(Note { text, must_be_seen }) = self.programs.next.take() {
+        if let Some(note) = self.programs.next.take() {
             self.programs.shown = Some(Message {
-                text,
+                text: note.text,
                 offer: None,
                 agent_for: None,
+                name: Some(note.name),
             });
-            self.programs.must_be_seen = must_be_seen;
+            self.programs.must_be_seen = note.must_be_seen;
             self.programs.seen.set(false);
             self.programs.changed_at = Some(now);
         }
@@ -166,6 +181,7 @@ impl Messages {
             self.failures.push_back(Message {
                 text,
                 offer,
+                name: None,
                 agent_for: None,
             });
         }
@@ -195,6 +211,8 @@ impl Messages {
                 more: self.failures.len() - 1,
                 offer: offer.as_ref(),
                 agent_for: None,
+                is_ours: true,
+                name: None,
             });
         }
         let (message, seen) = match (&self.news, &self.programs.shown) {
@@ -208,6 +226,8 @@ impl Messages {
             more: 0,
             offer: message.offer.as_ref(),
             agent_for: message.agent_for.as_ref(),
+            is_ours: self.news.is_some(),
+            name: message.name.as_deref(),
         })
     }
 }

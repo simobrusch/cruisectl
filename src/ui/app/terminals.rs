@@ -253,12 +253,19 @@ impl App {
 
     /// For a title, where a number at the end of a long name would be cut off.
     pub(super) fn short_name(&self, id: Uuid) -> String {
+        let own = self.own_name(id);
+        match self.names.number(id) {
+            Some(number) => format!("{} {number}", fit(&own, OWN_NAME)),
+            None => own,
+        }
+    }
+
+    /// The name without its number.
+    pub(super) fn own_name(&self, id: Uuid) -> String {
         let name = self.name_of(id);
-        let Some(number) = self.names.number(id).map(|number| format!(" {number}")) else {
-            return name;
-        };
-        let own = name.strip_suffix(&number).unwrap_or(&name);
-        format!("{}{number}", fit(own, OWN_NAME))
+        let number = self.names.number(id).map(|number| format!(" {number}"));
+        let own = number.and_then(|number| name.strip_suffix(&number).map(String::from));
+        own.unwrap_or(name)
     }
 
     /// The same, also for a new shell that the snapshot doesn't have yet.

@@ -205,6 +205,14 @@ fn a_list_has_a_name_on_every_board() {
     assert_eq!(name(None), "the backlog");
     assert_eq!(name(Some(1)), "Sprint 1");
     assert_eq!(name(Some(7)), "sprint 7");
+    let same = [1, 2].map(|id| Sprint {
+        id,
+        ..samples::sprint()
+    });
+    assert_eq!(
+        list_name(Some(2), &same, BoardKind::Sprints),
+        "Sprint 1 (ID 2)"
+    );
     assert_eq!(list_name(None, &[], BoardKind::Sprints), "the backlog");
     for board in [Columns, BacklogColumn, Unclear] {
         assert_eq!(list_name(None, &[], board), "the board");

@@ -67,3 +67,20 @@ async fn few_lists_are_read_at_once() {
 
     assert_eq!(reader.fake.most_at_once(), 3);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_problem_says_which_of_two_sprints_with_one_name_it_is() {
+    let mut data = Data::scrum();
+    data.sprints[1]["name"] = json!("Sprint 1");
+    let (reader, _) = Reader::with(data).await;
+    let trouble = Reply::text(500, "");
+    let path = "/rest/software/1.0/board/7/sprint/2/issue";
+    reader.fake.edit(|data| {
+        data.broken.insert(path.into(), trouble);
+    });
+
+    let answer = reader.next().await;
+
+    let text = "Could not update \"Sprint 1\" (ID 2): ";
+    assert!(answer.problems[0].starts_with(text), "{answer:?}");
+}
