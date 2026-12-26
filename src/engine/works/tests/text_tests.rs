@@ -123,12 +123,16 @@ async fn a_part_that_was_taken_out_right_after_the_opening_does_not_come_back() 
 #[tokio::test(start_paused = true)]
 async fn a_text_that_can_not_be_saved_is_not_sent() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
-    stage.until_step(ids[0], Step::Open).await;
-    stage.book.is_full.store(true, Ordering::Relaxed);
-    sleep(Duration::from_secs(20 * 60)).await;
-    assert_eq!(stage.world.truth().prs, []);
+    stage.book.is_without_texts.store(true, Ordering::Relaxed);
 
-    stage.book.is_full.store(false, Ordering::Relaxed);
+    let hold = stage.until_held(ids[0]).await;
+
+    let is_open =
+        |need| matches!(need, Hold::Needs(Need::StepFailed { step, .. }) if step == Step::Open);
+    assert!(is_open(hold));
+    assert_eq!(stage.world.truth().prs, []);
+    stage.book.is_without_texts.store(false, Ordering::Relaxed);
+    stage.wish(ids[0], Wish::Go).await;
     stage.until_phase(ids[0], Phase::Clean).await;
     assert_eq!(stage.world.truth().prs.len(), 1);
 }

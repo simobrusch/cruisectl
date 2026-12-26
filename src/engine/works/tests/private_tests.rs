@@ -62,8 +62,8 @@ async fn markdown_hides_nothing_that_is_private() {
         ("Rename user_id for Contoso", "Rename user\\_id for Contoso"),
         ("Search & pay for Contoso", "Search &amp; pay for Contoso"),
         (
-            "Caf\u{e9} f\u{fc}r Contoso",
-            "Cafe\u{301} fu\u{308}r Contoso",
+            "\u{c9}tape f\u{fc}r Contoso",
+            "E\u{301}tape fu\u{308}r Contoso",
         ),
         (TITLE, "See https://shop\\.atlassian\\.net/browse/PAY-1"),
         (TITLE, "See https://shop.atl\u{200b}assian.net/browse/PAY-1"),
@@ -84,7 +84,7 @@ async fn markdown_hides_nothing_that_is_private() {
         let private = [story, "shop.atlassian", "/home/alex", LOGIN];
         let is_told = |text: &&str| letters(&pr.body).contains(&letters(text));
         let is_told = private.iter().any(is_told);
-        let other = ["Cafe", "%2E", "\u{ff30}"];
+        let other = ["E\u{301}", "%2E", "\u{ff30}"];
         if is_told || other.iter().any(|text| pr.body.contains(text)) {
             told.push(format!("{words:?}:\n{}", pr.body));
         }

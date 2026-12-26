@@ -115,32 +115,93 @@ async fn a_title_that_only_the_reviewer_has_read_stays_private_too() {
     assert!(part.contains("the story forgets yen"), "{part}");
 }
 
-/// Nobody may take a review that can't be read for one that found nothing, or for none.
-#[tokio::test(start_paused = true)]
-async fn a_review_that_can_not_be_read_is_not_known() {
-    let (stage, id) = reviewed(false, [finds_nothing()]).await;
-    let part = part_of(&stage, id).await;
-    assert!(part.contains("found nothing to change"), "{part}");
-    let (saved, steps) = (stage.saved(id), stage.steps(id));
-    let mut steps = steps.into_iter().filter_map(|line| match line.part {
+/// What the description would say now about this work.
+async fn text_for(stage: &Stage, saved: &SavedWork) -> String {
+    let steps = stage.steps(saved.work.id).into_iter();
+    let mut steps = steps.filter_map(|line| match line.part {
         StepPart::Began(record) if record.step == Step::Describe => Some(record),
         _ => None,
     });
-    let record = steps.next_back().expect("a description");
+    let mut record = steps.next_back().expect("a description");
+    record.before.head.clone_from(&saved.work.pushed);
+    match stage.words().deed(saved, &record).await {
+        Ok(LoopDeed::Describe { part, .. }) => part,
+        _ => panic!("no text"),
+    }
+}
+
+/// Nobody may take a review that can't be read for one that found nothing, or for none.
+#[tokio::test(start_paused = true)]
+async fn a_review_that_is_not_whole_is_not_known() {
+    let unknown = "cruisectl doesn't know whether another agent has reviewed it.";
+    let (stage, id) = reviewed(false, [finds_nothing()]).await;
+    let part = part_of(&stage, id).await;
+    assert!(part.contains("found nothing to change"), "{part}");
+
+    let mut without = stage.saved(id);
+    without.work.rejected.push(Rejection {
+        point: Open::Finding(FindingId("lost".into())),
+        reason: "It is fine".into(),
+    });
+    let part = text_for(&stage, &without).await;
+    assert!(part.contains(unknown), "{part}");
+
     {
         let mut store = stage.store.lock().expect("the store");
         let mut notes = store.notes(NoteKind::Finding, id).expect("load").items;
-        notes[0].version += 1;
+        notes.push(Note {
+            id: "f1".into(),
+            version: 99,
+            json: json!("?"),
+        });
         store
             .save_notes(NoteKind::Finding, id, &notes)
             .expect("save");
     }
+    let part = text_for(&stage, &stage.saved(id)).await;
+    assert!(part.contains(unknown), "{part}");
+}
 
-    let deed = stage.words().deed(&saved, &record).await;
+#[tokio::test(start_paused = true)]
+async fn a_review_of_an_older_commit_says_nothing_about_this_one() {
+    let (stage, id) = reviewed(false, [finds_nothing()]).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let mut saved = stage.saved(id);
+    saved.work.pushed = Some(Sha("newer".into()));
 
-    let Ok(LoopDeed::Describe { part, .. }) = deed else {
-        panic!("no text");
-    };
-    let expected = "cruisectl doesn't know whether another agent has reviewed it.";
-    assert!(part.contains(expected), "{part}");
+    let part = text_for(&stage, &saved).await;
+
+    assert!(
+        part.contains("No other agent has reviewed it yet."),
+        "{part}"
+    );
+    assert!(!part.contains("The form"), "{part}");
+}
+
+/// Or an answer would stand beside a criterion that nobody has asked about.
+#[tokio::test(start_paused = true)]
+async fn a_criterion_that_changed_after_the_review_is_not_named() {
+    let (stage, id) = reviewed(false, [finds_nothing()]).await;
+    stage.until_step(id, Step::Describe).await;
+    let team = stage.team.as_ref().expect("a team");
+    team.change_story(|story| story.criteria = vec!["Yen work".into()]);
+
+    let part = text_for(&stage, &stage.saved(id)).await;
+
+    assert!(part.contains("* Criterion 1: met"), "{part}");
+    assert!(!part.contains("Yen"), "{part}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_text_does_not_wait_long_for_the_story() {
+    let (stage, id) = reviewed(false, [finds_nothing()]).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let team = stage.team.as_ref().expect("a team");
+    team.is_silent.store(true, Ordering::Relaxed);
+    let began = Instant::now();
+
+    let part = text_for(&stage, &stage.saved(id)).await;
+
+    assert!(part.contains("* Criterion 1: met"), "{part}");
+    assert!(began.elapsed() < Duration::from_secs(60));
 }
