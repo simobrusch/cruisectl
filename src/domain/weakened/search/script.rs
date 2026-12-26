@@ -291,10 +291,7 @@ impl<'a> Script<'a> {
                 Some(call) if call.is_group() => Runs::Always,
                 Some(_) => return runs.and(IN_TEST),
                 None if is_context => Runs::Always,
-                None if LOOPS.contains(&callee.last()) => {
-                    let is_empty = scan.partner(callee.start) == Some(callee.start + 1);
-                    if is_empty { NO_VALUE } else { Runs::Sometimes }
-                }
+                None if LOOPS.contains(&callee.last()) => Runs::Sometimes,
                 None => return runs.and(IN_FUNCTION),
             });
             at = callee.start;

@@ -256,12 +256,23 @@ fn odd_code_of_javascript() {
     ] {
         check("p.test.js", A, &[(expected, &source)]);
     }
+    let inner = "test('a', t => { scenario('b', t => { t.skip(); }); b(); });";
+    check(
+        "p.test.js",
+        A,
+        &[(Runs, inner), (Nothing, "pay(b, function a() { c(); });")],
+    );
     check(
         "p.test.js",
         PAYS,
         &[
             (Nothing, "check({ card: 'takes visa' }, () => { b(); });"),
             (Nothing, "check(1, 'takes visa', () => { b(); });"),
+            (Nothing, "Deno.test({ card: 'takes visa', fn() { b(); } });"),
+            (
+                Nothing,
+                "Deno.test({ name: c + 'takes visa', fn() { b(); } });",
+            ),
             (
                 Nothing,
                 "it('visa', () => { b(); });\nit(`takes ${c}`, () => { b(); });",
