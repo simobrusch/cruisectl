@@ -7,6 +7,7 @@ use cruisectl::ui::app::Effect;
 use insta::assert_snapshot;
 use uuid::Uuid;
 
+use super::split_support::*;
 use super::support::*;
 
 const SESSION: Uuid = Uuid::from_u128(77);
@@ -36,6 +37,14 @@ fn with_agent(state: SessionState) -> Snapshot {
         ..data.sessions[0].clone()
     };
     data.sessions.push(session);
+    data
+}
+
+/// With notes that alone would fill a small window.
+fn with_too_much(state: SessionState) -> Snapshot {
+    let mut data = with_agent(state);
+    let session = data.sessions.last_mut().expect("just added");
+    session.notes = (1..=30).map(|x| format!("Note {x}.")).collect();
     data
 }
 
@@ -96,7 +105,7 @@ fn how_a_work_ended_can_be_read_in_the_list_and_in_the_session() {
 /// The program has to know how much room it has.
 #[test]
 fn a_note_takes_its_rows_from_the_program_and_gives_them_back() {
-    let mut data = with_agent(SessionState::Working);
+    let mut data = with_too_much(SessionState::Working);
     let mut ui = Ui::showing(data.clone());
     ui.size = (80, 24);
     ui.command(":agents");
@@ -111,6 +120,46 @@ fn a_note_takes_its_rows_from_the_program_and_gives_them_back() {
     assert_eq!((with_notes.columns, without.columns), (80, 80));
     assert!(with_notes.rows < without.rows);
     assert!(with_notes.rows >= without.rows / 2, "{with_notes:?}");
+}
+
+#[test]
+fn the_longest_notes_leave_room_for_the_list_and_the_last_words() {
+    let mut ui = Ui::showing(with_too_much(SessionState::Failed(WHY.into())));
+    ui.size = (80, 24);
+    ui.command(":agents");
+    ui.click("PAY-155");
+    assert!(ui.shows("failed · note"), "{}", ui.text());
+    assert!(
+        ui.shows("Another branch") && ui.shows(" …"),
+        "{}",
+        ui.text()
+    );
+
+    ui.key(ENTER);
+    ui.app.on_message(view_of("the last words"));
+    assert!(ui.shows("the last words"), "{}", ui.text());
+    assert!(
+        ui.shows("Another branch") && ui.shows(" …"),
+        "{}",
+        ui.text()
+    );
+}
+
+/// They belong to it, as its title does.
+#[test]
+fn a_click_on_the_notes_chooses_their_pane() {
+    let mut data = with_shells(3);
+    let bravo = data.shells.iter_mut().find(|shell| shell.id == id("bravo"));
+    bravo.expect("a shell").notes = vec!["Its files are somewhere.".into()];
+    let mut split = Split::columns(LARGE, &["alpha", "bravo"]);
+    split.ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    split.tick();
+    split.window("h");
+    let place = split.ui.place_of("Its files are somewhere.");
+    split.mouse(LEFT, place);
+    split.mouse(UP, place);
+    split.keys("iy");
+    assert_eq!(split.typed(), text_of(&[("bravo", "y")]));
 }
 
 #[test]

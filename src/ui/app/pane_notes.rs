@@ -90,7 +90,7 @@ impl Panes {
 }
 
 /// Between the program and the end of the pane.
-pub(super) fn below(placed: &Placed) -> Rect {
+fn below(placed: &Placed) -> Rect {
     let top = placed.inner.bottom();
     Rect {
         y: top,

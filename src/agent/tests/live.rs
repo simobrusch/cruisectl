@@ -228,5 +228,5 @@ async fn the_end_of_a_live_agent_also_tells_about_the_logins_of_others() {
 
     let about = opened.login.finish().await;
 
-    assert_eq!(about.as_deref(), Some(&*text));
+    assert_eq!(about.as_deref(), Some(text));
 }

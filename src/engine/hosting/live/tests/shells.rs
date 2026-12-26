@@ -7,6 +7,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use super::stage::*;
+use crate::domain::Shell;
 use crate::terminal::Colors;
 
 const BESIDE: &str = "An agent works in this folder.";
@@ -76,6 +77,12 @@ async fn the_warning_is_there_exactly_as_long_as_the_agent() {
     let late = open(&folder.join("src")).await;
     let other = open(&stage.dir.path().join("api")).await;
     assert!(is_warned(early) && is_warned(late) && !is_warned(other));
+
+    // Nothing can be done in it any more.
+    stage.engine.terminals().stop(late).expect("runs");
+    let is_over = |x: &Shell| x.id == late && x.state.is_over();
+    stage.until(|now| now.shells.iter().any(is_over)).await;
+    assert!(is_warned(early) && !is_warned(late));
 
     stage.engine.terminals().stop(session).expect("runs");
     stage.until_put_away(session).await;

@@ -280,6 +280,24 @@ fn the_form_follows_a_story_that_somebody_moves() {
     let (_, start) = starts(&ui.ctrl('s'));
     assert!(start.instructions.contains("Now. "), "the keys go on");
 
+    // It can also still go to the same column.
+    let mut data = snapshot();
+    let mut ready = data.columns[0].clone();
+    ready.name = "Ready".into();
+    ready.statuses = vec![status("Ready").id];
+    data.columns.insert(1, ready);
+    let mut ui = form();
+    let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
+    story.expect("a story").status = status("Ready");
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    assert!(ui.shows("goes from Ready to In Progress"), "{}", ui.text());
+    let (ask, _) = starts(&ui.ctrl('s'));
+    answer(&mut ui, ask, AgentAnswer::Started(SESSION));
+    assert_eq!(
+        ui.app.on_tick(now()).iter().filter(|x| is_act(x)).count(),
+        1
+    );
+
     // Nobody has seen that it would move again.
     let mut ui = form();
     somebody_moves_it(&mut ui, "Done");

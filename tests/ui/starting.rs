@@ -246,12 +246,14 @@ pub fn is_act(effect: &Effect) -> bool {
     matches!(effect, Effect::Send(ToEngine::Act { .. }))
 }
 
+const UNDO: &str = "PAY-155 to In Progress";
+
 /// Moves the card to "In Progress", after which the engine has this data.
 fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
-    after_a_move_with(change, false)
+    after_a_move_with(change, None)
 }
 
-fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undoes: bool) -> Ui {
+fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> Ui {
     let mut data = real_snapshot();
     let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
     story.expect("a story").status = status("In Progress");
@@ -262,8 +264,8 @@ fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undoes: bool) -> Ui {
         panic!("{effects:?}");
     };
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
-    if undoes {
-        ui.app.on_message(can_undo(id, "PAY-155 to In Progress"));
+    if let Some(undo) = undo {
+        ui.app.on_message(can_undo(id, undo));
     }
     let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
     ui.app.on_message(outcome(id, done));
@@ -292,11 +294,11 @@ fn a_move_to_in_progress_offers_an_agent_and_starts_none() {
 #[test]
 fn beside_the_offer_to_undo_an_agent_can_be_started_with_a_click() {
     for columns in [80, 100, 160] {
-        let mut ui = after_a_move_with(|_| {}, true);
+        let mut ui = after_a_move_with(|_| {}, Some(UNDO));
         ui.size = (columns, 24);
         let text = ui.text();
         let message = text.lines().last().expect("a row");
-        for part in ["PAY-155 is in", "u Undo: PAY-155 to In Progress"] {
+        for part in ["PAY-155 is in", &format!("u Undo: {UNDO}")] {
             assert!(message.contains(part), "{message}");
         }
         assert!(offers_agent(&ui), "{message}");
@@ -306,6 +308,25 @@ fn beside_the_offer_to_undo_an_agent_can_be_started_with_a_click() {
         let (_, request) = asked(&sent);
         assert_eq!(request, AgentRequest::Look(StoryKey(STORY.into())));
     }
+}
+
+/// The key and a click would be about the story under the cursor.
+#[test]
+fn an_agent_is_offered_only_as_long_as_the_key_means_that_story() {
+    let mut ui = after_a_move_with(|_| {}, Some(UNDO));
+    assert!(offers_agent(&ui), "{}", ui.text());
+    let mut data = snapshot();
+    data.stories.retain(|story| story.key.0 != STORY);
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    assert!(!offers_agent(&ui), "{}", ui.text());
+}
+
+#[test]
+fn a_long_change_that_can_be_undone_leaves_room_for_the_message_and_the_offer() {
+    let mut ui = after_a_move_with(|_| {}, Some(&"PAY-155 to In Progress ".repeat(9)));
+    ui.size = (100, 24);
+    assert!(offers_agent(&ui), "{}", ui.text());
+    assert!(ui.shows("PAY-155 is in In Progress."), "{}", ui.text());
 }
 
 #[test]

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::support::*;
 use crate::engine::sessions::Told;
-use crate::engine::sessions::begin::Start;
+use crate::engine::sessions::begin::{Start, blocked_note};
 use crate::protocol::ToUi;
 use crate::pty::network_tests::{HOST, ask};
 use crate::pty::tests::fake::{Fake, has_sandbox};
@@ -118,6 +118,19 @@ async fn the_user_hears_what_an_agent_wanted_to_reach() {
     let both = "It could not reach everything: evil.example isn't on the list of allowed hosts, \
                 other.example isn't on the list of allowed hosts.";
     assert_eq!(notes, [both]);
+}
+
+#[test]
+fn a_program_with_many_wishes_gets_a_short_note() {
+    let blocked = |count: usize| {
+        let all: Vec<_> = (1..=count).map(|x| format!("host {x}")).collect();
+        blocked_note(&all)
+    };
+    assert_eq!(blocked(0), None);
+    let three = "It could not reach everything: host 1, host 2, host 3.";
+    assert_eq!(blocked(3).as_deref(), Some(three));
+    let more = "It could not reach everything: host 1, host 2, host 3, 7 more.";
+    assert_eq!(blocked(10).as_deref(), Some(more));
 }
 
 /// The engine stops while the program is on its way.

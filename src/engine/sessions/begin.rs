@@ -209,7 +209,7 @@ impl Ending {
     }
 }
 
-fn blocked_note(blocked: &[String]) -> Option<String> {
+pub(super) fn blocked_note(blocked: &[String]) -> Option<String> {
     let mut all = blocked
         .iter()
         .take(MOST_BLOCKED)
