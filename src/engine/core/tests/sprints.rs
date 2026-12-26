@@ -7,6 +7,7 @@ use super::*;
 use crate::domain::{
     Denied, Right, SprintAnswer, SprintFacts, SprintItem, SprintReport, SprintRequest, SprintState,
 };
+use crate::ports::NewSprint;
 
 /// Long after any day on which these tests run.
 const START: i64 = 4_000_000_000;
@@ -487,4 +488,83 @@ async fn the_moves_out_of_a_closed_sprint_cant_be_undone() {
     complete(&t, seen, Some(43)).await;
 
     assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
+}
+
+/// Sprint 44 has the name of Sprint 42.
+async fn with_same_names() -> Setup {
+    let t = synced_engine().await;
+    let new = NewSprint {
+        name: "Sprint 42".into(),
+        goal: String::new(),
+    };
+    t.fake.world.jira.create_sprint(&new).await.expect("made");
+    t.engine.sync().await;
+    t.engine.saved().await;
+    t
+}
+
+fn is_logged(t: &Setup, target: &str) -> bool {
+    let now = t.now();
+    let mut targets = now.log.iter().filter_map(|entry| entry.target.as_deref());
+    targets.any(|x| x == target)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_sprint_says_which_of_two_with_one_name_it_is() {
+    let t = with_same_names().await;
+    let before = report(&t).await;
+    t.fake.on_change(failing(PortError::Refused("No.".into())));
+    let why = failure(complete(&t, before.clone(), Some(44)).await);
+    assert!(why.starts_with("Sprint 42 (ID 42) stays open. "), "{why}");
+    t.fake.on_change(after(0));
+
+    let open = names(&before.open).len();
+    let answer = complete(&t, before, Some(44)).await;
+
+    let text = format!(
+        "Completed Sprint 42 (ID 42). {open} stories went to Sprint 42 (ID 44). WEB-12 of \
+         another board went to its backlog."
+    );
+    assert_eq!(answer, SprintAnswer::Done(text));
+    assert!(is_logged(&t, "Sprint 42 (ID 42)"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_start_of_a_sprint_says_which_of_two_with_one_name_it_is() {
+    let t = with_same_names().await;
+    let before = SprintRequest::BeforeStart { sprint: 44 };
+    let SprintAnswer::Start { sprint, active } = ask(&t, before).await else {
+        panic!("a sprint to start")
+    };
+    assert_eq!(active, ["Sprint 42 (ID 42)"]);
+    // It is not a part of the name.
+    assert_eq!(sprint.name, "Sprint 42");
+
+    let asked = SprintAnswer::NeedsConfirmation {
+        question: "Sprint 42 (ID 42) is still active. Start Sprint 42 (ID 44) as well? The whole \
+                   team sees this."
+            .into(),
+        active: vec![42],
+    };
+    assert_eq!(start(&t, sprint.clone(), None).await, asked);
+    let started = start(&t, sprint.clone(), Some(vec![42])).await;
+    let text = "Started Sprint 42 (ID 44).";
+    assert_eq!(started, SprintAnswer::Done(text.into()));
+    assert!(is_logged(&t, "Sprint 42 (ID 44)"));
+
+    let text = "Sprint 42 (ID 44) is active already.";
+    let again = start(&t, sprint, Some(vec![42])).await;
+    assert_eq!(failure(again), text);
+    let look = ask(&t, SprintRequest::BeforeStart { sprint: 44 }).await;
+    assert_eq!(failure(look), text);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_moved_story_says_which_of_two_sprints_with_one_name_it_went_to() {
+    let t = with_same_names().await;
+
+    let moved = t.act(set_sprint(&["PAY-160"], Some(44))).await;
+
+    let text = "Moved PAY-160 to Sprint 42 (ID 44).";
+    assert_eq!(moved, ActionOutcome::Done(text.into()));
 }

@@ -619,3 +619,27 @@ fn the_question_before_a_rerun_names_its_old_commit() {
     let unknown = text(&rerun(RerunWhat::All, 8), &s);
     assert!(unknown.ends_with("again? It uses the same commit as before."));
 }
+
+/// An app can have nearly the same name.
+#[test]
+fn only_the_whole_name_is_that_of_copilot() {
+    for name in [
+        "Copilot",
+        "@copilot",
+        "copilot[bot]",
+        "copilot-pull-request-reviewer",
+        "Copilot-Pull-Request-Reviewer[bot]",
+    ] {
+        assert!(is_copilot(name), "{name}");
+    }
+    for name in [
+        "copilot-pull-request-reviewer-pro",
+        "copilot-pull-request-reviewer1",
+        "copilot-pull-request-reviewer-pro[bot]",
+        "copilot-swe-agent",
+        "my-copilot",
+        "",
+    ] {
+        assert!(!is_copilot(name), "{name}");
+    }
+}

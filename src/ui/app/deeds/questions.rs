@@ -32,6 +32,11 @@ impl Question {
         Self::new(vec![text.into()], Answer::DropText)
     }
 
+    /// Only the open form has this one.
+    pub fn drop_answer() -> Self {
+        Self::new(vec!["Throw your answer away?".into()], Answer::DropWords)
+    }
+
     /// What the user saw on GitHub.
     pub fn seen(doubt: Doubt) -> Self {
         let what = clean(doubt.what.trim_start_matches("GitHub: "));

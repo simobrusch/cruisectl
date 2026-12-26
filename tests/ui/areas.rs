@@ -15,6 +15,7 @@ use ratatui::layout::Position;
 
 use super::lists::with_log;
 use super::support::*;
+use super::works_support::queue;
 
 /// What the screen shows, and what each cell of it stands for.
 fn draw(page: &Page, data: &Snapshot, (width, height): (u16, u16)) -> (Buffer, Hits) {
@@ -34,6 +35,13 @@ fn draw(page: &Page, data: &Snapshot, (width, height): (u16, u16)) -> (Buffer, H
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a terminal");
     let drawn = terminal.draw(|frame| page.screen.draw(frame, frame.area(), &view));
     (drawn.expect("a frame").buffer.clone(), hits)
+}
+
+fn with_works(s: Snapshot) -> Snapshot {
+    Snapshot {
+        works: queue().works,
+        ..s
+    }
 }
 
 fn places((width, height): (u16, u16)) -> impl Iterator<Item = Position> {
@@ -65,7 +73,7 @@ fn panes(hits: &Hits, size: (u16, u16)) -> Vec<Pane> {
 
 #[test]
 fn every_screen_can_be_clicked() {
-    let data = with_log(snapshot());
+    let data = with_works(with_log(snapshot()));
     for size in [(78, 18), (158, 39)] {
         for mut page in screens::all() {
             let name = page.name;
@@ -89,7 +97,7 @@ fn every_screen_can_be_clicked() {
 
 #[test]
 fn every_screen_can_be_scrolled() {
-    let data = with_log(snapshot());
+    let data = with_works(with_log(snapshot()));
     // Too small for anything.
     let size = (78, 7);
     for name in screens::all().iter().map(|page| page.name) {

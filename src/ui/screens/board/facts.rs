@@ -150,6 +150,8 @@ impl<'a> Facts<'a> {
         let is_about = |item: &ItemRef| match item {
             ItemRef::Story(other) => other == key,
             ItemRef::Pr(id) => self.open_prs(key).any(|pr| pr.id == *id),
+            // Its story isn't on the board.
+            ItemRef::Work(_) => false,
             ItemRef::Run(id) => self
                 .open_prs(key)
                 .any(|pr| self.runs.runs_of(pr).any(|run| run.id == *id)),

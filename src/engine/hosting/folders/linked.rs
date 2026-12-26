@@ -126,8 +126,26 @@ impl Linked {
 
     async fn clean_up_in(&self, name: &str, path: PathBuf, now: Timestamp) -> Result<(), Failure> {
         let git = self.git().await?;
-        let Some(address) = address(&git, &path).await? else {
+        let Some(folders) = self.opened(git, name, path).await? else {
             return Ok(());
+        };
+        folders.clean_up(now).await.map(drop).map_err(failed)
+    }
+
+    /// The work folders of a repo, if it was ever linked. It asks no remote.
+    pub async fn existing(&self, repo: &str) -> Result<Option<WorkFolders>, Failure> {
+        let (git, path) = self.place(repo).await?;
+        self.opened(git, repo, path).await
+    }
+
+    async fn opened(
+        &self,
+        git: Git,
+        name: &str,
+        path: PathBuf,
+    ) -> Result<Option<WorkFolders>, Failure> {
+        let Some(address) = address(&git, &path).await? else {
+            return Ok(None);
         };
         let repo = Repo {
             name: RepoName::parse(name).map_err(failed)?,
@@ -136,12 +154,10 @@ impl Linked {
             // Nobody asks for it here.
             default_branch: "main".into(),
         };
-        let store = match Store::open(git, &self.data_dir, &repo).await {
-            Err(GitError::NotLinked(_)) => return Ok(()),
-            store => store.map_err(failed)?,
-        };
-        let cleaned = WorkFolders::new(store).clean_up(now).await;
-        cleaned.map(drop).map_err(failed)
+        match Store::open(git, &self.data_dir, &repo).await {
+            Err(GitError::NotLinked(_)) => Ok(None),
+            store => Ok(Some(WorkFolders::new(store.map_err(failed)?))),
+        }
     }
 
     pub async fn link(&self, git: &Git, name: &str, path: PathBuf) -> Result<WorkFolders, Failure> {

@@ -19,6 +19,7 @@ use tokio_util::task::TaskTracker;
 use super::Host;
 use super::folders::LiveFolders;
 use crate::agent::live::LiveAgents;
+use crate::clean::clean;
 use crate::domain::{AgentAnswer, AgentRequest, JiraAccount};
 use crate::engine::Engine;
 use crate::terminal::{Colors, Size};
@@ -56,6 +57,20 @@ impl Live {
             root: data.join(WORK),
         }
     }
+
+    /// Nobody else gets this branch as long as somebody has this. `None` if somebody has it.
+    pub fn claim(&self, repo: &str, branch: &str) -> Option<Claim> {
+        self.taken.claim(repo, branch)
+    }
+}
+
+/// Why an agent can't have this branch now.
+pub(super) fn is_taken(branch: &str) -> String {
+    format!(
+        "Another agent still works on the branch {}, or its work is being put away. Look at \
+         :agents, or try again in a moment.",
+        clean(branch)
+    )
 }
 
 /// The repo in lowercase, and the branch.
@@ -65,7 +80,7 @@ type Place = (String, String);
 struct Taken(Arc<Mutex<HashSet<Place>>>);
 
 /// Nobody else gets this work folder while somebody has this.
-struct Claim {
+pub(super) struct Claim {
     taken: Taken,
     place: Place,
 }

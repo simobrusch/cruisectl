@@ -134,6 +134,8 @@ impl App {
             | Answer::Quit
             | Answer::OtherLogin(_)
             | Answer::DropText
+            | Answer::DropWords
+            | Answer::Tell(_)
             | Answer::Seen(_) => Vec::new(),
         }
     }
@@ -230,7 +232,8 @@ impl App {
             terminal.is_some_and(|x| x.has_pointer(event.kind))
         });
         let focused = self.panes.place_of(self.panes.focused());
-        let here = focused.filter(|x| x.inner.contains(place)).map(|x| x.pane);
+        let here = focused.filter(|x| x.inner.contains(place) && !self.is_behind_message(place));
+        let here = here.map(|x| x.pane);
         let pane = holder.or(here).filter(|_| !is_covered)?;
         self.panes.terminal_in(pane)?;
         // The terminal may not have been there yet.
@@ -269,36 +272,40 @@ impl App {
     }
 
     pub(super) fn on_signal(&mut self, session: Uuid, signal: Signal) {
-        let named = self.session_name(session);
         // A new shell isn't in the snapshot yet.
-        let name = named.map_or("the program".to_string(), |(name, _)| name);
+        let named = self.session_name(session).map(|(name, _)| name);
+        let name = named.unwrap_or_else(|| "the program".into());
+        let own = self.own_name(session);
         match signal {
             // The user sees the program already.
             Signal::Bell => {}
-            Signal::Attention(text) => self.tell_of_program(&format!("{name}: {}", clean(&text))),
+            Signal::Attention(text) => {
+                self.tell_of_program(&format!("{name}: {}", clean(&text)), &own);
+            }
             Signal::CopyTooLong => {
                 let text = format!("A text of {name} is too long to copy.");
-                self.tell_of_program(&text);
+                self.tell_of_program(&text, &own);
             }
             Signal::Copy(text) => match self.panes.may_copy.get(&session) {
                 Some(true) => {
                     let text_size = amount(&text);
                     let note = format!("Copied {text_size} for {name}.");
-                    self.messages.report(&note);
+                    self.messages.report(&note, &own);
                     self.messages.on_tick(self.drawn_at.get());
                     self.panes.to_copy = Some(text);
                 }
                 Some(false) => {
                     let text = format!("Copied nothing, as you didn't allow it to {name}.");
-                    self.tell_of_program(&text);
+                    self.tell_of_program(&text, &own);
                 }
                 None => self.ask_to_copy(session, &name, text),
             },
         }
     }
 
-    fn tell_of_program(&mut self, text: &str) {
-        self.messages.pass_on(text);
+    /// `name` is the part of the text that can be shorter.
+    fn tell_of_program(&mut self, text: &str, name: &str) {
+        self.messages.pass_on(text, name);
         self.messages.on_tick(self.drawn_at.get());
     }
 

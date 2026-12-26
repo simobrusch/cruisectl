@@ -9,7 +9,7 @@ impl Snapshot {
         self.is_same_site(session.account.as_ref())
     }
 
-    pub(super) fn is_same_site(&self, account: Option<&JiraAccount>) -> bool {
+    pub fn is_same_site(&self, account: Option<&JiraAccount>) -> bool {
         match (account, self.account.as_ref()) {
             (Some(its), Some(shown)) => its.has_same_site(shown),
             (its, shown) => its.is_none() && shown.is_none(),
@@ -19,6 +19,11 @@ impl Snapshot {
     /// The key, with the site and the login of the session if others are shown.
     pub fn story_of(&self, session: &Session) -> String {
         self.name_of(&session.story, session.account.as_ref())
+    }
+
+    /// The same for a work.
+    pub fn story_of_work(&self, work: &WorkView) -> String {
+        self.name_of(&work.story, work.account.as_ref())
     }
 
     fn name_of(&self, story: &StoryKey, account: Option<&JiraAccount>) -> String {
@@ -54,9 +59,7 @@ impl Snapshot {
     fn stories_of_works(&self, are_meant: impl Fn(&WorkView) -> bool) -> Vec<String> {
         let works = self.works.iter().flatten();
         let works = works.filter(|work| are_meant(work));
-        works
-            .map(|work| self.name_of(&work.story, work.account.as_ref()))
-            .collect()
+        works.map(|work| self.story_of_work(work)).collect()
     }
 
     /// What agents do by themselves after a start of the engine, if anything.

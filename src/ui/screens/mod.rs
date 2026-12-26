@@ -17,7 +17,7 @@ pub(super) mod new_story;
 mod pipelines;
 pub(super) mod post;
 pub(super) mod prompt;
-pub(super) mod sprint_name;
+pub(in crate::ui) mod queue;
 pub(super) mod start_agent;
 mod table;
 pub(in crate::ui) mod words;
@@ -41,6 +41,7 @@ use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
+use crate::domain::work::WorkId;
 use crate::domain::{Action, Doubt, ItemRef, Snapshot, StoryKey, Subject, WorkList, too_long_ago};
 use looks::Looks;
 
@@ -134,6 +135,11 @@ pub trait Screen {
         None
     }
 
+    /// The work of an agent under the cursor.
+    fn work(&self, _snapshot: &Snapshot) -> Option<WorkId> {
+        None
+    }
+
     /// What it shows that is too long for a snapshot. The app reads it.
     fn looks_at(&self, _snapshot: &Snapshot) -> Vec<Subject> {
         Vec::new()
@@ -193,6 +199,7 @@ pub fn all() -> Vec<Page> {
         Page::new(ScreenId::Backlog, "Backlog", backlog::screen()),
         Page::new(ScreenId::Pipelines, "Pipelines", pipelines::screen()),
         Page::new(ScreenId::Agents, "Agents", agents::screen()),
+        Page::new(ScreenId::Queue, "Queue", queue::screen()),
         Page::new(ScreenId::Log, "Log", log::screen()),
     ]
 }

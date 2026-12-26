@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use super::board::{Board, Parts};
 use super::cloud::State;
 use super::lists::Source;
+use crate::domain::sprint_name::called;
 use crate::domain::{BoardKind, Column, Sprint, StatusId, Story, list_name};
 
 /// A copy of what the last fetch found out. The original is locked as long as a
@@ -75,6 +76,11 @@ impl Outline {
 
     pub fn list_name(&self, sprint: Option<u64>) -> String {
         list_name(sprint, &self.sprints, self.kind)
+    }
+
+    /// The same for a sprint that the board may not know, with the name from Jira.
+    pub fn sprint_name(&self, id: u64, name: &str) -> String {
+        called(&self.sprints, id, name)
     }
 
     /// Whether stories in this status are done, which are those in the last column.

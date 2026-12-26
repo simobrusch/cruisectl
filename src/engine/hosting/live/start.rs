@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use super::offer::{agent_now, program};
-use super::{Claim, Live};
+use super::{Claim, Live, is_taken};
 use crate::agent::live::{Brief, LiveJob, LiveLogin, NotOpened};
 use crate::ai::Choice;
 use crate::domain::work::{Conversation, WorkId, WorkPlace};
@@ -50,15 +50,9 @@ impl Engine {
         let Some((agent, program)) = known.filter(|_| shown.is_as_seen(&start)) else {
             return Ok(AgentAnswer::Changed(Box::new(shown)));
         };
-        let claim = live.taken.claim(&start.repo, &start.branch);
+        let claim = live.claim(&start.repo, &start.branch);
         let claim = claim.filter(|_| !host.has_work_on(&start.repo, &start.branch));
-        let claim = claim.ok_or_else(|| {
-            format!(
-                "Another agent still works on the branch {}, or its work is being put away. Look \
-                 at :agents, or try again in a moment.",
-                start.branch
-            )
-        })?;
+        let claim = claim.ok_or_else(|| is_taken(&start.branch))?;
         let conversation = Conversation {
             id: Uuid::new_v4(),
             is_started: false,

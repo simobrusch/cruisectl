@@ -78,6 +78,7 @@ enum SavedPage {
     Backlog,
     Pipelines,
     Agents,
+    Queue,
     Log,
 }
 

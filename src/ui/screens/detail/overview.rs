@@ -4,13 +4,13 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::Context;
-use super::agent;
 use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
 use super::waiting::{Wait, waits};
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
+use super::{Context, agent, work};
+use crate::domain::sprint_name::called_in_a_row;
 use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
@@ -22,13 +22,21 @@ pub fn draw(doc: &mut Doc, subject: &Subject, context: &Context) {
     if let Some(story) = subject.story {
         draw_story(doc, subject, story);
     }
-    if subject.story.is_some() || !subject.sessions.is_empty() {
-        match subject.newest_session() {
-            Some(session) => {
-                let (agent, state) = agent::state(session, context);
-                doc.field_with("Agent", agent, state);
-            }
-            None => doc.field("Agent", vec![Span::raw("None")]),
+    if subject.story.is_some() || !subject.sessions.is_empty() || !subject.works.is_empty() {
+        let works = subject.works.iter().map(|x| work::head(x, context));
+        let session = subject.newest_session();
+        let session = session.map(|session| agent::state(session, context));
+        let agents: Vec<_> = works.chain(session).collect();
+        if agents.is_empty() {
+            let nobody = if subject.knows_works() {
+                "None"
+            } else {
+                "Not known yet"
+            };
+            doc.field("Agent", vec![Span::raw(nobody)]);
+        }
+        for (agent, state) in agents {
+            doc.field_with("Agent", agent, state);
         }
     }
     if subject.prs.is_empty() {
@@ -95,7 +103,10 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
         .clone()
         .find(|sprint| Some(sprint.id) == story.sprint);
     let sprint = match (sprint, story.sprint) {
-        (Some(sprint), _) => clean(&sprint.name),
+        (Some(sprint), _) => {
+            let sprints = &subject.snapshot.sprints;
+            called_in_a_row(sprints, sprint.id, &sprint.name)
+        }
         (None, Some(_)) => "Another sprint".into(),
         (None, None) => "None, in the backlog".into(),
     };

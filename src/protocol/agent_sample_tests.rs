@@ -24,11 +24,23 @@ fn offer() -> AgentOffer {
         name: "Claude Code".into(),
         model: model.map(Into::into),
         why_not: why_not.map(Into::into),
+        by_itself: match why_not {
+            None => Ok(Alone {
+                model: model.map(Into::into),
+                reviewer: Reviewer {
+                    id: "opencode".into(),
+                    name: "OpenCode".into(),
+                    model: Some("openai/gpt-5".into()),
+                },
+            }),
+            Some(why) => Err(why.into()),
+        },
     };
     let repo = |branch, agents| AgentRepo {
         name: "shop/pay".into(),
         branch,
         agents,
+        has_tests: true,
     };
     AgentOffer {
         story: key(),
@@ -45,6 +57,10 @@ fn offer() -> AgentOffer {
         ],
         instructions: "Build it.".into(),
         task: "# Rules".into(),
+        by_itself: Some(ByItself {
+            hours: 4,
+            dollars: 20,
+        }),
     }
 }
 

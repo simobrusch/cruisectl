@@ -96,6 +96,21 @@ async fn a_sprint_with_another_name_isnt_closed() {
     assert_eq!(sprint(&reader, 1).await.state, SprintState::Active);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_refusal_says_which_of_two_sprints_with_one_name_changed() {
+    let mut data = Data::scrum();
+    data.sprints[1]["name"] = json!("Sprint 1");
+    let (reader, _) = Reader::once(data).await;
+    let before = sprint(&reader, 1).await;
+    let rename = |data: &mut Data| data.sprints[0]["name"] = json!("Other");
+    reader.fake.edit(rename);
+
+    let closed = reader.jira.close_sprint(&before).await;
+
+    let text = "Somebody changed Sprint 1 (ID 1) in the meantime. Look at it again.";
+    assert_eq!(closed, refused(text));
+}
+
 /// Jira keeps whatever isn't sent.
 #[tokio::test(start_paused = true)]
 async fn only_another_goal_is_sent_and_an_empty_one_too() {
