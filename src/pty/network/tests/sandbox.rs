@@ -1,7 +1,5 @@
 //! What reaches the outside from a real sandbox.
 
-use std::net::Ipv4Addr;
-
 use super::*;
 use crate::pty::tests::fake::{Fake, finish, has_sandbox, wait_until, write};
 use crate::pty::{Ended, Launch, Limits, Piped, start, start_piped_with};
@@ -123,9 +121,8 @@ async fn only_the_named_port_of_this_computer_is_reached() {
     assert!(!text.to_lowercase().contains("proxy"), "{text}");
     assert!(running.blocked().is_empty());
 
-    let closed = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
-    let port = closed.local_addr().expect("an address").port();
-    drop(closed);
+    let closed = KeptPort::new();
+    let port = closed.address().port();
     let script = format!("head -n 1 </dev/tcp/127.0.0.1/{port}; echo over");
     let launch = in_bash(&fake, &script, fake.agent_with(&[], Some(port)));
     let running = piped(launch, "", Arc::new(Internet));

@@ -9,15 +9,15 @@ use std::process::{Command, Stdio};
 
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 
-/// In a sandbox, nobody else has a port. Here, this one was free a moment ago.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    listener.local_addr().expect("an address").port()
-}
+#[path = "../../src/pty/network/tests/kept_port.rs"]
+mod kept_port;
+use kept_port::KeptPort;
 
 #[test]
 fn it_hands_over_a_socket_for_each_port() {
-    let ports = [free_port(), free_port()];
+    // In a sandbox, nobody else has a port. Here, others can want one too.
+    let kept = [KeptPort::new(), KeptPort::new()];
+    let ports = kept.each_ref().map(|kept| kept.address().port());
     let (ours, theirs) = UnixStream::pair().expect("a pair");
     let mut command = Command::new(env!("CARGO_BIN_EXE_cruisectl"));
     command
@@ -61,8 +61,10 @@ fn it_hands_over_a_socket_for_each_port() {
 
 #[test]
 fn nobody_else_can_use_it() {
+    let kept = KeptPort::new();
+    let port = kept.address().port().to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_cruisectl"));
-    command.args(["open-network", &free_port().to_string()]);
+    command.args(["open-network", &port]);
     let output = command.stdin(Stdio::null()).output().expect("should run");
     assert!(!output.status.success());
     let text = String::from_utf8(output.stderr).expect("text");
@@ -70,4 +72,6 @@ fn nobody_else_can_use_it() {
         text.starts_with("Only the engine can use this command"),
         "{text}"
     );
+    // Otherwise a taken port would look like a refusal.
+    assert!(!text.contains("address in use"), "{text}");
 }
