@@ -29,6 +29,26 @@ fn main_branch() -> Sha {
     Sha("main".into())
 }
 
+fn test_run(is_fine: bool, blocked: &str) -> TestRun {
+    let (code, output, passed) = if is_fine {
+        (0, "2 passed", vec!["pays".into(), "refunds".into()])
+    } else {
+        (101, "the form is missing", vec!["refunds".into()])
+    };
+    let end = TestEnd {
+        how: TestStop::Ended,
+        code: Some(code),
+        output: output.into(),
+        passed,
+        is_memory_open: false,
+        blocked: vec![format!("It wanted to reach {blocked}")],
+    };
+    TestRun {
+        command: "just test".into(),
+        end,
+    }
+}
+
 impl Truth {
     fn folder(&mut self, work: &WorkPlace) -> &mut Folder {
         self.folders.get_mut(&work.branch).expect("a folder")
@@ -93,15 +113,29 @@ impl Folders for World {
         self.truth().cleaned += 1;
     }
 
-    async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
-        let passed = self.in_folder(work, |truth| {
-            let folder = truth.folder(work);
-            !folder.files.contains("conflict")
+    async fn test(
+        &self,
+        work: &WorkPlace,
+        stop: CancellationToken,
+    ) -> Result<Cut<Tested>, Failure> {
+        let tested = self.in_folder(work, |truth| {
+            let files = truth.folder(work).files.clone();
+            let wants = truth.plan.tests_want.as_ref();
+            let is_fine = !files.contains("conflict") && wants.is_none_or(|x| files.contains(x));
+            let blocked = truth.plan.blocked.as_deref().unwrap_or("example.com");
+            Tested {
+                run: (!truth.plan.has_no_tests).then(|| test_run(is_fine, blocked)),
+                tree: Tree(files),
+            }
         });
         tokio::select! {
-            passed = passed => Ok(Cut::Done(passed)),
+            tested = tested => Ok(Cut::Done(tested)),
             () = stop.cancelled() => Ok(Cut::Stopped),
         }
+    }
+
+    async fn guide(&self, _: &WorkPlace) -> Result<Guide, Failure> {
+        Ok(self.truth().plan.guide.clone())
     }
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
@@ -135,7 +169,8 @@ impl Folders for World {
         files: &Tree,
         message: &str,
     ) -> Result<Option<Sha>, Failure> {
-        assert_eq!(message, "Pay by card");
+        let expected = self.truth().plan.message.clone();
+        assert_eq!(message, expected.as_deref().unwrap_or("Pay by card"));
         let commit_all = |truth: &mut Truth| {
             let folder = truth.folder(work);
             assert_eq!(folder.files, files.0, "other files than were tested");

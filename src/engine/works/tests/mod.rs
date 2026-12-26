@@ -10,6 +10,8 @@ mod look_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
 mod start_tests;
+mod story_tests;
+pub(in crate::engine) mod team;
 mod together_tests;
 mod user_tests;
 pub(in crate::engine) mod world;
@@ -26,9 +28,12 @@ use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 
 use self::stage::*;
+use self::team::*;
 use self::world::*;
 use super::*;
-use crate::agent::{Act, AgentEnd, AgentPlace, Rights, StepJob, StepLimits, StepRunner};
+use crate::agent::{
+    Act, AgentEnd, AgentPlace, Rights, StepJob, StepLimits, StepRunner, TestEnd, TestStop,
+};
 use crate::ai;
 use crate::domain::fixtures;
 use crate::domain::pr_text::accepted;
@@ -43,4 +48,4 @@ use crate::ports::{
     LoopHands, PortError, Sent,
 };
 use crate::pty::Network;
-use crate::store::{Loaded, Note, NoteKind, StepPart, StepResult, Store};
+use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};

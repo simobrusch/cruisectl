@@ -24,6 +24,9 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     if outcome.run.is_some() {
         beside.last_run.clone_from(&outcome.run);
     }
+    if outcome.story.is_some() {
+        beside.told.clone_from(&outcome.story);
+    }
     if outcome.weakened.is_some() {
         beside.weakened.clone_from(&outcome.weakened);
     }

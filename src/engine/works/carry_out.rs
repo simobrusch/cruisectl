@@ -8,8 +8,9 @@ use uuid::Uuid;
 
 use super::deeds::{Answered, ask, made};
 use super::drive::Outcome;
-use super::outside::{Cut, Failure, Reading};
+use super::outside::{Assignment, Cut, Failure, Reading};
 use super::shelf::Hub;
+use super::test_run;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
 use crate::clean::clean;
 use crate::domain::Sha;
@@ -18,7 +19,7 @@ use crate::domain::work::RunNotes;
 use crate::domain::work::{
     Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WorkPlace, Yield,
 };
-use crate::store::{Note, NoteKind, SavedWork};
+use crate::store::{Note, NoteKind, SavedWork, ToldStory};
 
 pub(super) struct Task {
     pub hub: Arc<Hub>,
@@ -27,6 +28,15 @@ pub(super) struct Task {
     /// What the conversation had cost before this step.
     pub price: PriceBefore,
     pub stop: CancellationToken,
+}
+
+type Notes = Vec<(NoteKind, Note)>;
+
+/// What a step without an agent gives besides its end. It is saved together with it.
+#[derive(Default)]
+struct Extra {
+    notes: Notes,
+    story: Option<ToldStory>,
 }
 
 /// How a step ended, or that nobody can tell.
@@ -58,6 +68,7 @@ pub(super) async fn carry_out(mut task: Task) -> Outcome {
     if task.record.step.needs_agent() {
         return let_agent(&task).await;
     }
+    let mut extra = Extra::default();
     let mut weakened = None;
     let ending = match task.accepted_anew().await {
         Ok(anew) => {
@@ -65,7 +76,7 @@ pub(super) async fn carry_out(mut task: Task) -> Outcome {
                 task.saved.beside.weakened.clone_from(&anew);
                 weakened = anew;
             }
-            task.on_this_computer_or_github().await
+            task.on_this_computer_or_github(&mut extra).await
         }
         Err(ending) => ending,
     };
@@ -96,6 +107,8 @@ pub(super) async fn carry_out(mut task: Task) -> Outcome {
         },
     };
     Outcome {
+        notes: extra.notes,
+        story: extra.story,
         weakened,
         ..event.into()
     }
@@ -106,7 +119,7 @@ impl Task {
         self.saved.work.place()
     }
 
-    async fn on_this_computer_or_github(&self) -> Ending {
+    async fn on_this_computer_or_github(&self, extra: &mut Extra) -> Ending {
         let on_github = matches!(
             self.record.step,
             Step::Open | Step::AskCopilot | Step::Describe | Step::Rerun { .. }
@@ -126,7 +139,7 @@ impl Task {
                 Err(failure) => Ending::Is(failed(failure)),
             };
         }
-        match self.in_folder(&place).await {
+        match self.in_folder(&place, extra).await {
             Ok(Cut::Done(result)) => Ending::Is(StepEnd::Done(result)),
             Ok(Cut::Stopped) => Ending::Is(StepEnd::Stopped),
             Err(failure) => Ending::Is(failed(failure)),
@@ -141,7 +154,7 @@ impl Task {
         head.ok_or_else(|| unknown("commit"))
     }
 
-    async fn in_folder(&self, place: &WorkPlace) -> Result<Cut<Yield>, Failure> {
+    async fn in_folder(&self, place: &WorkPlace, extra: &mut Extra) -> Result<Cut<Yield>, Failure> {
         let folders = &self.hub.outside.folders;
         let before = &self.record.before;
         let result = match self.record.step {
@@ -153,10 +166,15 @@ impl Task {
                 }
             }
             Step::Test => {
-                let Cut::Done(passed) = folders.test(place, self.stop.clone()).await? else {
+                let Cut::Done(tested) = folders.test(place, self.stop.clone()).await? else {
                     return Ok(Cut::Stopped);
                 };
-                let tree = folders.tree(place).await?;
+                let now = self.hub.outside.clock.now();
+                extra
+                    .notes
+                    .push((NoteKind::Proof, test_run::note(&tested, now)));
+                let passed = tested.is_fine();
+                let tree = tested.tree;
                 Yield::Tested { tree, passed }
             }
             Step::Commit => {
@@ -167,6 +185,11 @@ impl Task {
             }
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
+                extra.story = tokio::select! {
+                    biased;
+                    () = self.stop.cancelled() => return Ok(Cut::Stopped),
+                    story = self.hub.outside.script.look_again(&self.saved) => story,
+                };
                 folders.push(place, &commit).await?;
                 Yield::Pushed(commit)
             }
@@ -245,6 +268,14 @@ fn unknown(what: &str) -> Failure {
     }
 }
 
+/// Nobody reads this, since the step counts as stopped then.
+fn stopped() -> Failure {
+    Failure {
+        why: "it was stopped".into(),
+        again: true,
+    }
+}
+
 async fn let_agent(task: &Task) -> Outcome {
     let step = task.record.id;
     let place = task.place();
@@ -271,7 +302,7 @@ async fn let_agent(task: &Task) -> Outcome {
         () = task.stop.cancelled() => return unspent(StepEnd::Stopped),
         folder = task.hub.folder(&place) => folder,
     };
-    let (end, spent) = match task.run_agent(&place, conversation).await {
+    let (end, spent, story) = match task.run_agent(&place, conversation).await {
         Ok(run) => run,
         Err(failure) if task.stop.is_cancelled() => {
             drop(failure);
@@ -280,6 +311,8 @@ async fn let_agent(task: &Task) -> Outcome {
         Err(failure) => return unspent(failed(failure)),
     };
     let (told, notes) = task.result(&place, &end).await;
+    // Any other end can have come before it read the story.
+    let has_answered = matches!(told, StepEnd::Done(_) | StepEnd::GaveUp(_));
     let event = Event::Ended {
         step,
         end: told,
@@ -289,6 +322,7 @@ async fn let_agent(task: &Task) -> Outcome {
         event,
         price: Some((conversation.id, end.price_before_next())),
         run: Some(run_notes(step, &end)),
+        story: story.filter(|_| has_answered),
         weakened: None,
         notes,
     }
@@ -301,31 +335,36 @@ impl Task {
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<(AgentEnd, Spent), Failure> {
-        let end = self.run_once(place, conversation).await?;
+    ) -> Result<(AgentEnd, Spent, Option<ToldStory>), Failure> {
+        let (end, story) = self.run_once(place, conversation).await?;
         let spent = end.spent_since(self.price);
         if !end.is_conversation_lost || !conversation.is_started || self.stop.is_cancelled() {
-            return Ok((end, spent));
+            return Ok((end, spent, story));
         }
         // It has to begin anew, and that is no failed try.
         let new = Conversation {
             is_started: false,
             ..conversation
         };
-        let end = self.run_once(place, new).await?;
+        let (end, story) = self.run_once(place, new).await?;
         let again = end.spent_since(PriceBefore::New);
-        Ok((end, spent.plus(again)))
+        Ok((end, spent.plus(again), story))
     }
 
     async fn run_once(
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<AgentEnd, Failure> {
+    ) -> Result<(AgentEnd, Option<ToldStory>), Failure> {
         let outside = &self.hub.outside;
         let mut record = self.record.clone();
         record.before.conversation = Some(conversation);
-        let mut job = outside.script.job(&self.saved, &record).await?;
+        let assignment = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return Err(stopped()),
+            assignment = outside.script.job(&self.saved, &record) => assignment?,
+        };
+        let Assignment { mut job, story } = assignment;
         // These two are never a matter of words.
         job.conversation = conversation;
         job.rights = match record.step {
@@ -339,12 +378,12 @@ impl Task {
             .run(&id, &agent_place, job, self.stop.clone());
         let end = run.await;
         outside.folders.leave_place(&agent_place).await;
-        Ok(end)
+        Ok((end, story))
     }
 
     /// What the step has given, as Git and the answer show it. That the program
     /// ended says nothing about its work.
-    async fn result(&self, place: &WorkPlace, end: &AgentEnd) -> (StepEnd, Vec<(NoteKind, Note)>) {
+    async fn result(&self, place: &WorkPlace, end: &AgentEnd) -> (StepEnd, Notes) {
         let nothing = Vec::new();
         match &end.end {
             StepEnd::Done(_) => {}
