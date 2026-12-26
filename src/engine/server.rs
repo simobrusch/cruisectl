@@ -20,13 +20,15 @@ use self::rhythm::Asked;
 use super::Engine;
 use super::core::CALL_LIMIT;
 use super::lifecycle::BLOCKING_LIMIT;
+use super::sessions::running::LAST_KILL;
 use super::socket::Socket;
 
 /// How long clients have to take their last messages.
 const FAREWELL: Duration = Duration::from_secs(3);
-/// How long programs in terminals have to end, before they are killed. It fits
-/// into the time for the actions.
+/// How long programs in terminals have to end, before they are killed. With the
+/// last kill, it fits into the time for the actions.
 const SESSIONS_LIMIT: Duration = Duration::from_secs(10);
+const _: () = assert!(SESSIONS_LIMIT.as_secs() + LAST_KILL.as_secs() < CALL_LIMIT.as_secs());
 /// How long the last save may take. It runs at the same time, and one more look
 /// at a locked database has to fit in as well.
 const LAST_SAVE: Duration = Duration::from_millis(2_500);

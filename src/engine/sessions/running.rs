@@ -22,6 +22,8 @@ use crate::terminal::{Colors, Size};
 
 /// Between two snapshots because of what the sessions tell.
 const PAUSE: Duration = Duration::from_millis(200);
+/// How long the last kill may take, for what the end of all sessions has left.
+pub const LAST_KILL: Duration = Duration::from_secs(5);
 const NO_SANDBOX: &str = "An agent only starts in a sandbox. Please report this.";
 const USUAL_SHELL: &str = "/bin/sh";
 
@@ -255,8 +257,8 @@ impl Engine {
         is_new
     }
 
-    /// Ends all programs and waits for that, but no longer than this. From now on
-    /// none starts any more.
+    /// Ends all programs and waits for that, but no longer than this and
+    /// `LAST_KILL`. From now on none starts any more.
     pub async fn end_sessions(&self, limit: Duration) {
         let left = self.terminals().end_all(limit).await;
         for (_, processes) in &left {
@@ -269,6 +271,8 @@ impl Engine {
             .map(|(id, processes)| (*id, left_note(processes)));
         let notes: Vec<_> = notes.collect();
         self.change(|state| state.end_sessions(&notes));
+        self.terminals().give_up();
+        self.terminals().end_thread(LAST_KILL).await;
     }
 }
 

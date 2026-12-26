@@ -1,15 +1,18 @@
 //! What the engine keeps about its sessions, also after its end.
 
 use std::fs;
+use std::time::Duration;
 
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::support::{PATIENCE, SIZE, launch};
+use crate::ai::tests::fake::wait_until;
 use crate::domain::{Actor, How, LogEntry, Session, SessionState, Snapshot, StoryKey};
 use crate::engine::Engine;
 use crate::engine::sessions::begin::left_note;
 use crate::engine::sessions::running::NewSession;
+use crate::family::fake::{Started, process};
 use crate::ports::not_connected;
 use crate::pty::Leftover;
 use crate::store::{Program, Store};
@@ -248,4 +251,24 @@ fn the_name_of_what_is_left_cannot_control_anything() {
 
     let expected = "Could not end a b[31m (12). It may still run.";
     assert_eq!(left_note(&[one]), expected);
+}
+
+/// It ignores that its terminal is closed, and on a busy computer the search for its
+/// children takes too long.
+#[tokio::test]
+async fn no_program_outlives_the_engine_on_a_busy_computer() {
+    let world = World::new();
+    let engine = world.engine();
+    let hold = engine.terminals().hold_searches();
+    let script = "trap '' HUP; sleep 1000 & echo \"$$ $!\" >ids; wait";
+    let started = engine.start_session(world.agent(script)).await;
+    started.expect("starts");
+    let read = || fs::read_to_string(world.dir.path().join("ids")).unwrap_or_default();
+    wait_until(|| read().ends_with('\n')).await;
+    let all = Started(read().split_whitespace().map(process).collect());
+    let _release = hold();
+
+    engine.end_sessions(Duration::from_secs(2)).await;
+
+    wait_until(|| all.is_gone()).await;
 }
