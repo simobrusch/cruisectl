@@ -47,6 +47,10 @@ struct Draft {
     /// By the clock of GitHub, right before it was sent. `None` if nobody knew it.
     since: Option<Timestamp>,
     text: Text,
+    /// It surely never reached GitHub. The step still looks there first, so that it waits
+    /// until GitHub can be reached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_unsent: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -136,6 +140,11 @@ impl Kept {
     pub fn after(&self, answer: &Answered) -> Option<Note> {
         let part = match answer {
             Answered::Unclear => return None,
+            Answered::NotSent => {
+                let mut kept = self.clone();
+                kept.draft.as_mut()?.is_unsent = true;
+                return Some(kept.note());
+            }
             Answered::Done(_) => self.draft.as_ref()?.text.hash(),
             // It surely changed nothing.
             Answered::Failed(_) | Answered::Theirs(_) => self.part.clone(),
@@ -162,6 +171,7 @@ pub(super) async fn prepare(
         step: record.id,
         since: since.ok().flatten(),
         text,
+        is_unsent: false,
     });
     let kept = Kept { part, draft };
     let book = &hub.outside.book;
@@ -176,7 +186,7 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
     let (Some(draft), Some(pr)) = (&kept.draft, &saved.work.pr) else {
         return Ok(kept.part.clone());
     };
-    let Some(part) = draft.text.part() else {
+    let Some(part) = draft.text.part().filter(|_| !draft.is_unsent) else {
         return Ok(kept.part.clone());
     };
     let deed = LoopDeed::Describe {
@@ -184,11 +194,17 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
         part: part.into(),
         was: kept.part.clone(),
     };
-    // Without its time, a text for an open one could be any of its versions. But an opening is
-    // no version: as soon as there are two, somebody has changed what we opened.
-    let opened = matches!(draft.text, Text::Open { .. }).then_some(Timestamp::UNIX_EPOCH);
+    let since = match draft.text {
+        // Without its time, a text for an open one could be any of its versions. But an
+        // opening is no version: as soon as there are two, somebody has changed what we opened.
+        Text::Open { .. } => draft.since.or(Some(Timestamp::UNIX_EPOCH)),
+        // If our part from before is there, it is ours. With the time, any two changes of the
+        // description would look as if somebody had put it back.
+        Text::Describe { .. } if kept.part.0.is_some() => None,
+        Text::Describe { .. } => draft.since,
+    };
     let sent = Sent {
-        since: draft.since.or(opened),
+        since,
         earlier: saved.beside.earlier.clone(),
         ..Sent::default()
     };
@@ -200,26 +216,42 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
     })
 }
 
-/// What to look for after a step that writes a text, and since when. `None` if nothing was
-/// ever sent.
+/// A text whose step has ended without an answer.
+pub(super) struct Sought {
+    pub asked: Asked,
+    /// When it was sent, by the clock of GitHub.
+    pub since: Option<Timestamp>,
+    /// It surely never reached GitHub.
+    pub is_unsent: bool,
+}
+
+/// What to look for after a step that writes a text. `None` if there never was one.
 pub(super) async fn sought(
     hub: &Hub,
     saved: &SavedWork,
     record: &StepRecord,
-) -> Result<Option<(Asked, Option<Timestamp>)>, Failure> {
+) -> Result<Option<Sought>, Failure> {
     let kept = Kept::read(hub, saved).await?;
     if let Some(draft) = kept.draft_for(record)
         && let Some(deed) = draft.text.deed(&saved.work)
     {
         let me = me(saved)?;
-        return Ok(Some((Asked { me, deed }, draft.since)));
+        return Ok(Some(Sought {
+            asked: Asked { me, deed },
+            since: draft.since,
+            is_unsent: draft.is_unsent,
+        }));
     }
     if record.step != Step::Open {
         return Ok(None);
     }
     // The user can have opened one, or an engine that is gone.
     let since = began(hub, saved).await?;
-    Ok(Some((ask(hub, saved, record).await?, since)))
+    Ok(Some(Sought {
+        asked: ask(hub, saved, record).await?,
+        since,
+        is_unsent: false,
+    }))
 }
 
 /// A pull request that was closed before this belongs to something else.
@@ -247,7 +279,35 @@ mod tests {
                 part: text.into(),
                 was: PartHash(None),
             },
+            is_unsent: false,
         }
+    }
+
+    /// As it is read again after this answer.
+    fn after(kept: &Kept, answer: &Answered) -> Option<Kept> {
+        let notes = Loaded {
+            items: vec![kept.after(answer)?],
+            problems: Vec::new(),
+        };
+        Some(Kept::of(&notes))
+    }
+
+    /// Without the text, the step would look for nothing, and use up its tries while the
+    /// computer is offline.
+    #[test]
+    fn a_text_that_was_not_sent_stays_and_says_so() {
+        let before = part_hash("before");
+        let kept = Kept {
+            part: before.clone(),
+            draft: Some(draft("now")),
+        };
+
+        let after = after(&kept, &Answered::NotSent).expect("a note");
+
+        assert_eq!(after.part, before);
+        let draft = after.draft.expect("the text");
+        assert!(draft.is_unsent);
+        assert_eq!(draft.text.part(), Some("now"));
     }
 
     /// Or the next text would replace the one of a person, or never replace ours.
@@ -259,12 +319,7 @@ mod tests {
             draft: Some(draft("now")),
         };
         let after = |answer| {
-            let note = kept.after(&answer)?;
-            let notes = Loaded {
-                items: vec![note],
-                problems: Vec::new(),
-            };
-            let kept = Kept::of(&notes);
+            let kept = after(&kept, &answer)?;
             assert!(kept.draft.is_none());
             Some(kept.part)
         };

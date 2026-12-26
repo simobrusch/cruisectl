@@ -24,7 +24,9 @@ pub(super) enum Answered {
     /// A person changed what this would replace, so nothing was changed. The text is for the
     /// user, who doesn't have to do anything.
     Theirs(String),
-    /// It may have arrived, or the same may work in a moment. Only a look tells.
+    /// It surely changed nothing, and the same may work in a moment.
+    NotSent,
+    /// It may have arrived. Only a look tells.
     Unclear,
 }
 
@@ -107,13 +109,10 @@ pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortErr
     };
     match answer {
         Ok(made) => result_of(record.step, repo, made).map_or(Answered::Unclear, Answered::Done),
-        Err(
-            PortError::Offline
-            | PortError::Busy { .. }
-            | PortError::NotYet(_)
-            | PortError::NoAnswer(_)
-            | PortError::Other(_),
-        ) => Answered::Unclear,
+        Err(PortError::Offline | PortError::Busy { .. } | PortError::NotYet(_)) => {
+            Answered::NotSent
+        }
+        Err(PortError::NoAnswer(_) | PortError::Other(_)) => Answered::Unclear,
         Err(PortError::Theirs(why)) => Answered::Theirs(clean(&why)),
         // Another login is one of many reasons not to send it. The next look finds
         // that out, and asks.
@@ -209,11 +208,15 @@ mod tests {
         }
     }
 
-    /// Whether another try may help, or `None` if only a look can tell.
+    fn answered(error: PortError) -> Answered {
+        made(&record(Step::Describe), REPO, Err(error))
+    }
+
+    /// Whether another try may help, or `None` if it isn't a failure.
     fn fails(error: PortError) -> Option<bool> {
-        match made(&record(Step::Describe), REPO, Err(error)) {
+        match answered(error) {
             Answered::Failed(failure) => Some(failure.again),
-            Answered::Unclear => None,
+            Answered::Unclear | Answered::NotSent => None,
             Answered::Done(_) | Answered::Theirs(_) => panic!("an error is no success"),
         }
     }
@@ -244,12 +247,26 @@ mod tests {
         for error in [login, PortError::Refused(text())] {
             assert_eq!(fails(error.clone()), Some(false), "{error:?}");
         }
-        let theirs = made(
-            &record(Step::Describe),
-            REPO,
-            Err(PortError::Theirs(text())),
-        );
+        let theirs = answered(PortError::Theirs(text()));
         assert!(matches!(theirs, Answered::Theirs(why) if why == "It says no."));
+    }
+
+    /// Nobody has to look for what never went out.
+    #[test]
+    fn only_a_lost_answer_leaves_open_whether_it_arrived() {
+        let text = || "It says no.".to_string();
+        for error in [
+            PortError::Offline,
+            PortError::Busy { until: at(9) },
+            PortError::NotYet(text()),
+        ] {
+            let answer = answered(error.clone());
+            assert!(matches!(answer, Answered::NotSent), "{error:?}");
+        }
+        for error in [PortError::NoAnswer(text()), PortError::Other(text())] {
+            let answer = answered(error.clone());
+            assert!(matches!(answer, Answered::Unclear), "{error:?}");
+        }
     }
 
     /// The user has to hear it, since a change of somebody else can be gone.

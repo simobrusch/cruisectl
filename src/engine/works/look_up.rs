@@ -153,7 +153,11 @@ impl Look<'_> {
     /// The same for a text that was saved before it was sent.
     async fn at_the_text(&self) -> Found {
         match sought(self.hub, self.saved, self.record).await {
-            Ok(Some((asked, since))) => self.seek(&asked, since).await,
+            Ok(Some(text)) => match self.seek(&text.asked, text.since).await {
+                // Nobody can have undone what never went out.
+                Found::Done(Yield::Noted(_)) if text.is_unsent => Found::NotDone,
+                found => found,
+            },
             Ok(None) => Found::NotDone,
             Err(failure) => failed(&failure),
         }

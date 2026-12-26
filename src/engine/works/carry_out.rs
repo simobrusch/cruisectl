@@ -269,7 +269,7 @@ impl Task {
             Answered::Theirs(why) => Ending::Is(StepEnd::Done(Yield::Noted(why))),
             Answered::Done(result) => Ending::Is(StepEnd::Done(result)),
             Answered::Failed(failure) => Ending::Is(failed(failure)),
-            Answered::Unclear => Ending::Unclear,
+            Answered::NotSent | Answered::Unclear => Ending::Unclear,
         }
     }
 }

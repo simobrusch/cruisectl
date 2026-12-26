@@ -6,8 +6,8 @@ use super::*;
 const MINE: &str = "Mine now.";
 
 /// Stops the engine after an update has arrived and before anybody knows it, while `change`
-/// happens to the description.
-async fn after_a_lost_update(change: impl Fn(&mut FakePr)) -> (Stage, WorkId) {
+/// happens to the description. That also gets our part from before.
+async fn after_a_lost_update(change: impl Fn(&mut FakePr, Option<String>)) -> (Stage, WorkId) {
     let plan = Plan {
         has_editors: true,
         ..Plan::default()
@@ -21,7 +21,7 @@ async fn after_a_lost_update(change: impl Fn(&mut FakePr)) -> (Stage, WorkId) {
     }
     {
         let mut truth = stage.world.truth();
-        change(&mut truth.prs[0]);
+        change(&mut truth.prs[0], old);
         truth.prs[0].is_edited = true;
     }
     stage.restart().await;
@@ -32,7 +32,7 @@ async fn after_a_lost_update(change: impl Fn(&mut FakePr)) -> (Stage, WorkId) {
 #[tokio::test(start_paused = true)]
 async fn a_change_while_the_answer_is_lost_does_not_stop_the_work() {
     for mine in [Some(MINE.to_string()), None] {
-        let (stage, id) = after_a_lost_update(|pr| pr.part.clone_from(&mine)).await;
+        let (stage, id) = after_a_lost_update(|pr, _| pr.part.clone_from(&mine)).await;
         let began = Instant::now();
 
         stage.until_phase(id, Phase::Clean).await;
@@ -45,6 +45,49 @@ async fn a_change_while_the_answer_is_lost_does_not_stop_the_work() {
         );
         assert!(began.elapsed() < Duration::from_secs(20 * 60));
     }
+}
+
+/// Two boxes that somebody ticks look the same as our text and its end. The user hears of it,
+/// and the text after that is about everything anyway.
+#[tokio::test(start_paused = true)]
+async fn an_edit_far_from_our_part_does_not_make_it_stay_old() {
+    let (stage, id) = after_a_lost_update(|pr, old| pr.part = old).await;
+    let old = stage.world.truth().prs[0].part.clone();
+    assert!(old.is_some());
+
+    stage.until_phase(id, Phase::Clean).await;
+
+    let told = told(&stage, id);
+    assert!(
+        is_noted(&told[0], "somebody seems to have changed it"),
+        "{told:?}"
+    );
+    assert_eq!(told[1..], [Yield::Nothing]);
+    assert_ne!(stage.world.truth().prs[0].part, old);
+}
+
+/// Nobody can have undone what never went out.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_never_went_out_is_sent_whatever_others_have_changed() {
+    let plan = Plan {
+        has_editors: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::Describe).await;
+    let old = stage.world.truth().prs[0].part.clone();
+    stage.world.truth().plan.is_offline = true;
+    sleep(Duration::from_secs(10 * 60)).await;
+    assert!(stage.work(ids[0]).hold.is_none(), "it only waits");
+    stage.world.truth().prs[0].is_edited = true;
+    stage.restart().await;
+    stage.world.truth().plan.is_offline = false;
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    let told = told(&stage, ids[0]);
+    assert_eq!(told, [Yield::Nothing, Yield::Nothing]);
+    assert_ne!(stage.world.truth().prs[0].part, old);
 }
 
 /// Opening one isn't a change, so a single one can have taken our part out.
