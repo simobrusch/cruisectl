@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::domain::StoryKey;
 use crate::ui::hits::Target;
 use crate::ui::text::clean;
 
@@ -49,6 +50,8 @@ struct Message {
     offer: Option<Target>,
     /// The name of the program in the text, without its number.
     name: Option<String>,
+    /// The story that an agent could start for now.
+    agent_for: Option<StoryKey>,
 }
 
 /// The message to draw.
@@ -63,6 +66,7 @@ pub(super) struct Shown<'a> {
     pub is_ours: bool,
     /// The name of the program in the text, which can be shorter.
     pub name: Option<&'a str>,
+    pub agent_for: Option<&'a StoryKey>,
 }
 
 impl Programs {
@@ -78,10 +82,21 @@ impl Messages {
 
     pub fn inform_with(&mut self, text: &str, offer: Option<Target>) {
         let text = clean(text);
-        let name = None;
-        let message = Message { text, offer, name };
+        let message = Message {
+            text,
+            offer,
+            agent_for: None,
+            name: None,
+        };
         self.news = Some(message).filter(|message| !message.text.is_empty());
         self.news_seen.set(false);
+    }
+
+    /// Also offers an agent for this story, as long as the news is there.
+    pub fn offer_agent(&mut self, story: StoryKey) {
+        if let Some(news) = &mut self.news {
+            news.agent_for = Some(story);
+        }
     }
 
     /// Something that a program says. `name` is what the text calls it.
@@ -123,6 +138,7 @@ impl Messages {
             self.programs.shown = Some(Message {
                 text: note.text,
                 offer: None,
+                agent_for: None,
                 name: Some(note.name),
             });
             self.programs.must_be_seen = note.must_be_seen;
@@ -166,6 +182,7 @@ impl Messages {
                 text,
                 offer,
                 name: None,
+                agent_for: None,
             });
         }
     }
@@ -193,22 +210,24 @@ impl Messages {
                 failed: true,
                 more: self.failures.len() - 1,
                 offer: offer.as_ref(),
+                agent_for: None,
                 is_ours: true,
                 name: None,
             });
         }
-        let (Message { text, offer, name }, seen) = match (&self.news, &self.programs.shown) {
+        let (message, seen) = match (&self.news, &self.programs.shown) {
             (Some(news), _) => (news, &self.news_seen),
             (None, program) => (program.as_ref()?, &self.programs.seen),
         };
         seen.set(true);
         Some(Shown {
-            text,
+            text: &message.text,
             failed: false,
             more: 0,
-            offer: offer.as_ref(),
+            offer: message.offer.as_ref(),
+            agent_for: message.agent_for.as_ref(),
             is_ours: self.news.is_some(),
-            name: name.as_deref(),
+            name: message.name.as_deref(),
         })
     }
 }

@@ -36,6 +36,7 @@ struct Message {
     style: Style,
     /// What a click on it does.
     offer: Option<Target>,
+    offers_agent: bool,
     /// Whether it takes more rows if one is too short for it.
     may_grow: bool,
     /// A name in the text that gives way if one row is too short.
@@ -47,9 +48,10 @@ struct Bottom {
     /// Always at least one.
     rows: Vec<String>,
     style: Style,
+    /// What a click on the text does.
     offer: Option<Target>,
-    /// Behind the message, instead of a click on it.
-    undo: Vec<Span<'static>>,
+    /// Behind the text, each with what a click on it does.
+    offers: Vec<(Vec<Span<'static>>, Option<Target>)>,
     /// The keys so far, on the right.
     pending: String,
 }
@@ -61,9 +63,23 @@ impl Message {
             more: 0,
             style,
             offer: None,
+            offers_agent: false,
             may_grow: true,
             name: None,
         }
+    }
+}
+
+fn taken(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
+/// Behind something else.
+fn with_gap(spans: &[Span]) -> usize {
+    if spans.is_empty() {
+        0
+    } else {
+        taken(spans) + GAP.len()
     }
 }
 
@@ -284,7 +300,7 @@ impl App {
             rows,
             style,
             offer,
-            undo,
+            offers,
             pending,
         } = bottom;
         if rows.len() > 1 {
@@ -294,25 +310,25 @@ impl App {
             self.hits.add(whole, Target::Nothing);
         }
         for (text, row) in rows.iter().zip(area.rows()) {
-            let offer = offer.clone().filter(|_| undo.is_empty());
-            self.hits.add_row(row, [(width(text), offer)]);
+            self.hits.add_row(row, [(width(text), offer.clone())]);
             frame.render_widget(Span::styled(text.as_str(), style), row);
         }
         let Some(last) = area.rows().next_back() else {
             return;
         };
-        if !undo.is_empty() {
-            let text = rows.last().map_or(0, |text| width(text));
-            let before = if text == 0 { 0 } else { text + GAP.len() };
-            let taken = undo.iter().map(Span::width).sum();
-            self.hits.add_row(last, [(before, None), (taken, offer)]);
-            let from = u16::try_from(before).unwrap_or(u16::MAX);
+        let mut used = rows.last().map_or(0, |text| width(text));
+        for (spans, target) in offers {
+            used += if used == 0 { 0 } else { GAP.len() };
+            let taken = taken(&spans);
+            self.hits.add_row(last, [(used, None), (taken, target)]);
+            let from = u16::try_from(used).unwrap_or(u16::MAX);
             let place = Rect {
                 x: last.x.saturating_add(from),
                 width: last.width.saturating_sub(from),
                 ..last
             };
-            frame.render_widget(Line::from(undo), place);
+            frame.render_widget(Line::from(spans), place);
+            used += taken;
         }
         let pending = Line::styled(pending, self.theme.key());
         frame.render_widget(pending.right_aligned(), last);
@@ -331,7 +347,7 @@ impl App {
                 rows: vec![String::new()],
                 style: Style::new(),
                 offer: None,
-                undo: Vec::new(),
+                offers: Vec::new(),
                 pending,
             };
         };
@@ -346,24 +362,38 @@ impl App {
         };
         let most = if message.may_grow { most } else { 1 };
         let wanted = width(&text) + width(&more);
-        let (mut undo, mut left) = (Vec::new(), room);
-        if let Some(Target::Undo(offer)) = &message.offer {
-            let beside = |columns| {
-                let undo = self.draw_undo(offer, columns);
-                let taken: usize = undo.iter().map(Span::width).sum();
-                (undo, room.saturating_sub(GAP.len() + taken))
-            };
-            (undo, left) = beside(room.saturating_sub(wanted + GAP.len()).max(room / 2));
-            if most > 1 && wanted > left {
-                // It has a row for itself then, if it needs that.
-                (undo, left) = beside(room);
-            }
+        let agent = if message.offers_agent {
+            self.draw_agent_offer()
+        } else {
+            Vec::new()
+        };
+        let beside = with_gap(&agent);
+        let undo = |columns| match &message.offer {
+            Some(Target::Undo(undo)) => self.draw_undo(undo, columns),
+            _ => Vec::new(),
+        };
+        // Beside an agent the text says the same, so that counts more.
+        let least = (room / 2).saturating_sub(taken(&agent));
+        let mut undone = undo(room.saturating_sub(wanted + GAP.len() + beside).max(least));
+        let mut left = room.saturating_sub(beside + with_gap(&undone));
+        if most > 1 && wanted > left {
+            // The offers have a row for themselves then, if they need that.
+            undone = undo(room.saturating_sub(beside));
+            left = room.saturating_sub(beside + with_gap(&undone));
         }
+        let (of_text, of_undo) = if undone.is_empty() {
+            (message.offer, None)
+        } else {
+            (None, message.offer)
+        };
+        let agent = (agent, Some(Target::Cmd(Cmd::StartAgent)));
+        let mut offers = vec![agent, (undone, of_undo)];
+        offers.retain(|(spans, _)| !spans.is_empty());
         Bottom {
             rows: in_rows(&text, &more, columns, left, most),
             style: message.style,
-            offer: message.offer,
-            undo,
+            offer: of_text,
+            offers,
             pending,
         }
     }
@@ -400,19 +430,22 @@ impl App {
                     .offer
                     .filter(|offer| self.still_offers(offer))
                     .cloned(),
+                offers_agent: shown
+                    .agent_for
+                    .is_some_and(|story| self.can_start_agent(story)),
                 may_grow: shown.is_ours,
                 name: shown.name.map(Into::into),
                 ..Message::new(shown.text.into(), style)
             });
         }
+        let first = if self.is_typing() {
+            "Esc and then "
+        } else {
+            ""
+        };
         let engine = match self.engine {
             Engine::Stopped => {
                 let key = self.restart_key();
-                let first = if self.is_typing() {
-                    "Esc and then "
-                } else {
-                    ""
-                };
                 let text = format!("The engine stopped. Press {first}{key} to restart it.");
                 Some(Message::new(text, self.theme.danger()))
             }
@@ -420,6 +453,7 @@ impl App {
                 let text = "Waiting for the engine...".into();
                 Some(Message::new(text, self.theme.active()))
             }
+            Engine::Late => Some(Message::new(self.late(first), self.theme.danger())),
             // The question about it says the same.
             Engine::OtherVersion if self.dialogs.is_empty() => {
                 Some(Message::new(self.other_version(), self.theme.danger()))
@@ -442,6 +476,17 @@ impl App {
 
     fn has_panes_in_view(&self) -> bool {
         self.panes.is_shown && self.help.is_none()
+    }
+
+    /// Looks as the offer to undo beside it.
+    fn draw_agent_offer(&self) -> Vec<Span<'static>> {
+        let Some(key) = self.keys_for(Cmd::StartAgent) else {
+            return Vec::new();
+        };
+        vec![
+            Span::styled(key + " ", self.theme.key()),
+            Span::raw("Start an agent"),
+        ]
     }
 
     /// The engine may know of a newer change by now, or that this one is gone.

@@ -104,6 +104,12 @@ impl WorkFolders {
         }
     }
 
+    /// The Git folder of the last agent there, if there is one. The user may move it away to
+    /// begin without it, as [`WorkFolders::put_agent_aside`] does it.
+    pub fn agent_folder(&self, folder: &WorkFolder) -> PathBuf {
+        self.agent_of(&folder.branch)
+    }
+
     /// Where the Git folder of the agent for this branch is, if there is one.
     pub(super) fn agent_of(&self, branch: &str) -> PathBuf {
         self.place("agents").join(name_of(branch))
@@ -124,6 +130,7 @@ impl WorkFolders {
         if put_away.exists() && !git.exists() {
             rename(&put_away, &git).await?;
         }
+        self.leave_unattended(folder).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
         recover(&own, folder).await?;
         guard(folder, &own, false).await?;

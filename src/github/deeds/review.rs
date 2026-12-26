@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::now::{self, Answer, Count, WithPr, gone, latest, read_before, unclear, whole};
 use crate::domain::{
-    Deed, Effort, Hunk, LineRemark, Made, PrId, ReviewKind, Sha, Side, in_quotes, is_copilot,
+    Deed, Hunk, LineRemark, Made, PrId, ReviewKind, Sha, Side, in_quotes, is_copilot,
 };
 use crate::github::error::Failed;
 use crate::github::found::Found as Read;
@@ -43,20 +43,6 @@ const LAST_REVIEWS: &str = "query LastReviews($owner: String!, $name: String!, $
     }
   }
 }";
-const LAST_WISHES: &str = "query LastWishes($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) {
-        nodes { ...on ReviewRequestedEvent {
-          createdAt
-          actor { ...on User { databaseId } }
-          requestedReviewer { ...on Bot { login } }
-        } }
-      }
-    }
-  }
-}";
-
 /// A changed file, with its real name.
 #[derive(Deserialize)]
 struct File {
@@ -105,36 +91,6 @@ struct Team {
     slug: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Wishes {
-    timeline_items: Nodes,
-}
-
-#[derive(Deserialize)]
-struct Nodes {
-    nodes: Vec<Option<Event>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Event {
-    created_at: Option<Timestamp>,
-    actor: Option<Actor>,
-    requested_reviewer: Option<Bot>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Actor {
-    database_id: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Bot {
-    login: Option<String>,
-}
-
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     match deed {
         Deed::Review {
@@ -146,18 +102,6 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         } => review(hands, pr, head, *verdict, (body, lines)).await,
         Deed::SetDraft { pr, head, draft } => set_draft(hands, pr, head, *draft).await,
         Deed::AskReviewers { pr, head, people } => ask(hands, pr, head, people).await,
-        Deed::AskCopilot { pr, head, effort } => {
-            read_before(hands, pr, head).await?;
-            let latest = latest();
-            let effort = match effort {
-                Effort::Lite => "lite",
-                Effort::Balanced => "balanced",
-                Effort::Max => "max",
-            };
-            let body = json!({"review_effort": effort});
-            post(hands, pr, "copilot-code-review", &body, latest).await?;
-            Ok(Made::Done)
-        }
         _ => Err(not_ours()),
     }
 }
@@ -202,7 +146,6 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
                 _ => Found::Unclear,
             })
         }
-        Deed::AskCopilot { pr, .. } => find_wish(on, pr, sent.since).await,
         _ => Err(not_ours()),
     }
 }
@@ -424,31 +367,8 @@ fn same(one: &str, other: &str) -> bool {
     plain(one) == plain(other)
 }
 
-/// A review by Copilot costs money. What isn't found may still be on its way, so only
-/// the user can say that it isn't.
-async fn find_wish(on: &Reader, pr: &PrId, since: Option<Timestamp>) -> Result<Found, Failed> {
-    let Some(since) = whole_seconds(since) else {
-        return Ok(Found::Unclear);
-    };
-    let wishes = about::<Wishes>(on, pr, LAST_WISHES).await?;
-    let is_mine = |event: &Event| {
-        let by = event.actor.as_ref().and_then(|by| by.database_id);
-        let whom = event.requested_reviewer.as_ref();
-        let whom = whom.and_then(|whom| whom.login.as_ref());
-        by.is_some_and(|by| by.to_string() == on.me().id)
-            && whom.is_some_and(|whom| whom.to_lowercase().starts_with("copilot"))
-            && event.created_at.is_some_and(|at| at >= since)
-    };
-    let is_there = wishes.timeline_items.nodes.iter().flatten().any(is_mine);
-    Ok(if is_there {
-        Found::Made(Made::Done)
-    } else {
-        Found::Unclear
-    })
-}
-
 /// What GitHub says about the pull request to this question.
-async fn about<T>(on: &Reader, pr: &PrId, question: &'static str) -> Result<T, Failed>
+pub(super) async fn about<T>(on: &Reader, pr: &PrId, question: &'static str) -> Result<T, Failed>
 where
     T: serde::de::DeserializeOwned + Send + 'static,
 {
@@ -460,7 +380,7 @@ where
 }
 
 /// GitHub names no parts of a second.
-fn whole_seconds(since: Option<Timestamp>) -> Option<Timestamp> {
+pub(super) fn whole_seconds(since: Option<Timestamp>) -> Option<Timestamp> {
     since.and_then(|since| Timestamp::from_second(since.as_second()).ok())
 }
 

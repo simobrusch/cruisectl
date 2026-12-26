@@ -113,6 +113,28 @@ fn a_column_holds_stories_of_all_its_statuses() {
 }
 
 #[test]
+fn work_is_in_the_column_with_the_usual_name_or_after_the_first_one() {
+    let work = |columns: &[(&str, &[&str])]| {
+        let columns = columns.iter().map(|(name, all)| column(name, all));
+        board(columns.collect(), "To Do").0.column_of_work()
+    };
+    let todo: (&str, &[&str]) = ("Open", &["To Do"]);
+    let ready: (&str, &[&str]) = ("Ready", &["Ready"]);
+    let done: (&str, &[&str]) = ("Closed", &["Done"]);
+
+    assert_eq!(
+        work(&[todo, ready, ("In Progress ", &["A"]), done]),
+        Some(2)
+    );
+    assert_eq!(work(&[todo, ready, ("in Arbeit", &["A"]), done]), Some(2));
+    // No story can get into a column without a status.
+    assert_eq!(work(&[todo, ready, ("Doing", &[]), done]), Some(1));
+    assert_eq!(work(&[todo, ("Later", &[]), ready, done]), Some(2));
+    assert_eq!(work(&[todo, done]), None);
+    assert_eq!(work(&[todo]), None);
+}
+
+#[test]
 fn done_is_the_last_column_with_a_status() {
     let columns = vec![
         column("Archive", &[]),

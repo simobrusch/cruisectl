@@ -10,9 +10,12 @@ const CLAUDE: &str = "agents = [\"claude\"]";
 const COPILOT: &str = "agents = [\"copilot\"]";
 const BOTH: &str = "agents = [\"copilot\", \"claude\"]";
 
-/// Which agent gets a work in `shop/pay` if these folders have it. The one called
-/// `gone` is missing.
-fn agent(folders: &[(&str, &str)], wanted: Option<&str>) -> Result<String, String> {
+/// Does this with settings where these folders have `shop/pay`. The one called `gone` is
+/// missing.
+fn with<T>(
+    folders: &[(&str, &str)],
+    ask: impl FnOnce(&Config) -> Result<T, String>,
+) -> Result<T, String> {
     let home = TempDir::new().expect("temp dir");
     for name in ["pay", "again"] {
         fs::create_dir(home.path().join(name)).expect("create");
@@ -23,8 +26,23 @@ fn agent(folders: &[(&str, &str)], wanted: Option<&str>) -> Result<String, Strin
     let text: String = repos.collect();
     let config = Config::parse(&text, Some(home.path())).expect("should load");
     let real = home.path().canonicalize().expect("a folder");
-    let agent = agent_of(&config, repo_of(&config, "Shop/Pay")?, wanted);
-    agent.map_err(|why| why.replace(&*real.to_string_lossy(), "~"))
+    ask(&config).map_err(|why| why.replace(&*real.to_string_lossy(), "~"))
+}
+
+fn agent(folders: &[(&str, &str)], wanted: Option<&str>) -> Result<String, String> {
+    with(folders, |config| {
+        agent_of(config, repo_of(config, "Shop/Pay")?, wanted)
+    })
+}
+
+fn model(folders: &[(&str, &str)]) -> Result<Option<String>, String> {
+    model_for("claude", folders)
+}
+
+fn model_for(agent: &str, folders: &[(&str, &str)]) -> Result<Option<String>, String> {
+    with(folders, |config| {
+        model_of(config, repo_of(config, "Shop/Pay")?, agent)
+    })
 }
 
 /// Not the one that comes first in the settings.
@@ -67,5 +85,76 @@ fn folders_of_a_repo_that_name_different_agents_leave_it_to_the_user() {
     let refusal = "Your settings name several agents for shop/pay. Name the same \"agent\" in \
         all folders of it.";
     assert_eq!(agent(&two, None), Err(refusal.into()));
-    assert_eq!(agent(&two, Some("copilot")), Ok("copilot".into()));
+    assert_eq!(agent(&two, Some("claude")), Ok("claude".into()));
+}
+
+#[test]
+fn only_claude_code_and_opencode_can_work_by_themselves() {
+    let opencode = "agents = [\"opencode: openai/gpt-5\"]";
+    assert_eq!(agent(&[("pay", opencode)], None), Ok("opencode".into()));
+
+    let refusal = "copilot can't work on a story by itself yet, only claude or opencode can.";
+    for wanted in [None, Some("copilot")] {
+        let result = agent(&[("pay", COPILOT)], wanted);
+        assert_eq!(result, Err(refusal.into()));
+    }
+    let named = format!("{BOTH}\nagent = \"copilot\"");
+    assert_eq!(agent(&[("pay", &named)], None), Err(refusal.into()));
+}
+
+/// A step has one model, and every folder has to allow it.
+#[test]
+fn the_model_is_the_one_that_all_folders_allow() {
+    let (opus, sonnet) = (
+        "agents = [\"claude: opus\"]",
+        "agents = [\"claude: sonnet\"]",
+    );
+    let start = "agents = [\"claude: op*\"]";
+    let both = "agents = [\"claude: opus\", \"claude: sonnet\"]";
+    let any = "agents = [\"claude: opus\", \"claude\"]";
+
+    assert_eq!(model(&[("pay", CLAUDE), ("gone", any)]), Ok(None));
+    for other in [CLAUDE, opus, start, both] {
+        for folders in [
+            [("pay", opus), ("gone", other)],
+            [("pay", other), ("again", opus)],
+        ] {
+            assert_eq!(model(&folders), Ok(Some("opus".into())), "{other}");
+        }
+    }
+
+    let refusal = "Your settings name no single model of claude for shop/pay. Name the same one \
+        in all folders of it, like agents = [\"claude: opus\"].";
+    for folders in [
+        &[("pay", opus), ("again", sonnet)][..],
+        &[("pay", start), ("again", CLAUDE)],
+        &[("pay", both)],
+    ] {
+        assert_eq!(model(folders), Err(refusal.into()), "{folders:?}");
+    }
+}
+
+/// It has no usual one, so a step would fail without it.
+#[test]
+fn opencode_needs_a_model_in_the_settings() {
+    let full = "agents = [\"opencode: openai/gpt-5\"]";
+    let any = "agents = [\"opencode\"]";
+    let both = "agents = [\"opencode\", \"opencode: openai/gpt-5\"]";
+    let pattern = "agents = [\"opencode: openai/*\"]";
+    for folders in [
+        &[("pay", full)][..],
+        &[("pay", any), ("gone", full)],
+        &[("pay", both), ("again", any)],
+        &[("pay", pattern), ("again", full)],
+    ] {
+        let model = model_for("opencode", folders);
+        assert_eq!(model, Ok(Some("openai/gpt-5".into())), "{folders:?}");
+    }
+
+    let refusal = "Your settings name no single model of opencode for shop/pay. Name the same \
+        one in all folders of it, like agents = [\"opencode: anthropic/claude-sonnet-5\"].";
+    for settings in [any, pattern] {
+        let model = model_for("opencode", &[("pay", settings)]);
+        assert_eq!(model, Err(refusal.into()), "{settings}");
+    }
 }

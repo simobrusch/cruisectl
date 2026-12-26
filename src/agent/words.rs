@@ -29,11 +29,11 @@ impl Words {
     /// Adds a paragraph and returns what can be shown of it.
     pub fn add(&mut self, text: &str) -> String {
         let text = text.trim();
-        let kept = start(text, MOST_WORDS);
+        let kept = start_of(text, MOST_WORDS);
         let shown = clean_lines(kept);
         let gap = if self.text.is_empty() { "" } else { "\n\n" };
         let room = MOST_WORDS.saturating_sub(self.text.len() + gap.len());
-        let fitting = start(&shown, room);
+        let fitting = start_of(&shown, room);
         if !fitting.is_empty() {
             self.text.push_str(gap);
             self.text.push_str(fitting);
@@ -58,7 +58,7 @@ impl Words {
 
 /// A name in one line.
 pub(super) fn name(text: &str) -> String {
-    let kept = start(text, MOST_NAME);
+    let kept = start_of(text, MOST_NAME);
     let end = if kept.len() < text.len() { "…" } else { "" };
     format!("{}{end}", clean(kept).trim())
 }
@@ -66,7 +66,7 @@ pub(super) fn name(text: &str) -> String {
 /// Only what belongs into a name of a program, a tool or a version.
 pub(super) fn identifier(text: &str, most: usize) -> String {
     let is_allowed = |c: &char| c.is_ascii_alphanumeric() || "_-.:".contains(*c);
-    start(text, most).chars().filter(is_allowed).collect()
+    start_of(text, most).chars().filter(is_allowed).collect()
 }
 
 /// All texts of an answer, safe to show.
@@ -81,8 +81,8 @@ pub(super) fn readable(text: &str) -> String {
     parts.collect::<Vec<_>>().join("\t")
 }
 
-/// As much of the start as fits.
-fn start(text: &str, most: usize) -> &str {
+/// As much of the start as fits, in bytes.
+pub(crate) fn start_of(text: &str, most: usize) -> &str {
     let mut end = text.len().min(most);
     while !text.is_char_boundary(end) {
         end -= 1;

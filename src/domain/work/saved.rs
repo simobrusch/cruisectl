@@ -32,6 +32,17 @@ struct Reader {
 /// that are known.
 const LOST_ORDERS: u64 = 1_000;
 
+/// The parts that tell what is only here, or whether a step may still make more.
+const TELL_WHAT_IS_LEFT: [&str; 7] = [
+    "step",
+    "head",
+    "pushed",
+    "open",
+    "carried_out",
+    "files",
+    "has_lost",
+];
+
 impl Reader {
     /// A field that nothing can stand for.
     fn field<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
@@ -108,9 +119,15 @@ impl Reader {
             wait: self.or("wait", None),
             waited: self.list_or_none("waited"),
             counts: self.or("counts", Counts::used_up()),
+            has_lost: self.or("has_lost", false),
         };
         let work = with_order_count(with_files(work));
         let unreadable = self.unreadable.into_inner();
+        let tells = |name: &String| TELL_WHAT_IS_LEFT.contains(&name.as_str());
+        let work = Work {
+            has_lost: work.has_lost || unreadable.iter().any(tells),
+            ..work
+        };
         let is_named = |name: &String| ["story", "repo", "branch"].contains(&name.as_str());
         let is_missing = !work.has_place() && !unreadable.iter().any(is_named);
         let place = is_missing.then(|| "story, repo or branch".into());

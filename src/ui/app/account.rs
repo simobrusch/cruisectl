@@ -20,6 +20,7 @@ impl App {
         for sent in &mut self.sent {
             sent.forget_account();
         }
+        self.close_agent_form();
         self.dialogs.retain(|dialog| !dialog.is_about_story());
         self.offers.retain(|offer| !offer.is_about_story());
         self.way.clear();

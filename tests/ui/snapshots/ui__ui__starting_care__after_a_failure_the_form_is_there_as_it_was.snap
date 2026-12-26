@@ -1,0 +1,27 @@
+---
+source: tests/ui/starting_care.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ┌ Start an agent for PAY-155 ────────────────────────────────────────────────┐
+ │  Repo     ← shop/billing-api (1 of 2) →                                    │
+ │  Agent    Claude Code                                                      │
+ │  Story    ← goes from To Do to In Progress →                               │
+ │  Branch   feat/PAY-155-cache-customer-lookup                               │
+ │                                                                            │
+ │ ▌You tell the agent (rows 1 to 1 of 2):                                    │
+ │  Work on the story. Read only the tests.                                   │
+ │  It also gets this (rows 1 to 1 of 30):                                    │
+ │  Line 1 of the story                                                       │
+ │ There is no login for agents yet. Run this in a terminal, then start the   │
+ │ agent again:                                                               │
+ │ cd                                                                         │
+ │ '/home/alex/.local/share/cruisectl/profiles/default/agent-homes/claude/sig │
+ │ n-in' &&                                                                   │
+ │ CLAUDE_CONFIG_DIR='/home/alex/.local/share/cruisectl/profiles/default/agen │
+ │ t-homes/claude/sign-in' claude auth login                                  │
+ │ Ctrl+s Start   Ctrl+y Copy command   Tab Next   Ctrl+e Editor   Esc Cancel │
+ └────────────────────────────────────────────────────────────────────────────┘
