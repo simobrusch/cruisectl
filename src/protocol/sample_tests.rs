@@ -1,5 +1,7 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "agent_sample_tests.rs"]
+mod agent;
 #[path = "post_sample_tests.rs"]
 mod post;
 #[path = "sprint_sample_tests.rs"]
@@ -671,6 +673,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!([Service::Jira, Service::Github].map(ToEngine::LoggedOut)),
             json!(terminal::to_engine()),
             json!(post::to_engine()),
+            json!(agent::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
@@ -684,6 +687,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
             json!(post::to_ui()),
             json!(sprint::to_ui()),
+            json!(agent::to_ui()),
         ],
     });
 

@@ -47,7 +47,7 @@ impl AiConfig {
         let lists: Vec<_> = lists.filter(|agents| !agents.is_empty()).collect();
         let is_allowed = |program: &AgentEntry| {
             let mut lists = lists.iter();
-            lists.all(|agents| agents.iter().any(|agent| allows(agent, program)))
+            lists.all(|agents| agents.iter().any(|agent| agent.allows(program)))
         };
         programs.into_iter().filter(is_allowed).collect()
     }
@@ -71,14 +71,16 @@ impl AiConfig {
     }
 }
 
-/// Whether this agent, perhaps with a pattern such as `ollama/*` for its models,
-/// stands for this program and its model.
-fn allows(agent: &AgentEntry, program: &AgentEntry) -> bool {
-    let is_model = |pattern: &String| {
-        program.model.as_ref().is_some_and(|model| {
-            let start = pattern.strip_suffix('*');
-            start.map_or(model == pattern, |start| model.starts_with(start))
-        })
-    };
-    agent.name == program.name && agent.model.as_ref().is_none_or(is_model)
+impl AgentEntry {
+    /// Whether this agent, perhaps with a pattern such as `ollama/*` for its models,
+    /// stands for this program and its model.
+    pub fn allows(&self, program: &Self) -> bool {
+        let is_model = |pattern: &String| {
+            program.model.as_ref().is_some_and(|model| {
+                let start = pattern.strip_suffix('*');
+                start.map_or(model == pattern, |start| model.starts_with(start))
+            })
+        };
+        self.name == program.name && self.model.as_ref().is_none_or(is_model)
+    }
 }

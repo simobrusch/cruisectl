@@ -170,15 +170,21 @@ impl Engine {
     }
 
     /// With these variables of the user.
-    pub(super) async fn start_shell_with(
+    pub(in crate::engine) async fn start_shell_with(
         &self,
         env: Vec<(String, String)>,
         folder: PathBuf,
         size: Size,
         colors: Colors,
     ) -> Result<Uuid, String> {
-        let real = spawn_blocking(move || real_folder(&folder)).await;
-        let folder = real.map_err(|_| CRASHED.to_string())??;
+        let root = self.work_root();
+        let real = spawn_blocking(move || {
+            let folder = real_folder(&folder)?;
+            let is_near = root.is_some_and(|root| is_near_work_folders(&folder, &root));
+            Ok::<_, String>((folder, is_near))
+        });
+        let (folder, is_near) = real.await.map_err(|_| CRASHED.to_string())??;
+        let had_agent = self.lock().own.has_agent_in(&folder);
         let is_set = |(name, value): &&(String, String)| name == "SHELL" && !value.is_empty();
         let shell = env.iter().find(is_set).map(|(_, value)| value.as_str());
         let launch = Launch {
@@ -186,7 +192,7 @@ impl Engine {
             args: Vec::new(),
             size: pty_size(size),
             limits: Limits::CleanUpOnly {
-                in_work_folder: self.lock().own.has_agent_in(&folder),
+                in_work_folder: is_near || had_agent,
             },
             folder,
             env,
@@ -275,6 +281,14 @@ fn environment() -> Vec<(String, String)> {
         Some((name.into_string().ok()?, value.into_string().ok()?))
     };
     std::env::vars_os().filter_map(texts).collect()
+}
+
+/// Whether agents have work folders inside, around or at this folder. What an agent left
+/// there stays, however long ago its session was. All are below `root`.
+fn is_near_work_folders(folder: &Path, root: &Path) -> bool {
+    // Without a look into it, there could be some.
+    let has_some = || root.read_dir().map_or(true, |mut all| all.next().is_some());
+    folder.starts_with(root) || root.starts_with(folder) && root.exists() && has_some()
 }
 
 /// The full path without links, or a text for the user.

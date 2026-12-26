@@ -16,6 +16,8 @@ impl Turn<'_> {
             _ if !work.has_place() && !matches!(wish, Wish::Pause | Wish::Drop) => Next::rest(work),
             Wish::Pause => self.pause(work),
             Wish::Go => self.go_on(work),
+            Wish::GoAs { seen, .. } if work.may_change_login(*seen) => self.go_on(work),
+            Wish::GoAs { .. } => Next::rest(work),
             Wish::TakeOver => self.take_over(work),
             Wish::HandBack(tree) => self.take_back(work, tree),
             Wish::Accept(ids) => self.accept(work, ids),
@@ -173,7 +175,10 @@ impl Turn<'_> {
                 let reruns = others.copied().collect();
                 self.resume(Work { reruns, ..work })
             }
-            Need::TestsRed => self.repair(work),
+            // The user may have allowed or installed what they lack. An agent would get the
+            // old result, for money.
+            Need::TestsRed => self.go_to(work, Step::Test),
+            Need::GaveUp(_) if work.counts.is_red => self.go_to(work, Step::Test),
             Need::NotFinished { .. } => self.finish_the_rest(work),
             // The points may be old by now, so GitHub is read again first.
             Need::RoundsUsed(_) => self.check(new_rounds(work)),

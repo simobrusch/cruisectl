@@ -91,6 +91,7 @@ fn full() -> Work {
             steps: 9,
             failed: 1,
             red: 1,
+            is_red: false,
             merges: 1,
             reviews: 1,
             is_merged: true,
@@ -105,6 +106,7 @@ fn beside() -> Beside {
         account: Some(account()),
         agent: Some("claude".into()),
         me: Some("a1".into()),
+        earlier: Vec::new(),
         prices: vec![
             (Uuid::from_u128(77), PriceBefore::Known(5)),
             (Uuid::from_u128(78), PriceBefore::Unknown),
@@ -115,7 +117,16 @@ fn beside() -> Beside {
             since: Some(at(5)),
         }),
         last_run: Some(run_notes()),
+        told: None,
         weakened: None,
+    }
+}
+
+fn told() -> ToldStory {
+    ToldStory {
+        title: "Pay by card".into(),
+        print: StoryPrint::of(&stories()[0], &details()),
+        changed: Some(at(6)),
     }
 }
 
@@ -211,8 +222,21 @@ pub fn saved_works() -> Vec<SavedWork> {
             ..Beside::default()
         },
     };
+    let read = SavedWork {
+        work: Work {
+            counts: Counts {
+                is_red: true,
+                ..Counts::default()
+            },
+            ..queued(37)
+        },
+        beside: Beside {
+            told: Some(told()),
+            ..beside()
+        },
+    };
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks]).collect()
+    works.chain([with_checks, read]).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -412,15 +436,24 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let mut saved = saved_works().remove(0);
+    let mut saved = saved_works().pop().expect("a work");
     saved.beside.weakened = Some(weakened());
+    saved.beside.earlier = vec!["b2".into()];
     let default = Beside::default();
-    let cases: [(&str, &str, Beside); 7] = [
+    let cases: [(&str, &str, Beside); 9] = [
         (
             "me",
             NO_LOGIN,
             Beside {
                 me: default.me,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "earlier",
+            NO_NOTES,
+            Beside {
+                earlier: default.earlier,
                 ..saved.beside.clone()
             },
         ),
@@ -465,6 +498,14 @@ fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
             },
         ),
         (
+            "told",
+            NO_NOTES,
+            Beside {
+                told: default.told,
+                ..saved.beside.clone()
+            },
+        ),
+        (
             "weakened",
             NO_NOTES,
             Beside {
@@ -504,6 +545,9 @@ fn a_work_without_a_readable_id_is_counted() {
     assert!(loaded.items.is_empty());
     let expected = "Could not read 1 work, so it was skipped.";
     assert_eq!(loaded.problems, [expected]);
+    let lost = store.lost_works().expect("load");
+    let (repo, branch) = ("shop/pay".into(), "feat/pay-1".into());
+    assert_eq!(lost, [LostWork { repo, branch }]);
 }
 
 #[test]
@@ -643,6 +687,45 @@ fn a_full_disk_saves_neither_the_work_nor_its_step() {
     let id = saved.work.id;
     assert_eq!(store.works().expect("load").items, [saved]);
     assert_eq!(store.work_steps(id).expect("load").items, []);
+}
+
+#[test]
+fn the_logins_before_stay_known() {
+    let mut beside = Beside::default();
+    beside.act_for("a1");
+    assert_eq!(beside.earlier, Vec::<String>::new());
+    for me in ["b2", "b2", "c3", "a1"] {
+        beside.act_for(me);
+    }
+
+    assert_eq!(beside.me.as_deref(), Some("a1"));
+    assert_eq!(beside.earlier, ["b2", "c3"]);
+}
+
+#[test]
+fn a_forgotten_work_leaves_only_its_steps() {
+    let (_dir, mut store) = temp_store();
+    let kinds = [NoteKind::Finding, NoteKind::Proof, NoteKind::Accepted];
+    let works = &saved_works()[..2];
+    for saved in works {
+        store.save_work(saved, &[]).expect("save");
+        for kind in kinds {
+            let saved = store.save_notes(kind, saved.work.id, &notes());
+            saved.expect("save");
+        }
+    }
+    let [old, other] = [0, 1].map(|nth: usize| works[nth].work.id);
+    let lines = &step_lines()[..2];
+    store.save_work(&works[0], lines).expect("save");
+
+    store.forget_work(old).expect("forget");
+
+    assert_eq!(store.works().expect("load").items, works[1..]);
+    for kind in kinds {
+        assert_eq!(store.notes(kind, old).expect("load").items, []);
+        assert_eq!(store.notes(kind, other).expect("load").items, notes());
+    }
+    assert_eq!(store.work_steps(old).expect("load").items, lines);
 }
 
 #[test]

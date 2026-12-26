@@ -460,7 +460,8 @@ fn outcome_of(deed: &Deed, made: &Made, left: Option<&str>, since: Timestamp) ->
     ActionOutcome::Made {
         text,
         item: words::item(deed, made),
-        is_whole: left.is_none(),
+        // The other one is a success that the user has to look at.
+        is_whole: left.is_none() && *made != Made::DoneOver,
     }
 }
 

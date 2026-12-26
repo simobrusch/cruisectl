@@ -6,16 +6,22 @@
 //! of it before it does anything again.
 
 mod book;
+mod build;
 mod carry_out;
+mod commit;
 mod deeds;
 mod drive;
 mod entries;
 mod look_up;
+mod old;
 mod outside;
+mod plan;
 mod shelf;
+mod test_run;
 #[cfg(test)]
 pub(super) mod tests;
 mod wake;
+mod words;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,11 +33,12 @@ use uuid::Uuid;
 pub use self::book::StoreBook;
 use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
 pub use self::outside::{
-    Book, Clock, Cut, Failure, Folders, Newest, Outside, Page, Reading, RealClock, Script,
-    Settings, Start,
+    Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
+    RealClock, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
+pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
 use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};
@@ -79,6 +86,7 @@ impl Works {
         }
         let book = &self.hub.outside.book;
         let works = book.works().await?;
+        let lost = book.lost().await?;
         let queue = book.queue().await.unwrap_or_else(|_| Loaded {
             items: Vec::new(),
             problems: vec![NO_QUEUE.into()],
@@ -87,10 +95,12 @@ impl Works {
             return Ok(Vec::new());
         }
         self.hub.set_queue(queue.items);
+        self.hub.set_lost(lost);
         for saved in works.items {
             self.drive(saved, Driver::after_restart);
         }
         self.spawn(wake::wake(self.hub.clone()));
+        self.spawn(old::forget_old(self.hub.clone()));
         self.hub.is_loaded.store(true, Ordering::Release);
         Ok([works.problems, queue.problems].concat())
     }
@@ -130,6 +140,15 @@ impl Works {
             return Err(format!(
                 "{} already works on the branch {}. Finish or drop that first.",
                 owner.story.0, owner.branch
+            ));
+        }
+        if self.hub.is_lost(&work.place()) {
+            return Err(format!(
+                "An earlier work on the branch {} of {} can't be read, so nobody knows how far \
+                 it came. Look at that branch. If you want to begin anew, set another \"branch\" \
+                 for this repo in your settings.",
+                clean(&work.branch),
+                clean(&work.repo)
             ));
         }
         if self.has(&work.story, new.beside.account.as_ref()) {

@@ -17,7 +17,7 @@ use super::viewers::{Client, Viewers};
 use super::worker::Steps;
 use super::worker::{Command, is_typed};
 use super::{TOO_LONG, Told};
-use crate::domain::How;
+use crate::domain::{How, SessionState};
 use crate::engine::own_thread::OwnThread;
 use crate::protocol::{Input, MAX_INPUT};
 use crate::pty::{self, Leftover, Running, Stopped};
@@ -72,8 +72,8 @@ pub struct Entry {
     pub running: Arc<Running>,
     pub commands: mpsc::Sender<Command>,
     pub viewers: watch::Sender<Viewers>,
-    /// Set if someone stops it.
-    pub stopped: Arc<OnceLock<How>>,
+    /// Set if someone stops it: the state that it has then.
+    pub stopped: Arc<OnceLock<SessionState>>,
 }
 
 impl Default for Shared {
@@ -256,6 +256,15 @@ impl Terminals {
 
     /// Ends the program and all that belongs to it. Its state tells when.
     pub fn stop(&self, session: Uuid) -> Result<(), &'static str> {
+        self.stop_as(session, SessionState::Ended(How::Stopped))
+    }
+
+    /// The same for an agent that may not go on. The user sees why.
+    pub fn stop_because(&self, session: Uuid, why: String) -> Result<(), &'static str> {
+        self.stop_as(session, SessionState::Failed(why))
+    }
+
+    fn stop_as(&self, session: Uuid, state: SessionState) -> Result<(), &'static str> {
         let sessions = self.sessions();
         let entry = match sessions.running.get(&session) {
             Some(entry) => entry,
@@ -263,7 +272,7 @@ impl Terminals {
             None => return Err(UNKNOWN),
         };
         // An error means that it is being stopped already.
-        let _ = entry.stopped.set(How::Stopped);
+        let _ = entry.stopped.set(state);
         let running = Arc::clone(&entry.running);
         let handle = self.handle().map_err(|_| UNKNOWN)?;
         handle.spawn(async move {
@@ -323,7 +332,8 @@ impl Terminals {
         let (ids, all): (Vec<_>, Vec<_>) = {
             let sessions = self.sessions();
             let each = |(id, entry): (&Uuid, &Entry)| {
-                let _ = entry.stopped.set(How::EngineStopped);
+                let stopped = SessionState::Ended(How::EngineStopped);
+                let _ = entry.stopped.set(stopped);
                 (*id, Arc::clone(&entry.running))
             };
             sessions.running.iter().map(each).unzip()

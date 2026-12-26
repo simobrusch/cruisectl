@@ -11,6 +11,7 @@ mod pace;
 mod replaced;
 mod slow_disk;
 mod sprints;
+mod starting;
 mod stopping;
 mod terminals;
 mod too_large;
@@ -35,8 +36,8 @@ use crate::cli::Service;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Action, Content, SessionState, Snapshot, SprintContents, Status, StoryDetails, StoryForm,
-    StoryKey, Subject,
+    Action, Content, Pr, PrId, SessionState, Snapshot, SprintContents, Status, StoryDetails,
+    StoryForm, StoryKey, Subject,
 };
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, RankMove, Refusal,
@@ -169,6 +170,10 @@ impl GitHub for Watched {
             return Err(error);
         }
         self.demo.github.fetch(ask).await
+    }
+
+    async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError> {
+        self.demo.github.pr(id).await
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {

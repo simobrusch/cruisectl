@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 use tokio::time::timeout;
 
-use super::failure::{failed, question};
+use super::failure::{OR_DROP, failed, question};
 use super::without_stop;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
@@ -55,14 +55,7 @@ impl Linked {
             why: without_stop(&why),
             again: true,
         })?;
-        let is_it = |of: &&RepoConfig| {
-            let name = of.github.as_ref();
-            name.is_some_and(|name| name.eq_ignore_ascii_case(repo))
-        };
-        let of = config.repos.iter().find(is_it).cloned();
-        let Some(of) = of else {
-            return Err(not_there(&config, repo));
-        };
+        let of = repo_in(&config, repo)?.clone();
         Ok((config, of))
     }
 
@@ -198,6 +191,19 @@ async fn address(git: &Git, path: &Path) -> Result<Option<Address>, Failure> {
     address.map_err(failed)
 }
 
+/// What the user has set for the repo of a work.
+pub(in crate::engine::hosting) fn repo_in<'a>(
+    config: &'a Config,
+    repo: &str,
+) -> Result<&'a RepoConfig, Failure> {
+    let is_it = |of: &&RepoConfig| {
+        let name = of.github.as_ref();
+        name.is_some_and(|name| name.eq_ignore_ascii_case(repo))
+    };
+    let of = config.repos.iter().find(is_it);
+    of.ok_or_else(|| not_there(config, repo))
+}
+
 /// A repo without its folder counts as missing in the settings, for example while its disk
 /// isn't connected. Nobody should drop a work for that.
 fn not_there(config: &Config, repo: &str) -> Failure {
@@ -214,7 +220,7 @@ fn not_there(config: &Config, repo: &str) -> Failure {
         },
         None => question(format!(
             "Your settings have no repo {name} any more, or its folder is missing. Bring it \
-             back, or drop this work"
+             back{OR_DROP}"
         )),
     }
 }

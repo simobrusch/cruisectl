@@ -14,6 +14,19 @@ async fn look(ports: &Ports, at: &Subject) -> Content {
     content.unwrap_or_else(|error| panic!("{at:?}: {error}"))
 }
 
+#[tokio::test]
+async fn the_demo_has_each_pull_request_by_itself_too() {
+    let ports = ports(now());
+    for pr in github(&ports).await.prs {
+        assert_eq!(ports.github.pr(&pr.id).await, Ok(Some(pr)));
+    }
+    let unknown = PrId {
+        repo: REPO.into(),
+        number: 9999,
+    };
+    assert_eq!(ports.github.pr(&unknown).await, Ok(None));
+}
+
 /// The old and new line counts that the `@@ -a,b +c,d @@` header announces.
 fn announced(header: &str) -> Vec<usize> {
     let ranges = header.split(' ').skip(1).take(2);
