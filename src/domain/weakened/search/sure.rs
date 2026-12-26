@@ -554,6 +554,7 @@ fn origins<'a>(scan: &Scan<'a>, name: &str) -> Vec<Option<&'a str>> {
             all.push(from(end + 3).filter(|_| is_required));
         } else if matches!(scan.before(i), "function" | "class")
             || scan.code(i + 1) == "=" && scan.code(i + 2) != "="
+            || is_value
             || is_given(scan, i)
         {
             all.push(None);

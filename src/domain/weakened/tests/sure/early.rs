@@ -513,7 +513,7 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_rust() {
             Unsure,
             "let x = match a() { Some(x) => x, None => panic!(\"no\") };\nb(x);",
         ),
-        (Unsure, "for x in [1, 2] { assert_eq!(x, 1); }"),
+        (Runs, "for x in [1, 2] { assert_eq!(x, 1); }"),
         (
             Unsure,
             "for x in [1, 2] { let y = x; if y > 1 { assert_eq!(y, 1); } else { assert_eq!(y, 2); } }",
@@ -548,7 +548,7 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_go() {
         ),
         (Runs, "if x := y(); x != 1 {\n\tt.Fatal(1)\n}"),
         (
-            Unsure,
+            Runs,
             "for _, c := range []struct{ a int }{{1}, {2}} {\n\tif c.a != 1 {\n\t\tt.Error(1)\n\t}\n}",
         ),
         (

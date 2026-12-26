@@ -2,8 +2,9 @@
 //! test that returns early passes as well.
 //!
 //! The rule is small on purpose. A test is certain only if one of the plain forms in
-//! [`sure`] stands directly in its body, and nothing in the body can leave the test, except
-//! its last statement. All the rest is a doubt.
+//! [`sure`] stands directly in its body, or in a loop there that [`loops`] knows to run,
+//! and nothing in the body can leave the test, except its last statement. All the rest is
+//! a doubt.
 //!
 //! # What this doesn't see
 //!
@@ -12,6 +13,7 @@
 //! - Functions that end the whole program, or that skip the test. The runs show both.
 //! - A panic of another reason in a test with `#[should_panic]`.
 //!
+//! [`loops`]: super::loops
 //! [`sure`]: super::sure
 
 use std::cell::OnceCell;
@@ -20,6 +22,7 @@ use std::collections::HashMap;
 use super::super::scan::{Scan, Tongue};
 use super::super::statements::statements;
 use super::inner::end_of_function;
+use super::loops::code_of_loop;
 use super::runs::{Range, Runs, on_level};
 use super::sure::{Sure, is_plain_end};
 
@@ -141,7 +144,21 @@ impl<'a> Early<'a> {
         }
     }
 
-    fn is_check(&self, (from, to): Range, is_last: bool, own: Own) -> bool {
+    fn is_check(&self, code: Range, is_last: bool, own: Own) -> bool {
+        match code_of_loop(self.scan, code) {
+            Some(inner) => !self.may_leave(code, own) && self.checks_each(inner, own),
+            None => self.is_plain_check(code, is_last, own),
+        }
+    }
+
+    /// Whether each round of a loop surely gets to a check.
+    fn checks_each(&self, code: Range, own: Own) -> bool {
+        let jumps = |i: usize| matches!(self.scan.code(i), "break" | "continue");
+        let mut groups = joined(self.scan, code).into_iter();
+        !self.words(code).any(jumps) && groups.any(|it| self.is_plain_check(it, false, own))
+    }
+
+    fn is_plain_check(&self, (from, to): Range, is_last: bool, own: Own) -> bool {
         let scan = self.scan;
         if is_last && scan.code(from) == "return" {
             return !self.may_leave((from + 1, to), own)
@@ -267,8 +284,15 @@ fn joined(scan: &Scan, (from, to): Range) -> Vec<Range> {
                 && parts < 3
                 && on_level(scan, (start, it.from)).all(|i| scan.code(i) != "{")
         };
+        // `for _, card := range []Card{{1}, {2}} {`
+        let is_list = |((start, _), _): (Range, usize)| {
+            scan.tongue() == Tongue::Go
+                && scan.code(start) == "for"
+                && scan.code(it.from) == "{"
+                && !scan.is_first(it.from)
+        };
         match groups.last_mut() {
-            Some(group) if goes_on || is_head(*group) => {
+            Some(group) if goes_on || is_head(*group) || is_list(*group) => {
                 group.0.1 = it.to;
                 group.1 += 1;
             }

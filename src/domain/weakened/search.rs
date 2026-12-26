@@ -30,6 +30,7 @@ mod go;
 mod go_build;
 mod inner;
 mod java;
+mod loops;
 mod made;
 mod place;
 mod python;

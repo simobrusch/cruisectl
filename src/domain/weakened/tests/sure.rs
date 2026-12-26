@@ -8,6 +8,7 @@ mod early;
 mod forms;
 mod go;
 mod java;
+mod loops;
 mod near;
 mod odd;
 mod python;
