@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 pub use ai::{AiConfig, AiProject, AiStories};
+pub use check::tools::{HOLDS_LOGINS, holds_logins};
 pub use github::{GitHubConfig, TokenFrom};
 
 use crate::domain::Effort;

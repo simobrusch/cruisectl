@@ -30,7 +30,7 @@ use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
-use crate::config::RepoConfig;
+use crate::config::{HOLDS_LOGINS, RepoConfig, holds_logins};
 use crate::domain::Sha;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
@@ -318,34 +318,60 @@ impl Folders for GitFolders {
 /// only fail, and an agent would try to repair that in the code.
 async fn tools_of(repo: &RepoConfig) -> Result<Vec<PathBuf>, Failure> {
     let tools = repo.tools.clone();
-    let looked = on_disk(move || tools.iter().try_for_each(|folder| find_tool(folder)));
+    let home = std::env::home_dir();
+    let find = move || {
+        let found = tools
+            .iter()
+            .map(|folder| find_tool(folder, home.as_deref()));
+        found.collect::<Result<Vec<_>, _>>()
+    };
+    let looked = on_disk(find);
     let looked = looked.await.map_err(|why| Failure {
         why: without_stop(&why),
         again: true,
     })?;
-    looked.map_err(|why| Failure { why, again: true })?;
-    Ok(repo.tools.clone())
+    looked.map_err(|why| Failure { why, again: true })
 }
 
-fn find_tool(folder: &Path) -> Result<(), String> {
+/// Where the folder really is. The settings can't know that for sure: it may have become a
+/// link since.
+fn find_tool(folder: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
     let name = clean(&folder.to_string_lossy());
-    match folder.canonicalize() {
-        Ok(real) if !real.is_dir() => Err(format!(
-            "{name} is no folder. Correct \"tools\" in your settings"
-        )),
-        Ok(real) if real != folder => {
-            let real = clean(&real.to_string_lossy());
-            Err(format!(
-                "{name} is a link to {real}. Write that folder under \"tools\" in your settings"
-            ))
-        }
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+    let real = folder.canonicalize().map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => format!(
             "The folder {name} is missing. Install its programs again, or correct \"tools\" in \
              your settings"
-        )),
-        Err(error) => Err(format!("The folder {name} can't be read: {}", error.kind())),
+        ),
+        kind => format!("The folder {name} can't be read: {kind}"),
+    })?;
+    if !real.is_dir() {
+        return Err(format!(
+            "{name} is no folder. Correct \"tools\" in your settings"
+        ));
     }
+    if real != folder && !is_link_above_home(folder, &real, home) {
+        let real = clean(&real.to_string_lossy());
+        return Err(format!(
+            "{name} is a link to {real}. Write that folder under \"tools\" in your settings"
+        ));
+    }
+    if home.is_some_and(|home| holds_logins(&real, home)) {
+        return Err(format!("{name} {}", without_stop(HOLDS_LOGINS)));
+    }
+    Ok(real)
+}
+
+/// Whether only the home folder or one above it is a link. The system or its owner has made
+/// that one, and all paths of the user lead through it.
+fn is_link_above_home(folder: &Path, real: &Path, home: Option<&Path>) -> bool {
+    let mut above = home.into_iter().flat_map(Path::ancestors);
+    above.any(|above| {
+        let below = folder.strip_prefix(above).ok();
+        let real_above = above.canonicalize().ok();
+        real_above
+            .zip(below)
+            .is_some_and(|(above, below)| above.join(below) == real)
+    })
 }
 
 async fn folder_of(folders: &WorkFolders, work: &WorkPlace) -> Result<WorkFolder, Failure> {

@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tempfile::TempDir;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -839,4 +840,55 @@ async fn settings_in_an_old_character_set_still_name_files() {
     site.commit(&head).await;
     let weak = site.folders.inspect(&place()).await.expect("a look");
     assert_eq!(weak.len(), 1);
+}
+
+#[test]
+fn a_link_is_followed_only_above_the_home_folder() {
+    let (real, outer) = (
+        TempDir::new().expect("folder"),
+        TempDir::new().expect("folder"),
+    );
+    let home = outer.path().join("alex");
+    symlink(real.path(), &home).expect("link");
+    for folder in [".cargo/bin", ".ssh"] {
+        fs::create_dir_all(real.path().join(folder)).expect("folder");
+    }
+    let find = |folder: PathBuf| super::find_tool(&folder, Some(&home));
+
+    let bin = real.path().join(".cargo/bin");
+    assert_eq!(find(home.join(".cargo/bin")), Ok(bin.clone()));
+    assert_eq!(find(bin.clone()), Ok(bin.clone()));
+    // Also if it isn't below the home folder itself, but the link is above both.
+    let user = home.join("users/alex");
+    fs::create_dir_all(&user).expect("folder");
+    assert_eq!(
+        super::find_tool(&home.join(".cargo/bin"), Some(&user)),
+        Ok(bin.clone())
+    );
+
+    symlink(&bin, real.path().join("mine")).expect("link");
+    let why = find(home.join("mine")).expect_err("a link");
+    assert!(
+        why.contains(&format!("is a link to {}", bin.display())),
+        "{why}"
+    );
+}
+
+/// The settings were read before, and a folder can have become another one since.
+#[test]
+fn the_real_place_of_programs_is_compared_with_that_of_logins() {
+    let (real, outer) = (
+        TempDir::new().expect("folder"),
+        TempDir::new().expect("folder"),
+    );
+    let home = outer.path().join("alex");
+    symlink(real.path(), &home).expect("link");
+    let keys = outer.path().join("keys");
+    fs::create_dir_all(&keys).expect("folder");
+    symlink(&keys, real.path().join(".ssh")).expect("link");
+    fs::create_dir_all(real.path().join(".aws")).expect("folder");
+    for folder in [real.path().join(".aws"), home.join(".aws"), keys] {
+        let why = super::find_tool(&folder, Some(&home)).expect_err("logins");
+        assert!(why.contains("can hold logins"), "{why}");
+    }
 }
