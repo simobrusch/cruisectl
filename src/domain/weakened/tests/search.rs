@@ -95,6 +95,7 @@ fn a_title_is_what_the_code_says() {
         (r"'a\\b\tc'", "a\\b\tc"),
         (r"'\ud83d\ude00 \u{1f600}'", "😀 😀"),
         ("'pays \\\n now'", "pays  now"),
+        ("'pays \\\r\n now'", "pays  now"),
     ];
     for (title, name) in script {
         let source = format!("it({title}, () => {{ expect(1).toBe(1); }});");
@@ -104,6 +105,7 @@ fn a_title_is_what_the_code_says() {
         (r#""it's \"paid\"""#, r#"it's "paid""#),
         (r"`a\b`", r"a\b"),
         (r#""caf\u00e9""#, "café"),
+        (r#""\U0001f600 a""#, "😀 a"),
     ];
     for (title, name) in go {
         let source = format!("func TestPay(t *testing.T) {{\n t.Run({title}, run)\n}}");
@@ -301,6 +303,14 @@ fn a_test_that_runs_sometimes_is_not_skipped() {
 #[test]
 fn a_skip_is_only_for_its_own_test() {
     let cases = [
+        ("p.test.js", "it.only('a', () => {});", "a"),
+        ("p.rs", "#![allow(dead_code)]\n#[test] fn a() {}", "a"),
+        // Only the one in it is skipped.
+        (
+            "p.test.js",
+            "it('a', () => { it.skip('b', () => {}); });",
+            "a",
+        ),
         (
             "p.rs",
             "#[ignore]\n#[test] fn b() {}\n#[test] fn a() {}",
@@ -343,12 +353,21 @@ fn a_skip_is_only_for_its_own_test() {
     for (path, source, name) in cases {
         assert!(!one(path, source, name).1, "{source}");
     }
-    // Two tests of one name in two groups: each has its own answer.
-    let source = "describe('b', () => { it.skip('a', () => {}); });\n\
-        describe('c', () => { it('a', () => {}); });";
-    let skipped = search("p.test.js", source, &["a"]).found;
-    let skipped: Vec<_> = skipped.iter().map(|test| test.is_skipped).collect();
-    assert_eq!(skipped, [true, false]);
+    // Two tests of one name: each has its own answer.
+    let in_groups = "describe('b', () => { it.skip('a', () => {}); });\nit('a', () => {});";
+    let beside = "it.skip('a', () => {});\nit('a', () => {});";
+    let inside =
+        "func TestA(t *testing.T) {\n t.Run(\"TestA\", func(t *testing.T) { t.Skip() })\n}";
+    let cases = [
+        ("p.test.js", in_groups, "a", [true, false]),
+        ("p.test.js", beside, "a", [true, false]),
+        ("p_test.go", inside, "TestA", [false, true]),
+    ];
+    for (path, source, name, skipped) in cases {
+        let found = search(path, source, &[name]).found;
+        let found: Vec<_> = found.iter().map(|test| test.is_skipped).collect();
+        assert_eq!(found, skipped, "{source}");
+    }
 }
 
 /// Code that never runs has no tests.
@@ -404,6 +423,48 @@ fn a_name_that_is_made_while_it_runs_is_unsure() {
     nothing("p.rs", rust, "takes_amex");
     let java = "class PTest { @TestFactory Object b() { return dynamicTest(\"takes visa\", c); } }";
     unsure("src/test/PTest.java", java, "takes visa");
+}
+
+#[test]
+fn numbers_in_a_name_can_come_from_a_table() {
+    let source = "it.each([[1, 2]])('adds %i + %i', () => {});";
+    unsure("p.test.js", source, "adds 1 + 2");
+}
+
+/// A macro in another one ends before the names that follow it.
+#[test]
+fn every_name_that_a_macro_is_given_is_unsure() {
+    let source = "cases! {\n    kind!(a);\n    takes_visa => 1,\n}";
+    unsure("p.rs", source, "takes_visa");
+    unsure("p.rs", source, "a");
+}
+
+/// The words of the name are there, but nothing makes a test of them.
+#[test]
+fn other_calls_make_no_names() {
+    let script = [
+        "describe(kind, () => { it('b', () => { pay('takes visa'); }); });",
+        "describe.each(['takes visa'])('c %s', () => { it('b', () => {}); });",
+        "it('b', ctx => { ctx.skip(old, 'takes visa'); });",
+        "it('b', async () => { await test.step(kind, () => { pay('takes visa'); }); });",
+        "it('b', () => { test('takes visa'); test(kind); });",
+    ];
+    for source in script {
+        nothing("p.test.js", source, "takes visa");
+    }
+    let go = "func TestB(t *testing.T) { Run(kind, \"takes visa\") }";
+    nothing("p_test.go", go, "takes visa");
+}
+
+/// What the code calls it is no name of a test.
+#[test]
+fn the_word_for_a_made_name_is_no_name() {
+    nothing("p.test.js", "it(name, () => {});", "name");
+    let source = "it(name, () => { pay('name', 1); });";
+    let named = search("p.test.js", source, &["name"]);
+    assert_eq!((named.found.len(), named.unsure), (0, vec!["name"]));
+    let source = "it.runIf('CI' in env)('takes visa', () => {});";
+    assert_eq!(one("p.test.js", source, "takes visa"), (1, false));
 }
 
 /// Otherwise no file with a table would have a proof.
@@ -466,6 +527,8 @@ fn a_file_without_its_text_is_unsure_for_every_name() {
         assert_eq!(search("dist/pay.js", &text, false), [""; 0]);
         assert_eq!(search("dist/pay.js", &text, true), names);
     }
+    let nothing = search("logo.png", &Text::NotText(String::new()), false);
+    assert_eq!(nothing, [""; 0]);
     // This one can at least be searched.
     let large = Text::Whole(large);
     assert_eq!(search("p.test.js", &large, false), ["a"]);
@@ -486,6 +549,7 @@ fn only_files_that_can_have_tests_are_read() {
         assert!(can_have_tests(path), "{path}");
     }
     for path in [
+        "pay.go",
         "README.md",
         "logo.png",
         "lib/pay.rb",

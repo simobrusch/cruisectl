@@ -230,9 +230,9 @@ impl<'a> Search<'a> {
     }
 }
 
-/// Whether a token is in a range. One without a body has only its first token.
+/// Whether a token is in a range.
 fn has((from, to): (usize, usize), i: usize) -> bool {
-    from == i || (from..to).contains(&i)
+    (from..to).contains(&i)
 }
 
 /// Whether a mark says that its tests never run, or pass whatever they find.
