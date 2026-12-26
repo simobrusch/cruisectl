@@ -27,9 +27,11 @@ pub enum Text {
 impl Text {
     pub fn rows(&self, columns: usize) -> Vec<String> {
         let room = columns.saturating_sub(BAR.chars().count());
-        let behind_bar = |rows: Vec<String>| match rows.is_empty() {
-            true => vec![BAR.into()],
-            false => rows.into_iter().map(|row| format!("{BAR}{row}")).collect(),
+        let behind_bar = |rows: Vec<String>| {
+            if rows.is_empty() {
+                return vec![BAR.into()];
+            }
+            rows.into_iter().map(|row| format!("{BAR}{row}")).collect()
         };
         match self {
             Self::Ours(text) => wrap(text, columns),
