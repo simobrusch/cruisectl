@@ -600,6 +600,27 @@ async fn what_copilot_says_after_an_approval_counts() {
     assert_eq!(read(only).await.copilot_review(), CopilotReview::Old);
 }
 
+/// GitHub marks a review by Copilot, and the bot can also write something else.
+#[tokio::test(start_paused = true)]
+async fn only_a_marked_review_is_one_by_copilot() {
+    let looked = overview();
+    let later = "2026-12-23T09:30:00Z";
+    let other = review("PRR_2", &copilot(), "COMMENTED", later, "Hello.");
+    let pr = read(with(&json!({"reviews": [looked, other]}))).await;
+    assert_eq!(pr.copilot_review(), CopilotReview::Finished);
+}
+
+/// Of very many reviews, the newest can be missing in the long list.
+#[tokio::test(start_paused = true)]
+async fn what_a_colleague_asks_for_counts_more_than_an_older_comment() {
+    let comment = review("PRR_1", &jonas(), "COMMENTED", EARLY, "Nice.");
+    let wish = review("PRR_2", &jonas(), "CHANGES_REQUESTED", LATE, "Test it.");
+    let mut pr = with(&json!({"reviews": [comment]}));
+    pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [wish]});
+    let verdicts: Vec<_> = read(pr).await.reviewers.iter().map(|x| x.verdict).collect();
+    assert_eq!(verdicts, [Verdict::ChangesRequested]);
+}
+
 /// The token may not read the checks, and that stays so.
 #[tokio::test(start_paused = true)]
 async fn checks_that_nobody_may_read_hide_no_review() {
