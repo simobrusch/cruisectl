@@ -300,6 +300,9 @@ pub trait Book: Send + Sync {
     /// Saves a note while a step runs, before something happens that it is about.
     async fn keep(&self, work: WorkId, kind: NoteKind, note: Note) -> Result<(), StoreError>;
 
+    /// Deletes a work that nobody needs any more.
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError>;
+
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError>;
 }
 

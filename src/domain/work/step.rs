@@ -52,6 +52,15 @@ impl Step {
         )
     }
 
+    /// Whether it is done with the login of the user at GitHub. A push is not: Git has its
+    /// own. It only waits for the one that the work began with.
+    pub fn needs_login(self) -> bool {
+        matches!(
+            self,
+            Self::Open | Self::AskCopilot | Self::Describe | Self::Rerun { .. }
+        )
+    }
+
     /// Whether others see it and it must not happen twice. Such a step always
     /// looks first, even at its first try.
     pub fn looks_first(self) -> bool {

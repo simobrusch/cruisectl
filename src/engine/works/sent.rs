@@ -189,7 +189,8 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
     let opened = matches!(draft.text, Text::Open { .. }).then_some(Timestamp::UNIX_EPOCH);
     let sent = Sent {
         since: draft.since.or(opened),
-        id: None,
+        earlier: saved.beside.earlier.clone(),
+        ..Sent::default()
     };
     let found = hub.outside.hands.find_out(&me(saved)?, &deed, &sent).await;
     Ok(match found.map_err(|error| github_failed(&error))? {

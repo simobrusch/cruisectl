@@ -77,6 +77,14 @@ impl Book for Fused {
         Ok(())
     }
 
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
+        self.world.point().await;
+        self.has_space()?;
+        self.book.forget(work).await?;
+        self.world.point().await;
+        Ok(())
+    }
+
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError> {
         self.has_space()?;
         self.book.save_queue(queue).await

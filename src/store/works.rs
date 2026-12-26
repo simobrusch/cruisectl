@@ -56,9 +56,12 @@ pub struct Beside {
     pub account: Option<JiraAccount>,
     /// The program that the user chose, as it is called in a terminal.
     pub agent: Option<String>,
-    /// The ID of the GitHub login that the user saw when they started it. It
-    /// acts for nobody else.
+    /// The ID of the GitHub login that the user saw when they started it, or that they
+    /// let it go on with later. It acts for nobody else.
     pub me: Option<String>,
+    /// The logins that it acted for before. What they have sent is its own too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     /// What conversations had cost before their next run. See
     /// [`Beside::price_before`].
     pub prices: Vec<(Uuid, PriceBefore)>,
@@ -114,6 +117,14 @@ impl Beside {
         let mut known = self.prices.iter();
         let known = known.find(|(id, _)| *id == conversation.id);
         known.map_or(PriceBefore::Unknown, |(_, price)| *price)
+    }
+
+    /// From now on it acts for this login.
+    pub fn act_for(&mut self, me: &str) {
+        self.earlier.extend(self.me.replace(me.into()));
+        self.earlier.sort_unstable();
+        self.earlier.dedup();
+        self.earlier.retain(|earlier| earlier != me);
     }
 
     /// Notes the yes of the user to these weakened checks.
@@ -281,6 +292,15 @@ impl Store {
             }
         }
         Ok(lost)
+    }
+
+    /// Deletes a work with its notes. Its steps stay, since nothing deletes those.
+    pub fn forget_work(&mut self, work: WorkId) -> Result<(), StoreError> {
+        let id = work.0.to_string();
+        let tx = self.conn.transaction()?;
+        notes::delete_all(&tx, &id)?;
+        tx.execute("DELETE FROM works WHERE id = ?1", [id])?;
+        Ok(tx.commit()?)
     }
 
     /// The steps of a work, the oldest first.

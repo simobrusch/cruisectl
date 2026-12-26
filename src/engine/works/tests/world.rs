@@ -32,6 +32,8 @@ pub struct Folder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakePr {
     pub id: PrId,
+    /// The login that opened it.
+    pub by: String,
     pub branch: String,
     pub title: String,
     pub body: String,
@@ -109,6 +111,8 @@ pub struct Plan {
     pub facts_take: Option<Duration>,
     /// The next look for a deed gets this answer.
     pub bad_look: Option<PortError>,
+    /// The next look at a pull request gets this answer.
+    pub bad_read: Option<PortError>,
     /// The ID of a check that the agent weakened. See [`weak_change`].
     pub weakened: Option<String>,
     /// The login that the works act for, if it isn't [`ME`].

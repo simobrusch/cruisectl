@@ -121,6 +121,13 @@ impl Hub {
         self.has_changed();
     }
 
+    /// Its driver ends too, as nobody can send it anything any more.
+    pub fn remove(&self, id: WorkId) {
+        let is_other = |entry: &Entry| entry.state.saved.work.id != id;
+        lock(&self.shelf).entries.retain(is_other);
+        self.has_changed();
+    }
+
     pub fn states(&self) -> Vec<WorkState> {
         let shelf = lock(&self.shelf);
         shelf

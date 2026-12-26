@@ -9,6 +9,7 @@ mod form_tests;
 mod github;
 mod login_tests;
 mod look_tests;
+mod old_tests;
 mod private_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
@@ -48,8 +49,8 @@ use crate::domain::{
     Pr, PrId, PrState as State, RerunWhat, Review, Sha, Subject, Verdict as Said,
 };
 use crate::ports::{
-    AboutRepo, Found as Sought, GitHub, GitHubAsk, GitHubData, GitHubFetched, LoginProblem,
-    LoopDeed, LoopHands, PortError, Sent,
+    AboutRepo, Found as Sought, GitHub, GitHubAsk, GitHubFetched, LoopDeed, LoopHands, PortError,
+    Sent, other_login,
 };
 use crate::pty::Network;
 use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};

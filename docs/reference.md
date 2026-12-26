@@ -151,6 +151,8 @@ Then cruisectl pushes the branch and opens a pull request, always as a draft and
 
 If everybody can see the repo, or GitHub doesn't say, the story stays private: its title and its address are in no title, text, commit or name of a branch. The title is one of the agent then, in the form that you set but without the key. Only the key of the story is in the name of the branch and in the part of cruisectl. cruisectl takes both out of what the agent says, also if they are hidden in the signs of Markdown. If somebody could still read them there, it leaves the words of the agent out. It can't notice if the agent tells the story in other words. If you want colleagues to read about the story, set `public_story` in all folders of the repo.
 
+Once a pull request is merged, or you drop a story, cruisectl forgets the agent's work on it after 30 days. The story in Jira, the branch, the pull request and the work folder stay as they are. The work stays on the list if something was only on your computer when it ended, such as files that nobody had committed, if you asked for something that no agent has done, or if cruisectl can't read all that it has saved about it. What you change in the folder by hand after the end doesn't count.
+
 Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
 
 - You need version 2, from 2.2.6 on.

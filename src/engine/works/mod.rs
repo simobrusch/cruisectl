@@ -12,6 +12,7 @@ mod deeds;
 mod drive;
 mod entries;
 mod look_up;
+mod old;
 mod outside;
 mod plan;
 mod saying;
@@ -102,6 +103,7 @@ impl Works {
             self.drive(saved, Driver::after_restart);
         }
         self.spawn(wake::wake(self.hub.clone()));
+        self.spawn(old::forget_old(self.hub.clone()));
         self.hub.is_loaded.store(true, Ordering::Release);
         Ok([works.problems, queue.problems].concat())
     }
