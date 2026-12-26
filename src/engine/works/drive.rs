@@ -96,7 +96,7 @@ enum News {
     /// The engine has just started.
     Restart,
     Outcome(Box<Outcome>),
-    Mail(Mail),
+    Mail(Box<Mail>),
 }
 
 impl News {
@@ -168,7 +168,7 @@ impl Driver {
                     self.news.push_back(News::Outcome(Box::new(outcome)));
                 }
                 mail = self.mail.recv(), if !self.is_closing => match mail {
-                    Some(mail) => self.news.push_back(News::Mail(mail)),
+                    Some(mail) => self.news.push_back(News::Mail(Box::new(mail))),
                     None => return,
                 },
             }
@@ -210,7 +210,7 @@ impl Driver {
             };
             if let News::Mail(mail) = news {
                 let nothing = || Err(NOTHING_CHANGED.into());
-                answer(mail, if is_new { Ok(()) } else { nothing() });
+                answer(*mail, if is_new { Ok(()) } else { nothing() });
             }
         }
         self.hub.set_trouble(self.id(), None);
@@ -224,7 +224,7 @@ impl Driver {
         self.news = kept;
         for news in others {
             if let News::Mail(mail) = news {
-                answer(mail, Err(trouble.into()));
+                answer(*mail, Err(trouble.into()));
             }
         }
     }

@@ -332,11 +332,11 @@ async fn a_dispute_is_for_the_user_who_can_have_it_fixed() {
     assert_eq!(decided, Ok(()));
     stage.until_phase(id, Phase::Clean).await;
     let steps = stage.steps(id);
-    let fixes = steps.iter().filter_map(|line| match &line.part {
+    let mut fixes = steps.iter().filter_map(|line| match &line.part {
         StepPart::Began(record) if record.step == Step::Fix => Some(&record.before.told),
         _ => None,
     });
-    assert_eq!(fixes.last(), Some(&vec![point]));
+    assert_eq!(fixes.next_back(), Some(&vec![point]));
     let earlier = &jobs(&stage)[6].data["earlier"][0];
     assert_eq!(earlier["state"], "open");
     assert_eq!(earlier["user"], "wants it to be fixed");

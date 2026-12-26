@@ -357,16 +357,16 @@ fn compared(was: &str, now: &str) -> String {
 mod tests {
     use super::*;
 
-    fn whole(text: &str) -> Option<Text> {
-        Some(Text::Whole(text.into()))
+    fn whole(text: &str) -> Text {
+        Text::Whole(text.into())
     }
 
-    fn file(path: &str, was: Option<Text>, now: Option<Text>) -> FilePair {
+    fn file(path: &str, was: impl Into<Option<Text>>, now: impl Into<Option<Text>>) -> FilePair {
         FilePair {
             path: path.into(),
             old_path: None,
-            was,
-            now,
+            was: was.into(),
+            now: now.into(),
         }
     }
 
@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(renamed["how"], "renamed");
         assert_eq!(renamed["old_path"], "b.rs");
         assert_eq!(renamed["lines"], "");
-        let link = Some(Text::Link("../b".into()));
+        let link = Text::Link("../b".into());
         let linked = shown(&file("a", whole("one\n"), link));
         assert_eq!(linked.get("lines"), None);
         assert_eq!(linked["was"], "a file with text");

@@ -251,6 +251,7 @@ fn note(id: &str, json: serde_json::Value) -> Note {
 mod tests {
     use super::*;
     use crate::domain::fixtures;
+    use crate::domain::review::LeftOut;
     use crate::domain::work::{Rejection, WorkId};
 
     const WHY: &str = "Nobody pays in yen";
@@ -290,7 +291,7 @@ mod tests {
             description: None,
             findings,
             checked: vec![said("The form")],
-            left_out: Default::default(),
+            left_out: LeftOut::default(),
         })
     }
 

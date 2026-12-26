@@ -227,7 +227,7 @@ pub fn saved_works() -> Vec<SavedWork> {
                 is_red: true,
                 ..Counts::default()
             },
-            ..queued(37)
+            ..queued(101)
         },
         beside: Beside {
             told: Some(told()),
