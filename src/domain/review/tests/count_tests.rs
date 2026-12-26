@@ -133,14 +133,16 @@ fn only_findings_are_left_out_and_not_what_they_mean() {
     against["weight"] = json!("low");
     let mut all = many_important();
     all.extend([differs, against]);
-    let answer = changed(found(all), "/description", json!("differs"));
+    for description in ["differs", "fits"] {
+        let answer = changed(found(all.clone()), "/description", json!(description));
 
-    let review = Case::new().review(&answer);
+        let review = Case::new().review(&answer);
 
-    assert_eq!((review.left_out.high, review.left_out.low), (0, 2));
-    assert_eq!(review.description, Some(Described::Differs));
-    let dispute = review.criteria[0].proposal.dispute.as_deref();
-    assert_eq!(dispute, Some("Only in the tests."));
+        assert_eq!((review.left_out.high, review.left_out.low), (0, 2));
+        assert_eq!(review.description, Some(Described::Differs));
+        let dispute = review.criteria[0].proposal.dispute.as_deref();
+        assert_eq!(dispute, Some("Only in the tests."));
+    }
 }
 
 #[test]

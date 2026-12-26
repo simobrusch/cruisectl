@@ -332,6 +332,13 @@ fn the_description_has_to_be_compared() {
     let differs = with("/description", json!("differs"));
     assert_eq!(case.read(&differs), Err(NoReview::NoWords));
 
+    // Bad code says nothing about the description.
+    let of_code = json!([finding(2, LEAK)]);
+    let differs = case.read(&changed(differs, "/findings", of_code.clone()));
+    assert_eq!(differs, Err(NoReview::NoWords));
+    let fits = case.review(&with("/findings", of_code));
+    assert_eq!(fits.description, Some(Described::Fits));
+
     // Nobody can compare what they never got.
     let case = Case {
         has_description: false,
