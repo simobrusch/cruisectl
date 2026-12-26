@@ -15,10 +15,13 @@ impl GitHub for World {
         if let Some(error) = truth.plan.bad_read.take() {
             return Err(error);
         }
-        let known = truth.prs.iter().find(|pr| pr.id == *id);
+        let known = truth.prs.iter().find(|pr| pr.id == *id).cloned();
         let known = known.filter(|_| !truth.plan.hides_prs);
         Ok(known.map(|known| {
-            let mut pr = as_pr(known);
+            let mut pr = as_pr(&known);
+            pr.head = truth.remote[&known.branch].sha.clone();
+            let checks = truth.plan.checks.clone();
+            pr.checks = checks.unwrap_or_else(|| truth.checks(&known.branch));
             if truth.plan.hides_reviewers {
                 pr.reviewers.clear();
             }
@@ -26,8 +29,29 @@ impl GitHub for World {
         }))
     }
 
-    async fn look(&self, _: &Subject) -> Result<Content, PortError> {
-        Err(PortError::Offline)
+    async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        self.connected().await?;
+        let mut truth = self.truth();
+        truth.looked.push(at.clone());
+        if let Some(error) = truth.plan.bad_looks.pop() {
+            return Err(error);
+        }
+        let plan = &truth.plan;
+        let known = match at {
+            Subject::Talk(_) => {
+                let nothing = Talk {
+                    threads: Vec::new(),
+                    has_pending_review: false,
+                    is_cut: false,
+                    is_refused: false,
+                };
+                Some(Content::Talk(plan.talk.clone().unwrap_or(nothing)))
+            }
+            Subject::Failure { run, .. } => plan.failures.get(run).cloned().map(Content::Failure),
+            Subject::Log { job, .. } => plan.logs.get(job).cloned().map(Content::Log),
+            other => panic!("{other:?} is nothing for a work"),
+        };
+        known.ok_or_else(|| PortError::Refused("GitHub doesn't show it.".into()))
     }
 
     async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {

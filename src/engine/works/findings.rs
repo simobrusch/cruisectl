@@ -8,17 +8,21 @@
 //! A comment of another AI that the writer has rejected is treated like a finding: our
 //! reviewer has to agree, or the user decides.
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::domain::review::{
     About, AiFinding, Decision, FindingState, Place, Reply, ReviewAnswer, Said, Weight,
 };
-use crate::domain::work::{FindingId, Hold, Need, Open, Work};
+use crate::domain::work::{
+    Answer, FindingId, FixAnswers, Hold, Need, Open, Settled, Work, settle_findings,
+};
 use crate::domain::{RemarkId, Sha};
 use crate::store::{Loaded, Note};
 
-/// The ID of a finding is a hash, so none is called like this.
+/// The ID of a finding is a hash, so none is called like these two.
 const REVIEW: &str = "review";
+const FIXED: &str = "fixed";
 const VERSION: u32 = 1;
 /// Before the ID of a comment that is treated like a finding.
 const COMMENT: &str = "comment/";
@@ -41,6 +45,14 @@ pub(super) struct Comment {
     pub words: Said,
 }
 
+/// What the writer says that it has fixed. That is only a claim until the next review.
+#[derive(Serialize, Deserialize)]
+struct Claims {
+    /// The commit that was pushed when it was told of them. In that one, they aren't fixed.
+    at: Sha,
+    points: Vec<Open>,
+}
+
 /// What is known about a work, with all that was said since its newest review.
 pub(super) struct Findings {
     /// `None` if there is none, or if nobody can read it.
@@ -55,6 +67,11 @@ pub(super) struct Findings {
     answered: Vec<FindingId>,
     /// Comments that the writer has rejected and no review has seen.
     unseen: Vec<RemarkId>,
+    /// Comments that the user wants to be fixed.
+    wanted: Vec<RemarkId>,
+    /// `None` if there are none, or if nobody can read them. Then the next reviewer hears that
+    /// the findings are open, and looks at them all the same.
+    claims: Option<Claims>,
     /// Whether everything could be read.
     pub is_complete: bool,
 }
@@ -80,6 +97,8 @@ impl Findings {
             unread: Vec::new(),
             answered: Vec::new(),
             unseen: Vec::new(),
+            wanted: Vec::new(),
+            claims: None,
             is_complete: notes.problems.is_empty(),
         };
         let mut decisions: Vec<(&str, Decision)> = Vec::new();
@@ -89,6 +108,8 @@ impl Findings {
             if note.id == REVIEW {
                 found.review = serde_json::from_value(json).ok();
                 found.is_complete &= found.review.is_some();
+            } else if note.id == FIXED {
+                found.claims = serde_json::from_value(json).ok();
             } else if let Ok(decision) = serde_json::from_value(json) {
                 decisions.push((&note.id, decision));
             } else {
@@ -102,6 +123,14 @@ impl Findings {
         };
         let answered = decisions.iter().map(|(id, _)| FindingId((*id).into()));
         found.answered = answered.collect();
+        let wanted = decisions.iter().filter(|(_, it)| *it == Decision::Wants);
+        let wanted = wanted.map(|(id, _)| point_of(&FindingId((*id).into())));
+        found.wanted = wanted
+            .filter_map(|point| match point {
+                Open::Remark(remark) => Some(remark),
+                _ => None,
+            })
+            .collect();
         let known = found.review.as_mut().map(|review| &mut review.findings);
         let mut known: Vec<&mut AiFinding> = known.into_iter().flatten().collect();
         for finding in &mut known {
@@ -142,12 +171,53 @@ impl Findings {
         &self.unseen
     }
 
+    /// The newest review, with what was decided and rejected since.
+    pub fn review(&self) -> Option<&ReviewAnswer> {
+        self.review.as_ref()
+    }
+
+    pub fn wanted(&self) -> &[RemarkId] {
+        &self.wanted
+    }
+
+    /// What to keep once the writer has `fixed` some of the points that it was `asked` about.
+    /// `None` if that says nothing new.
+    pub fn claims_note(&self, head: &Sha, asked: &[Open], fixed: Vec<Open>) -> Option<Note> {
+        let old = self.claims.iter().filter(|claims| claims.at == *head);
+        let old = old.flat_map(|claims| &claims.points);
+        // The newest word counts, also if it is none.
+        let old = old.filter(|point| !asked.contains(point));
+        let points: Vec<Open> = old.cloned().chain(fixed).collect();
+        let claims = Claims {
+            at: head.clone(),
+            points,
+        };
+        (!asked.is_empty() && (self.claims.is_some() || !claims.points.is_empty()))
+            .then(|| note(FIXED, json!(claims)))
+    }
+
+    /// The findings of the newest review, for a review of `head`.
+    fn with_claims(&self, head: &Sha) -> Vec<AiFinding> {
+        let Some(review) = &self.review else {
+            return Vec::new();
+        };
+        let claims = self.claims.iter().filter(|it| it.at == review.commit);
+        let fixed = claims
+            .flat_map(|claims| &claims.points)
+            .map(|point| Answer {
+                point: point.clone(),
+                how: Settled::Fixed,
+            });
+        let answers = FixAnswers {
+            answers: fixed.collect(),
+            against_user: Vec::new(),
+        };
+        settle_findings(&review.findings, &answers, Some(head))
+    }
+
     /// All that the next review has to say something about.
     pub fn earlier(&self, work: &Work, head: &Sha, comments: Vec<Comment>) -> Vec<AiFinding> {
-        let known = self
-            .review
-            .iter()
-            .flat_map(|review| review.findings.clone());
+        let known = self.with_claims(head).into_iter();
         let new = comments.into_iter().filter_map(|comment| {
             let point = Open::Remark(comment.id);
             let rejection = work.rejected.iter().find(|old| old.point == point)?;
@@ -597,6 +667,66 @@ mod tests {
         let work = work(&[(comment("r1"), "...")]);
         let notes = vec![review(Vec::new())];
         assert_eq!(standing(notes, &work), disputed(comment("r1")));
+    }
+
+    fn fixed(notes: Vec<Note>, at: &str, asked: &[&str], fixed: &[&str]) -> Option<Note> {
+        let points = |ids: &[&str]| ids.iter().map(|id| ours(id)).collect::<Vec<_>>();
+        let known = Findings::of(&loaded(notes), &work(&[]));
+        known.claims_note(&Sha(at.into()), &points(asked), points(fixed))
+    }
+
+    /// The claims that the reviewer of a later commit hears of.
+    fn claimed(notes: Vec<Note>, head: &str) -> Vec<String> {
+        let work = work(&[]);
+        let known = Findings::of(&loaded(notes), &work);
+        assert!(known.is_complete);
+        let earlier = known.earlier(&work, &Sha(head.into()), vec![]);
+        let claimed = earlier
+            .into_iter()
+            .filter(|one| one.state == FindingState::Fixed(Sha(head.into())));
+        claimed.map(|one| one.id.0).collect()
+    }
+
+    fn two() -> Note {
+        let open = |id| finding(id, FindingState::Open);
+        review(vec![open("f1"), open("f2")])
+    }
+
+    #[test]
+    fn a_claim_counts_only_for_the_next_commit() {
+        let note = fixed(vec![two()], "a1", &["f1", "f2"], &["f1"]).expect("a claim");
+        assert_eq!(claimed(vec![two(), note.clone()], "b2"), ["f1"]);
+        // Nothing was changed.
+        assert_eq!(
+            claimed(vec![two(), note.clone()], "a1"),
+            Vec::<String>::new()
+        );
+        // It was about an older review, and the newest one still sees the finding.
+        let old = fixed(vec![two()], "z9", &["f1"], &["f1"]).expect("a claim");
+        assert_eq!(claimed(vec![two(), old], "b2"), Vec::<String>::new());
+        // It is no word of the user.
+        let known = Findings::of(&loaded(vec![two(), note]), &work(&[]));
+        assert_eq!(known.standing(&sha()).disputes, []);
+    }
+
+    /// An agent can be asked twice before anything is pushed.
+    #[test]
+    fn the_newest_word_of_the_writer_counts() {
+        let first = fixed(vec![two()], "a1", &["f1", "f2"], &["f1", "f2"]).expect("a claim");
+        let second = fixed(vec![two(), first.clone()], "a1", &["f1"], &[]).expect("a claim");
+        assert_eq!(claimed(vec![two(), second.clone()], "b2"), ["f2"]);
+        // It was only asked to repair the tests.
+        assert_eq!(fixed(vec![two(), first.clone()], "a1", &[], &[]), None);
+        assert_eq!(fixed(vec![two()], "a1", &["f1"], &[]), None);
+        // After the next push, all of it is about older files.
+        let later = fixed(vec![two(), first], "b2", &["f2"], &["f2"]).expect("a claim");
+        assert_eq!(later.json, json!({ "at": "b2", "points": [ours("f2")] }));
+    }
+
+    #[test]
+    fn claims_that_nobody_can_read_are_none() {
+        let odd = note(FIXED, json!("x"));
+        assert_eq!(claimed(vec![two(), odd], "b2"), Vec::<String>::new());
     }
 
     #[test]

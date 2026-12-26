@@ -1,7 +1,7 @@
 //! The steps that others can see on GitHub: what is sent, and what the answer
 //! means.
 
-use super::outside::Failure;
+use super::outside::{Failure, NoJob};
 use super::shelf::Hub;
 use crate::clean::clean;
 use crate::domain::Made;
@@ -113,6 +113,19 @@ pub(super) fn no_look(error: &PortError) -> Found {
     };
     let why = reason(error);
     Found::Failed { why, again }
+}
+
+/// Why an agent can't be told what it needs from GitHub.
+pub(super) fn no_job(error: &PortError) -> NoJob {
+    let failed = |again| {
+        let why = reason(error);
+        NoJob::Failed(Failure { why, again })
+    };
+    match (error, no_look(error)) {
+        (PortError::Refused(_), _) => failed(true),
+        (_, Found::Failed { again: false, .. }) => failed(false),
+        _ => NoJob::Unreachable,
+    }
 }
 
 /// As a part of a longer text, and safe to show.

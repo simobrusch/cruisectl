@@ -14,17 +14,17 @@ use tokio::time::timeout;
 use super::build::{self, Undo};
 use super::findings::{Findings, Standing};
 use super::outside::{
-    Assignment, Book, Clock, Failure, Folders, Guide, NoJob, Reading, Script, Settings,
+    Assignment, Book, Clock, Failure, Folders, Given, Guide, NoJob, Reading, Script, Settings,
 };
-use super::review::{self, Given};
-use super::{commit, plan, test_run};
+use super::{commit, fix, plan, review, test_run};
 use crate::agent::live::story_data;
 use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
 use crate::ai::Choice;
 use crate::clean::clean_lines;
 use crate::domain::weakened::SeenChange;
-use crate::domain::work::{Before, Facts, LoopRules, Open, PrState, Step, StepRecord};
-use crate::domain::{Evidence, Fingerprint, Gap, Sha, StoryDetails};
+use crate::domain::work::{Before, Facts, FixOrder, LoopRules, Open, PrState, Step, StepRecord};
+use crate::domain::{Evidence, Fingerprint, Gap, RerunWhat, Sha, StoryDetails};
+use crate::engine::log::Hidden;
 use crate::ports::{GitHub, LoopDeed};
 use crate::store::{NoteKind, SavedWork, StoreError, ToldStory};
 
@@ -66,6 +66,8 @@ pub struct Words {
     pub book: Arc<dyn Book>,
     pub github: Arc<dyn GitHub>,
     pub clock: Arc<dyn Clock>,
+    /// The logins that cruisectl knows.
+    pub hidden: Hidden,
 }
 
 /// The part of each answer that lets an agent say no.
@@ -100,6 +102,8 @@ const HAS_CHANGED: &str = "The story has changed since you have read it last. Re
     follow what it says now.";
 const HAS_BEGUN: &str = "This folder can already have files from an earlier try to build the \
     story, also some that are only half done. Look at them first, and go on from there.";
+const HAS_BEGUN_FIX: &str = "This folder can already have changes from an earlier try, also some \
+    that are only half done. Look at them first, and go on from there.";
 
 pub(super) fn not_yet<T>() -> Result<T, Failure> {
     Err(Failure {
@@ -130,7 +134,7 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn of(told: &[Open], seen: Option<&[SeenChange]>) -> Result<Self, Failure> {
+    fn of(told: &[Open], seen: Option<&[SeenChange]>, step: Step) -> Result<Self, Failure> {
         let undo = Undo::of(told, seen);
         let orders = Vec::new();
         let mut wanted = Self { orders, undo };
@@ -138,6 +142,8 @@ impl Wanted {
             match open {
                 Open::Wish { text, .. } => wanted.orders.push(text.clone()),
                 Open::Undo { .. } => {}
+                // The order of a fix tells them.
+                _ if step == Step::Fix => {}
                 Open::Check { .. }
                 | Open::Remark(_)
                 | Open::Finding(_)
@@ -172,6 +178,11 @@ impl Briefing {
     pub(super) fn explain(&mut self, name: &str, value: Value, words: &str) {
         self.add(name, value);
         self.words.push_str(words);
+    }
+
+    pub(super) fn add_order(&mut self, order: &FixOrder) {
+        self.data.extend(order.data.clone());
+        self.words.push_str(&order.explains);
     }
 
     pub(super) fn add_guide(&mut self, guide: Guide) {
@@ -336,12 +347,22 @@ impl Script for Words {
         if !matches!(step, Step::Plan | Step::Build | Step::Fix) {
             return Ok(not_yet()?);
         }
-        let wanted = Wanted::of(open, saved.beside.weakened.as_deref())?;
+        let wanted = Wanted::of(open, saved.beside.weakened.as_deref(), step)?;
         // Without a yes of the settings, nothing else is even read.
         let means = self.sources.means(saved, step).await?;
-        let limits = limits_of(&means, saved)?;
+        limits_of(&means, saved)?;
         let guide = self.folders.guide(&saved.work.place()).await?;
         let story = self.sources.story(saved).await?;
+        // The story can take minutes, and until then a check can have passed.
+        let fix = if step == Step::Fix {
+            let known = self.on_github(&saved.work, open).await?;
+            Some(self.order(&saved.work, open, &story, &known).await?)
+        } else {
+            None
+        };
+        // The user can have changed the settings meanwhile too.
+        let means = self.sources.means(saved, step).await?;
+        let limits = limits_of(&means, saved)?;
         let (told, has_changed) = self.told(saved, &story);
 
         let mut briefing = Briefing::new(FACTS);
@@ -356,12 +377,21 @@ impl Script for Words {
         let has_begun = self
             .add_course(&mut briefing, saved, record, &wanted, told.changed)
             .await?;
-        let (mut task, shape) = match step {
-            Step::Plan => (plan::task(), plan::shape()),
-            _ => (build::task(&wanted.undo), build::shape()),
+        let (mut task, shape) = match &fix {
+            _ if step == Step::Plan => (plan::task(), plan::shape()),
+            None => (build::task(&wanted.undo), build::shape()),
+            Some(fix) => {
+                briefing.add_order(&fix.order);
+                (fix::task(&fix.order, &wanted.undo), fix::shape())
+            }
         };
         if has_begun {
-            task = format!("{HAS_BEGUN}\n\n{task}");
+            let words = if fix.is_some() {
+                HAS_BEGUN_FIX
+            } else {
+                HAS_BEGUN
+            };
+            task = format!("{words}\n\n{task}");
         }
         if has_changed {
             task = format!("{HAS_CHANGED}\n\n{task}");
@@ -382,18 +412,22 @@ impl Script for Words {
                 limits,
             },
             story: Some(told),
-            given: None,
+            given: fix.map(|fix| Given::Fix(fix.given)),
         })
     }
 
     async fn read(
         &self,
-        _: &SavedWork,
+        saved: &SavedWork,
         record: &StepRecord,
         given: Option<&Given>,
         end: &AgentEnd,
     ) -> Reading {
         if record.step == Step::Review {
+            let given = match given {
+                Some(Given::Review(given)) => Some(given),
+                _ => None,
+            };
             return review::read(given, record.attempt, end.answer.as_ref());
         }
         let Some(answer) = &end.answer else {
@@ -401,7 +435,14 @@ impl Script for Words {
         };
         match record.step {
             Step::Plan => plan::read(answer),
-            Step::Build | Step::Fix => build::read(answer),
+            Step::Build => build::read(answer),
+            Step::Fix => {
+                let given = match given {
+                    Some(Given::Fix(given)) => Some(given),
+                    _ => None,
+                };
+                self.read_fix(&saved.work, given, answer).await
+            }
             _ => Reading::Failed(Failure {
                 why: NOT_YET.into(),
                 again: false,
@@ -425,8 +466,18 @@ impl Script for Words {
         Ok(commit::message(saved))
     }
 
-    async fn deed(&self, _: &SavedWork, _: &StepRecord) -> Result<LoopDeed, Failure> {
-        not_yet()
+    async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
+        match record.step {
+            Step::Rerun { run, attempt } => Ok(LoopDeed::Rerun {
+                repo: saved.work.repo.clone(),
+                run,
+                attempt,
+                // GitHub's docs name only failed jobs for the other way, and the run can be here
+                // because it was cancelled.
+                what: RerunWhat::All,
+            }),
+            _ => not_yet(),
+        }
     }
 
     async fn facts(&self, _: &dyn GitHub, saved: &SavedWork) -> Facts {

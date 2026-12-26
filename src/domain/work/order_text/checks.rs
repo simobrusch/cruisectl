@@ -9,7 +9,7 @@ use crate::domain::{FailedJob, Failure, Finding, Log, LogLine, NoLog};
 const MOST_LOGS: usize = 64 * 1024;
 /// So many jobs have a log. With more, each log would be too small to tell
 /// anything, and they mostly fail for the same reason.
-const MOST_JOBS: usize = 20;
+pub const MOST_JOBS: usize = 20;
 /// In bytes, of all messages that a program takes for the reason. They have a room
 /// of their own, so that a long one never takes the place of the log, by which an
 /// agent can see whether it is right.

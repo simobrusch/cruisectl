@@ -761,17 +761,15 @@ fn a_test_run_that_an_older_version_has_saved_can_be_read() {
     assert_eq!(failure, Ok(Some(expected)));
 }
 
-/// Only an agent that knows more than the point itself can help there.
 #[tokio::test(start_paused = true)]
-async fn points_of_github_need_a_later_version() {
+async fn before_there_is_a_pull_request_no_agent_can_do_anything_about_its_points() {
     let words = office(plan(), []).await.0.words();
     let (saved, mut record) = failed_check();
-    for step in [Step::Fix, Step::Build] {
-        record.step = step;
-        let told = words.job(&saved, &record).await.map(drop);
-        let why = "This version of cruisectl can't do that yet".into();
-        assert_eq!(told, Err(Failure { why, again: false }.into()));
-    }
+    record.step = Step::Build;
+    let told = words.job(&saved, &record).await.map(drop);
+    let why = "This version of cruisectl can't do that yet".into();
+    assert_eq!(told, Err(Failure { why, again: false }.into()));
+
     record.step = Step::Fix;
     record.before.told = vec![Open::Undo {
         id: OrderId(1),
@@ -780,6 +778,34 @@ async fn points_of_github_need_a_later_version() {
     let told = words.job(&saved, &record).await.expect("a job").job;
     assert!(told.instructions.contains("Put every check back"));
     assert_eq!(told.data["base"], "abc");
+}
+
+/// Jira can take minutes, and until then the user can change their mind.
+#[tokio::test(start_paused = true)]
+async fn a_program_that_is_forbidden_while_the_story_is_read_never_starts() {
+    let slow = Duration::from_secs(120);
+    for (step, before) in [(Step::Plan, 0), (Step::Build, 1)] {
+        let turns = [Turn::plans(), Turn::builds("+form")];
+        let (stage, id) = office(plan(), turns).await;
+        let team = team(&stage);
+        if step == Step::Build {
+            stage.until_step(id, Step::Plan).await;
+            sleep(LONG / 2).await;
+        }
+        *team.story_takes.lock().expect("a time") = slow;
+        stage.until_step(id, step).await;
+        sleep(slow / 2).await;
+        let why = "Your settings don't allow it any more";
+        *team.means.lock().expect("means") = Err(Failure {
+            why: why.into(),
+            again: false,
+        });
+
+        let text = stage.until_held(id).await.to_string();
+
+        assert!(text.contains(why), "{text}");
+        assert_eq!(jobs(&stage).len(), before, "{step:?} has begun");
+    }
 }
 
 fn weak(id: &str, words: &str) -> WeakChange {
@@ -892,6 +918,7 @@ fn failed_check() -> (SavedWork, StepRecord) {
     let id = WorkId(Uuid::from_u128(1));
     let mut work = Work::new(id, new.story, new.repo, new.branch, fixtures::at(1));
     work.base = Some(Sha("abc".into()));
+    work.pushed = Some(Sha("def".into()));
     let record = StepRecord {
         id: Uuid::from_u128(2),
         step: Step::Fix,

@@ -27,7 +27,7 @@ async fn the_user_decides_again_if_nobody_can_read_their_word() {
     let odd = "json = json_set(json, '$.json', 'Perhaps')";
     for damage in [broken, newer, odd] {
         for answer in [Decision::Wants, leaves("It is a joke")] {
-            let turns = [small(), Turn::builds("+name"), says("gone")];
+            let turns = [small(), Turn::fixes("+name"), says("gone")];
             let (mut stage, id) = office(turns).await;
             stage.until_phase(id, Phase::Clean).await;
             let point = point(&stage, id);
@@ -45,8 +45,8 @@ async fn the_user_decides_again_if_nobody_can_read_their_word() {
             let decided = stage.works.decide(id, point, answer).await;
             assert_eq!(decided, Ok(()));
             stage.until_phase(id, Phase::Clean).await;
-            assert_eq!(notes(&stage, id).len(), 2);
-            let agents = if is_wanted { 5 } else { 3 };
+            let (count, agents) = if is_wanted { (3, 5) } else { (2, 3) };
+            assert_eq!(notes(&stage, id).len(), count);
             assert_eq!(jobs(&stage).len(), agents, "{damage}");
         }
     }
@@ -66,10 +66,10 @@ async fn a_lost_wish_counts_more_than_two_agents_that_agree() {
 
 #[tokio::test(start_paused = true)]
 async fn nobody_can_have_a_finding_fixed_that_is_gone() {
-    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("gone")]).await;
+    let (stage, id) = office([finds_one(), Turn::fixes("+yen"), says("gone")]).await;
     stage.until_phase(id, Phase::Clean).await;
     let state = only_finding(&stage, id).state;
-    assert_eq!(state, FindingState::Gone { fixed: None });
+    assert!(matches!(state, FindingState::Gone { .. }));
 
     let wants = stage
         .works
@@ -79,7 +79,11 @@ async fn nobody_can_have_a_finding_fixed_that_is_gone() {
     let text = "The reviewer doesn't see this any more, so nothing was changed. If it is still \
         wrong, write what, and send the work back.";
     assert_eq!(wants, Err(text.into()));
-    assert_eq!(notes(&stage, id).len(), 1);
+    assert_eq!(
+        notes(&stage, id).len(),
+        2,
+        "the review and the word of the writer"
+    );
     assert_eq!(stage.work(id).phase, Phase::Clean);
 }
 
@@ -114,7 +118,7 @@ async fn an_answer_to_one_of_two_disputes_is_not_replaced() {
     ]);
     let turns = [
         review("met", &two, &json!([])),
-        rejects(WHY),
+        rejects_all(WHY, 2),
         review("met", &json!([]), &answers),
     ];
     let (stage, id) = office(turns).await;
@@ -165,7 +169,7 @@ async fn a_small_finding_can_be_left_while_another_one_is_asked_about() {
 /// The word of the user counts, whatever the reviewer says at that moment.
 #[tokio::test(start_paused = true)]
 async fn a_decision_during_a_review_counts() {
-    let turns = [finds_one(), Turn::builds("+yen"), says("still_there")];
+    let turns = [finds_one(), Turn::fixes("+yen"), says("still_there")];
     let (stage, id) = office(turns).await;
     stage.until_step(id, Step::Fix).await;
     let point = point(&stage, id);

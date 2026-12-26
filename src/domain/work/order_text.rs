@@ -31,12 +31,14 @@ use serde_json::{Map, Value, json};
 
 use super::Open;
 use crate::clean::{clean, clean_lines};
-use crate::domain::review::{About, AiFinding, ReviewAnswer};
-use crate::domain::{Failure, Log, Sha, Talk};
+use crate::domain::review::{About, AiFinding, FindingState, ReviewAnswer, Weight};
+use crate::domain::{Failure, Log, RemarkId, Sha, Talk};
 
 pub use answers::{FixAnswers, NoAnswers, answers_shape, read_answers, settle_findings};
 use checks::FailedCheck;
+pub use checks::MOST_JOBS;
 use comments::Comment;
+pub use words::NO_ANSWERS;
 
 /// An agent does better with a few comments at a time. The rest stays open and
 /// comes with the next round.
@@ -65,6 +67,8 @@ pub struct PointFacts<'a> {
     pub talk: Option<&'a Talk>,
     /// The newest review of our own.
     pub review: Option<&'a ReviewAnswer>,
+    /// The comments of other AIs that the user wants to be fixed.
+    pub wanted: &'a [RemarkId],
     /// The criteria that the reviewer got.
     pub criteria: &'a [String],
     /// Blanks the secrets that cruisectl knows. Every text goes through it
@@ -111,6 +115,9 @@ pub enum NotTold {
 
 /// The order for the points that the agent is told about. Take them from
 /// `before.told` of the step, so that the answers fit.
+///
+/// The small findings of our reviewer go along if there is anything to do at all. Nobody
+/// starts an agent for them alone.
 pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
     let texts = Texts { hide: known.hide };
     let mut not_told = Vec::new();
@@ -146,13 +153,18 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
             Open::Wish { .. } | Open::Undo { .. } | Open::Weakened(_) => Err(NotTold::Elsewhere),
         };
         match comment {
-            Ok(comment) => comments.push((point, comment)),
+            Ok(comment) => comments.push((point.clone(), comment)),
             Err(why) => not_told.push((point.clone(), why)),
         }
     }
+    let has_others = told.iter().any(|point| point.order().is_some());
+    if has_others || !(checks.is_empty() && comments.is_empty() && files.is_empty()) {
+        comments.extend(comments::small(known, &texts));
+    }
     comments.sort_by_key(|(_, comment)| comment.rank);
-    let later = comments.split_off(fitting(&comments));
-    not_told.extend((later.into_iter()).map(|(point, _)| (point.clone(), NotTold::TooMany)));
+    let later = comments.split_off(fitting(&comments)).into_iter();
+    let later = later.filter(|(point, _)| told.contains(point));
+    not_told.extend(later.map(|(point, _)| (point, NotTold::TooMany)));
 
     let mut order = Writer::default();
     if !checks.is_empty() {
@@ -175,13 +187,13 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
     } else if let Some(point) = unmerged {
         not_told.push((point.clone(), NotTold::NotMerged));
     }
-    let asked = comments.into_iter().map(|(point, _)| point.clone());
+    let asked = comments.into_iter().map(|(point, _)| point);
     order.end(asked.collect(), not_told)
 }
 
 /// How many of the comments fit into one order. The first one always does, since
 /// otherwise nobody would ever be told of it.
-fn fitting(comments: &[(&Open, Comment)]) -> usize {
+fn fitting(comments: &[(Open, Comment)]) -> usize {
     let mut size = 0;
     let fits = comments.iter().take(MOST_COMMENTS).take_while(|(_, one)| {
         size += one.size();
@@ -196,6 +208,12 @@ fn fitting(comments: &[(&Open, Comment)]) -> usize {
 /// because of it, better words alone don't help.
 pub fn needs_code(finding: &AiFinding) -> bool {
     finding.about == About::Code || finding.criterion.is_some()
+}
+
+/// Whether it is open and matters so little that no round begins for it.
+fn is_small(finding: &AiFinding) -> bool {
+    let is_open = matches!(finding.state, FindingState::Open | FindingState::Fixed(_));
+    is_open && finding.weight == Weight::Low && finding.decision.is_none()
 }
 
 fn conflicts(files: &[&str], texts: &Texts) -> Value {

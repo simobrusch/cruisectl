@@ -8,8 +8,7 @@ use uuid::Uuid;
 
 use super::deeds::{Answered, ask, made};
 use super::drive::Outcome;
-use super::outside::{Assignment, Cut, Failure, NoJob, Reading};
-use super::review::Given;
+use super::outside::{Assignment, Cut, Failure, Given, NoJob, Reading};
 use super::shelf::Hub;
 use super::test_run;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
@@ -310,6 +309,16 @@ async fn let_agent(task: &Task) -> Outcome {
         Err(_) if task.stop.is_cancelled() => return unspent(StepEnd::Stopped),
         Err(NoJob::Unreachable) => return unspent(StepEnd::Unreachable),
         Err(NoJob::Failed(failure)) => return unspent(failed(failure)),
+        Err(NoJob::NothingToDo(not_told)) => {
+            let tree = task.hub.outside.folders.tree(&place).await;
+            return unspent(tree.map_or_else(failed, |tree| {
+                StepEnd::Done(Yield::Files {
+                    tree,
+                    answers: Vec::new(),
+                    not_told,
+                })
+            }));
+        }
     };
     let Told { story, given } = told;
     let (told, notes) = task.result(&place, given.as_ref(), &end).await;
@@ -420,22 +429,29 @@ impl Task {
         let script = &outside.script;
         match script.read(&self.saved, &self.record, given, end).await {
             Reading::Plan(text) => done(Yield::Plan(text)),
-            Reading::Built(answers) => match outside.folders.tree(place).await {
-                Ok(tree) => done(Yield::Files {
-                    tree,
-                    answers,
-                    not_told: Vec::new(),
-                }),
+            Reading::Built(built) => match outside.folders.tree(place).await {
+                Ok(tree) => {
+                    let result = Yield::Files {
+                        tree,
+                        answers: built.answers,
+                        not_told: built.not_told,
+                    };
+                    (StepEnd::Done(result), about_findings(built.notes))
+                }
                 Err(failure) => (failed(failure), nothing),
             },
             Reading::Reviewed(findings) => {
-                let findings = findings.into_iter().map(|note| (NoteKind::Finding, note));
-                (StepEnd::Done(Yield::Reviewed), findings.collect())
+                (StepEnd::Done(Yield::Reviewed), about_findings(findings))
             }
             Reading::GaveUp(words) => (StepEnd::GaveUp(words), nothing),
             Reading::Failed(failure) => (failed(failure), nothing),
         }
     }
+}
+
+fn about_findings(notes: Vec<Note>) -> Notes {
+    let notes = notes.into_iter();
+    notes.map(|note| (NoteKind::Finding, note)).collect()
 }
 
 fn run_notes(step: Uuid, end: &AgentEnd) -> RunNotes {

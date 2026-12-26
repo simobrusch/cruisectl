@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{StoryDetails, samples};
+use crate::engine::log::Hidden;
 use crate::engine::works::outside::NoJob;
 
 /// What an agent does in one step.
@@ -48,6 +49,15 @@ impl Turn {
         }
     }
 
+    /// It says of the first comment that it has fixed it.
+    pub fn fixes(adds: &'static str) -> Self {
+        let fixed = json!({ "number": 1, "how": "fixed", "reason": null });
+        Self {
+            adds,
+            ..Self::answers(json!({ "cannot": null, "answers": [fixed] }))
+        }
+    }
+
     pub fn ends(end: StepEnd) -> Self {
         Self {
             adds: "",
@@ -69,6 +79,7 @@ pub struct Team {
     pub means: Mutex<Result<Means, Failure>>,
     /// How long Jira takes for its answer.
     pub story_takes: Mutex<Duration>,
+    pub hidden: Hidden,
     /// Jira gives no answer.
     pub is_silent: AtomicBool,
     /// GitHub shows a pull request, so the work goes on after its commit.
@@ -99,6 +110,7 @@ impl Team {
             story: Mutex::new(Ok(samples::details())),
             means: Mutex::new(Ok(means)),
             story_takes: Mutex::default(),
+            hidden: Hidden::default(),
             is_silent: AtomicBool::new(false),
             has_pr,
         }
@@ -120,6 +132,7 @@ impl Team {
             book: outside.book.clone(),
             github: outside.github.clone(),
             clock: outside.clock.clone(),
+            hidden: self.hidden.clone(),
         };
         let script: Arc<dyn Script> = if self.has_pr {
             let world = world.clone();
@@ -198,19 +211,11 @@ impl StepRunner for Crew {
     }
 }
 
-/// The real words, with the parts of the world that they can't reach yet: the deeds, what
-/// GitHub says, and what the writer is told about findings.
+/// The real words, with the parts of the world that they can't reach yet: most deeds, and
+/// what GitHub says.
 struct WithPr {
     words: Words,
     world: Arc<World>,
-}
-
-/// Without the findings, which the real words don't take yet.
-fn without_findings(record: &StepRecord) -> StepRecord {
-    let mut record = record.clone();
-    let told = &mut record.before.told;
-    told.retain(|point| !matches!(point, Open::Finding(_)));
-    record
 }
 
 #[async_trait]
@@ -220,26 +225,16 @@ impl Script for WithPr {
     }
 
     async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
-        self.words.job(saved, &without_findings(record)).await
+        self.words.job(saved, record).await
     }
 
-    /// A writer that says why it is `against` something rejects all findings.
     async fn read(
         &self,
         saved: &SavedWork,
         record: &StepRecord,
-        given: Option<&review::Given>,
+        given: Option<&Given>,
         end: &AgentEnd,
     ) -> Reading {
-        let against = end.answer.as_ref().and_then(|it| it["against"].as_str());
-        if let (Step::Fix, Some(why)) = (record.step, against) {
-            let told = record.before.told.iter().cloned();
-            let answers = told.map(|point| Answer {
-                point,
-                how: Settled::Rejected(why.into()),
-            });
-            return Reading::Built(answers.collect());
-        }
         self.words.read(saved, record, given, end).await
     }
 
@@ -252,7 +247,10 @@ impl Script for WithPr {
     }
 
     async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
-        self.world.deed(saved, record).await
+        match record.step {
+            Step::Rerun { .. } => self.words.deed(saved, record).await,
+            _ => self.world.deed(saved, record).await,
+        }
     }
 
     async fn facts(&self, github: &dyn GitHub, saved: &SavedWork) -> Facts {

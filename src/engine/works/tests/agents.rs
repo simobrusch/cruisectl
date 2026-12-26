@@ -2,7 +2,7 @@
 
 use super::world::*;
 use super::*;
-use crate::engine::works::outside::NoJob;
+use crate::engine::works::outside::{Built, NoJob};
 
 #[async_trait]
 impl StepRunner for World {
@@ -142,7 +142,7 @@ impl Script for World {
         &self,
         saved: &SavedWork,
         record: &StepRecord,
-        _: Option<&review::Given>,
+        _: Option<&Given>,
         _: &AgentEnd,
     ) -> Reading {
         let misreads = self.truth().plan.misreads;
@@ -154,7 +154,7 @@ impl Script for World {
                 version: 1,
                 json: "The name is odd".into(),
             }]),
-            _ => Reading::Built(Vec::new()),
+            _ => Reading::Built(Built::default()),
         }
     }
 
@@ -217,7 +217,7 @@ fn kind(point: &Open) -> &'static str {
     }
 }
 
-fn check(name: &str, run: u64, attempt: u32, state: CheckState) -> Check {
+pub fn check(name: &str, run: u64, attempt: u32, state: CheckState) -> Check {
     Check {
         name: name.into(),
         workflow: Some(name.into()),
@@ -236,14 +236,32 @@ fn check(name: &str, run: u64, attempt: u32, state: CheckState) -> Check {
 }
 
 impl Truth {
+    fn is_red(&self, branch: &str) -> bool {
+        self.plan.needs_fix && !self.remote[branch].files.contains("fix")
+    }
+
+    pub fn checks(&self, branch: &str) -> Vec<Check> {
+        let attempt = self.attempts[&7];
+        let is_cancelled = self.plan.is_cancelled && attempt == 1;
+        let state = |is_bad, bad| if is_bad { bad } else { CheckState::Passed };
+        let mut build = check(
+            "build",
+            1,
+            1,
+            state(self.is_red(branch), CheckState::Failed),
+        );
+        if self.plan.is_check_whole_run {
+            build.job = None;
+        }
+        let e2e = state(is_cancelled, CheckState::Cancelled);
+        vec![build, check("e2e", 7, attempt, e2e)]
+    }
+
     /// What GitHub shows for the newest commit.
     fn facts(&self, work: &Work) -> Facts {
         let remote = &self.remote[&work.branch];
         let has = |what| remote.files.contains(what);
-        let is_red = self.plan.needs_fix && !has("fix");
-        let attempt = self.attempts[&7];
-        let is_cancelled = self.plan.is_cancelled && attempt == 1;
-        let state = |is_bad, bad| if is_bad { bad } else { CheckState::Passed };
+        let is_red = self.is_red(&work.branch);
         let error = FirstError {
             check: "build".into(),
             text: "no fix".into(),
@@ -252,18 +270,10 @@ impl Truth {
         Facts {
             evidence: Evidence {
                 head: remote.sha.clone(),
-                checks: vec![
-                    check("build", 1, 1, state(is_red, CheckState::Failed)),
-                    check(
-                        "e2e",
-                        7,
-                        attempt,
-                        state(is_cancelled, CheckState::Cancelled),
-                    ),
-                ],
+                checks: self.checks(&work.branch),
                 runs: Some(Vec::new()),
                 required: Vec::new(),
-                ai_remarks: Vec::new(),
+                ai_remarks: self.plan.talk.iter().flat_map(Talk::ai_remarks).collect(),
                 conflict: Some(self.plan.has_moved_main && !has("main")),
                 changed_checks: Vec::new(),
                 gaps: Vec::new(),

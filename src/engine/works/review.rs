@@ -11,19 +11,22 @@ use serde_json::{Value, json};
 use similar::TextDiff;
 use tokio::task::spawn_blocking;
 
-use super::deeds::no_look;
+use super::deeds::no_job;
 use super::findings::{Comment, Findings, review_note};
 use super::outside::{Assignment, Failure, NoJob, Reading};
-use super::test_run;
-use super::words::{Briefing, Words, limits_of, no_answer, not_yet, unread};
+use super::words::{Briefing, Words, limits_of, no_answer, unread};
+use super::{outside, test_run};
 use crate::agent::live::story_data;
 use crate::agent::{Rights, StepJob, start_of};
+use crate::clean::clean;
 use crate::domain::proof::CriterionId;
-use crate::domain::review::{AiFinding, Asked, Decision, FindingState, Reply, read_review, shape};
+use crate::domain::review::{
+    AiFinding, Asked, Decision, FindingState, Found as FoundPlace, Place, Reply, Said, read_review,
+    shape,
+};
 use crate::domain::weakened::{FilePair, Text};
-use crate::domain::work::{Conversation, Found, Step, StepRecord};
+use crate::domain::work::{Conversation, Step, StepRecord, Work};
 use crate::domain::{PrId, RemarkId, Sha};
-use crate::ports::{PortError, PrTexts};
 use crate::store::{NoteKind, SavedWork};
 
 /// In bytes, of the changes of one file and of all together, as the agent gets them. An agent hardly keeps more in
@@ -81,6 +84,8 @@ const TASK: &str = "Look for what makes the story wrong, unsafe or untrue: mista
     - `checked`: what you have looked at, in a few short sentences, also if you have found \
     nothing.";
 
+const NOT_THERE: &str = "Nobody could read this comment: it is deleted, or GitHub doesn't show it.";
+
 /// What the reviewer was given. Its answer can only be read with it: it names things by
 /// their number.
 #[derive(Clone)]
@@ -108,14 +113,19 @@ impl Words {
         let pr = work.pr.as_ref().ok_or_else(|| unknown("pull request"))?;
         // Without a yes of the settings, nothing else is even read.
         self.sources.means(saved, Step::Review).await?;
-        let texts = self.texts(pr).await?;
+        let texts = self
+            .github
+            .pr_texts(pr)
+            .await
+            .map_err(|error| no_job(&error))?;
+        let comments = self
+            .comments(pr, self.findings(work).await?.unseen())
+            .await?;
         let story = self.sources.story(saved).await?;
         let guide = self.folders.guide(&place).await?;
         let changed = self.folders.changed(&place, &commit).await?;
         // The story can take minutes. What the user has changed meanwhile counts.
-        let notes = self.book.notes(NoteKind::Finding, work.id).await;
-        let known = Findings::of(&notes.map_err(|error| unread(&error))?, work);
-        let comments = comments(known.unseen())?;
+        let known = self.findings(work).await?;
         let proof = self.book.notes(NoteKind::Proof, work.id).await;
         let tests = test_run::said_about(&proof.map_err(|error| unread(&error))?, &changed.tree);
 
@@ -179,25 +189,47 @@ impl Words {
             },
             // The writer still has to hear if the story has changed.
             story: None,
-            given: Some(given),
+            given: Some(outside::Given::Review(given)),
         })
     }
 }
 
 impl Words {
-    /// What the pull request says about itself.
-    async fn texts(&self, pr: &PrId) -> Result<PrTexts, NoJob> {
-        self.github.pr_texts(pr).await.map_err(|error| {
-            let failed = |again| {
-                let why = error.to_string().trim_end_matches('.').into();
-                NoJob::Failed(Failure { why, again })
-            };
-            match (&error, no_look(&error)) {
-                (PortError::Refused(_), _) => failed(true),
-                (_, Found::Failed { again: false, .. }) => failed(false),
-                _ => NoJob::Unreachable,
-            }
-        })
+    /// What is known about the work by now.
+    pub(super) async fn findings(&self, work: &Work) -> Result<Findings, Failure> {
+        let notes = self.book.notes(NoteKind::Finding, work.id).await;
+        Ok(Findings::of(&notes.map_err(|error| unread(&error))?, work))
+    }
+
+    /// The words of rejected comments of other AIs. Without them nobody can judge the
+    /// rejection.
+    async fn comments(&self, pr: &PrId, unseen: &[RemarkId]) -> Result<Vec<Comment>, NoJob> {
+        if unseen.is_empty() {
+            return Ok(Vec::new());
+        }
+        let talk = self.talk(pr).await.map_err(|error| no_job(&error))?;
+        let comments = unseen.iter().map(|id| {
+            let mut threads = talk.threads.iter();
+            let found = threads.find_map(|thread| {
+                let mut remarks = thread.remarks.iter();
+                remarks.find(|one| one.id == *id).map(|one| (thread, one))
+            });
+            let words = found.and_then(|(_, one)| Said::of(&self.hidden.redact(&one.text)));
+            let place = found.and_then(|(thread, _)| {
+                let place = thread.place.as_ref()?;
+                Some(Place {
+                    path: self.hidden.redact(&clean(&place.path)),
+                    // The lines have changed since.
+                    line: place.line.filter(|_| !thread.is_outdated),
+                    found: FoundPlace::Unread,
+                })
+            });
+            // The reviewer can't agree with a reason then, so the user decides.
+            let words = words.or_else(|| Said::of(NOT_THERE))?;
+            let id = id.clone();
+            Some(Comment { id, place, words })
+        });
+        Ok(comments.flatten().collect())
     }
 }
 
@@ -223,16 +255,6 @@ pub(super) fn read(given: Option<&Given>, attempt: u8, answer: Option<&Value>) -
             why,
             again: attempt < 2,
         }),
-    }
-}
-
-/// The words of rejected comments of other AIs, which are still to be read from GitHub.
-/// Without them nobody can judge the rejection, so the review can't begin.
-fn comments(unseen: &[RemarkId]) -> Result<Vec<Comment>, Failure> {
-    if unseen.is_empty() {
-        Ok(Vec::new())
-    } else {
-        not_yet()
     }
 }
 

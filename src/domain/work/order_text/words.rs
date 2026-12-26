@@ -8,7 +8,8 @@ pub(super) const CHECKS: &str = "- `failed_checks`: the checks on GitHub that fa
 pub(super) const COMMENTS: &str = "- `comments`: what AIs object to in your change, each with its \
     number. They can be wrong too. `added` is what the newest review says about it, for example \
     why a fix wasn't enough. `criterion` is the one of the story that isn't met because of it. \
-    With `user_wants`, the user has decided that it has to be fixed.\n";
+    With `user_wants`, the user has decided that it has to be fixed. With `small`, it matters \
+    little.\n";
 pub(super) const CONFLICTS: &str = "- `conflicts`: the files in which your change and the main \
     branch contradict each other. The merge has begun in this folder and is half done, \
     but Git doesn't know of it. `more` counts the files that aren't named: search for lines that \
@@ -29,10 +30,11 @@ pub(super) const FIX_COMMENTS: &str = "Look into each comment before you change 
     right, repair the cause, also where the same mistake is elsewhere in your change. If it is \
     wrong, change nothing for it and reject it. Reject it too if it asks for something that has \
     nothing to do with the story. One with `user_wants` has to be fixed: a rejection doesn't \
-    count there.";
+    count there. One with `small` is worth only a small change: if it needs more, leave it as it is \
+    and leave it out of `answers`.";
 pub(super) const ANSWERS: &str = "`answers` has one entry for each comment that you have settled: its \
     `number`, and in `how` either `fixed` or `rejected`. A rejection needs a `reason` in one or \
     two sentences for the user; otherwise `reason` is `null`. Leave out a comment that you \
     haven't settled, and never call something fixed that isn't: your change is reviewed again.";
-pub(super) const NO_ANSWERS: &str =
-    "There are no comments this time, so `answers` is an empty list.";
+/// If an agent has to answer in the form of a fix, but was told of no comments.
+pub const NO_ANSWERS: &str = "There are no comments this time, so `answers` is an empty list.";

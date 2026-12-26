@@ -3,13 +3,15 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::outside::Reading;
+use super::outside::{Built, Reading};
 use super::words::{CANNOT, cannot, no_answer};
 use crate::domain::weakened::{ControlFile, SeenChange, WeakChange};
 use crate::domain::work::{Open, Step, WeakId};
 use crate::store::{StepLine, StepPart};
 
-const TASK: &str = "Build the whole story in this folder now, with tests for it. Rules:\n\
+const TASK: &str = "Build the whole story in this folder now, with tests for it.";
+/// For everybody who changes the files.
+pub(super) const RULES: &str = "Rules:\n\
     - Never change, skip or delete a test to make it pass. Change one that is there only if the \
     story changes what it tests.\n\
     - Never weaken a check: leave the settings of tests, linters and workflows as they are, and \
@@ -17,8 +19,8 @@ const TASK: &str = "Build the whole story in this folder now, with tests for it.
     - Don't commit, don't push, don't use `git stash` and don't change the branch. After the \
     tests have passed, your files are committed for you: all but those that Git ignores. So leave \
     none that don't belong to the story.\n\
-    - Change only what the story needs.\n\n\
-    Your answer has only one part. ";
+    - Change only what the story needs.";
+const ONE_PART: &str = "Your answer has only one part.";
 
 const UNDO: &str = "The user wants the weakened checks in `undo` to be undone. Put each check in \
     `undo` back as it is in the commit `base`, and repair the code where it fails then.";
@@ -78,6 +80,21 @@ impl Undo {
     }
 }
 
+impl Undo {
+    /// As the end of a task.
+    pub fn words(&self) -> String {
+        match self {
+            Self {
+                is_wanted: false, ..
+            } => String::new(),
+            Self {
+                is_complete: true, ..
+            } => format!("\n\n{UNDO}"),
+            _ => format!("\n\n{UNDO_ALL}"),
+        }
+    }
+}
+
 /// The agent can read the lines itself.
 fn settings(file: &ControlFile) -> Value {
     json!({
@@ -87,27 +104,20 @@ fn settings(file: &ControlFile) -> Value {
     })
 }
 
-/// Whether an agent has begun to change files before this step.
+/// Whether an agent has begun to change files before this step, for the same push. `steps`
+/// are in their order.
 pub(super) fn has_begun(steps: &[StepLine], now: Uuid) -> bool {
-    steps.iter().any(|line| match &line.part {
-        StepPart::Began(record) => {
-            record.id != now && matches!(record.step, Step::Build | Step::Fix)
-        }
-        StepPart::Ended { .. } => false,
-    })
+    let began = steps.iter().rev().filter_map(|line| match &line.part {
+        StepPart::Began(record) if record.id != now => Some(record.step),
+        _ => None,
+    });
+    let mut since_push = began.take_while(|step| !matches!(step, Step::Push | Step::MergeMain));
+    since_push.any(|step| matches!(step, Step::Build | Step::Fix))
 }
 
 pub(super) fn task(undo: &Undo) -> String {
-    let undo = match undo {
-        Undo {
-            is_wanted: false, ..
-        } => String::new(),
-        Undo {
-            is_complete: true, ..
-        } => format!("\n\n{UNDO}"),
-        _ => format!("\n\n{UNDO_ALL}"),
-    };
-    format!("{TASK}{CANNOT}{undo}")
+    let undo = undo.words();
+    format!("{TASK} {RULES}\n\n{ONE_PART} {CANNOT}{undo}")
 }
 
 pub(super) fn shape() -> Value {
@@ -124,6 +134,6 @@ pub(super) fn read(answer: &Value) -> Reading {
     match cannot(answer) {
         Some(why) => Reading::GaveUp(why),
         None if answer.get("cannot").is_none() => no_answer("the agent gave no answer"),
-        None => Reading::Built(Vec::new()),
+        None => Reading::Built(Built::default()),
     }
 }

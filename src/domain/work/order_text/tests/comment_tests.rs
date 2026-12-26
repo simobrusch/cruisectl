@@ -50,12 +50,112 @@ fn the_order_says_what_the_user_wants() {
     assert!(order.explains.contains("`user_wants`") && order.task.contains("`user_wants`"));
 }
 
+/// The writer has rejected it before, and the user has decided.
+#[test]
+fn a_comment_that_the_user_wants_fixed_comes_first_too() {
+    let told = remark("r", "Rounds down.");
+    let mut case = Case::with_thread(thread(vec![remark("a", "Leaks."), told]));
+    case.wanted = vec![RemarkId("r".into())];
+
+    let comments = case.data()["comments"].clone();
+
+    assert_eq!(comments[0]["text"], "Rounds down.");
+    assert_eq!(comments[0]["user_wants"], true);
+    assert_eq!(comments[1].get("user_wants"), None);
+}
+
+fn small(id: &str) -> AiFinding {
+    AiFinding {
+        weight: Weight::Low,
+        ..finding(id, "Name it better.")
+    }
+}
+
+/// None of them is worth a round of its own.
+#[test]
+fn small_findings_only_go_along_with_other_points() {
+    let case = |told: Vec<Open>| Case {
+        told,
+        review: Some(review(vec![small("s"), finding("f", "Leaks.")])),
+        ..Case::new()
+    };
+    let point = finding_point("s");
+    for (told, comments) in [
+        (finding_point("f"), 2),
+        (remark_point("r"), 2),
+        (check(), 1),
+        (whole_run(), 1),
+        (Open::Conflict(vec!["a.rs".into()]), 1),
+        (wish(), 1),
+    ] {
+        let order = case(vec![told.clone()]).order();
+        assert_eq!(order.asked.len(), comments, "{told:?}");
+        assert_eq!(order.asked.last(), Some(&point), "the last one: {told:?}");
+        let last = &order.data["comments"][comments - 1];
+        assert_eq!(last["small"], true);
+        assert!(order.explains.contains("`small`"));
+    }
+
+    for told in [
+        vec![],
+        vec![Open::Conflict(vec![])],
+        vec![remark_point("x")],
+    ] {
+        let order = case(told).order();
+        assert!(order.data.is_empty() && order.asked.is_empty());
+    }
+    // Nobody has to hear that one is left out that nobody has asked for.
+    let mut full = case(vec![finding_point("f")]);
+    let long = said(&"a ".repeat(1_900));
+    let findings = &mut full.review.as_mut().expect("a review").findings;
+    findings.extend((0..60).map(|number| AiFinding {
+        words: long.clone(),
+        ..small(&format!("s{number}"))
+    }));
+    let order = full.order();
+    assert!(order.asked.len() < 50);
+    assert_eq!(order.not_told, []);
+}
+
+#[test]
+fn only_small_findings_that_are_open_and_about_the_code_go_along() {
+    let decided = AiFinding {
+        decision: Some(Decision::Rejects(said("No"))),
+        ..small("decided")
+    };
+    let gone = AiFinding {
+        state: FindingState::Gone { fixed: None },
+        ..small("gone")
+    };
+    let of_writer = AiFinding {
+        weight: Weight::Low,
+        ..rejected("writer", Reply::No)
+    };
+    let words = AiFinding {
+        about: About::NotDescribed,
+        ..small("words")
+    };
+    let findings = vec![finding("f", "Leaks."), decided, gone, of_writer, words];
+    let case = Case {
+        told: vec![finding_point("f")],
+        review: Some(review(findings)),
+        ..Case::new()
+    };
+    assert_eq!(case.order().asked, [finding_point("f")]);
+
+    // The review is of another commit.
+    let mut old = Case {
+        told: vec![remark_point("r")],
+        review: Some(review(vec![small("s")])),
+        ..Case::new()
+    };
+    old.review.as_mut().expect("a review").commit = next_commit();
+    assert_eq!(old.order().asked, [remark_point("r")]);
+}
+
 #[test]
 fn only_open_findings_are_told() {
-    let low = AiFinding {
-        weight: Weight::Low,
-        ..finding("low", "Taste.")
-    };
+    let low = small("low");
     let gone = AiFinding {
         state: FindingState::Gone { fixed: None },
         ..finding("gone", "Gone.")

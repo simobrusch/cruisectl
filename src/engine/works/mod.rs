@@ -13,8 +13,10 @@ mod deeds;
 mod drive;
 mod entries;
 mod findings;
+mod fix;
 mod look_up;
 mod old;
+mod open_points;
 mod outside;
 mod plan;
 mod review;
@@ -36,8 +38,8 @@ pub use self::book::StoreBook;
 use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, Said, trouble};
 use self::findings::{Findings, decision_note};
 pub use self::outside::{
-    Assignment, Book, Changed, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
-    RealClock, Reviewer, Script, Settings, Start, TestRun, Tested,
+    Assignment, Book, Changed, Clock, Cut, Failure, Folders, Given, Guide, Newest, Outside, Page,
+    Reading, RealClock, Reviewer, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
