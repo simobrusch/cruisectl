@@ -30,9 +30,10 @@ fn with_agent(state: SessionState) -> Snapshot {
                 .into(),
             format!(
                 "You and the agent both made commits, so its own are not on the branch \
-                 feat/PAY-155-cache-customer-lookup yet. Its files lie in the folder already, so \
-                 commit all that is there before you merge. Run there, one after the other: \
-                 \"git add --all\", \"git commit -m agent\", \"{MERGE}\"."
+                 feat/PAY-155-cache-customer-lookup yet. Its files lie in the folder already, and \
+                 all that is there gets committed. So look there with \"git status\" first, and \
+                 move away what doesn't belong in the repo, such as a file with a password. Then \
+                 run: \"git add --all\", \"git commit -m agent\", \"{MERGE}\"."
             ),
             format!("Its files are in {FOLDER}."),
         ],

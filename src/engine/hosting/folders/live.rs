@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 
 use super::beside::Beside;
+use super::failure::without_work;
 use super::{GitFolders, failed, is_folder_quiet, main_of, question, sha};
 use crate::agent::AgentPlace;
 use crate::clean::clean;
@@ -16,6 +17,13 @@ use crate::git::{AgentGit, Created, GitError, Imported, Trashed, WorkFolder, Wor
 
 /// Names in a text for the user.
 const MOST_NAMES: usize = 3;
+
+/// How the user gets the commits of an agent. Its files are in the folder already, so Git
+/// of the user would refuse to merge over them.
+pub(super) const MERGE: &str = "Its files lie in the folder already, and all that is there gets \
+     committed. So look there with \"git status\" first, and move away what doesn't belong in the \
+     repo, such as a file with a password. Then run: \"git add --all\", \"git commit -m agent\", \
+     \"git merge refs/agent/head\".";
 
 /// Where an agent begins.
 #[derive(Clone, Debug, PartialEq)]
@@ -143,10 +151,6 @@ impl LiveFolders for GitFolders {
             });
         }
         let imported = folders.import(&folder).await.map_err(failed)?;
-        // The files of both are the same, so Git of the user sees changes in its way.
-        let merge = "Its files lie in the folder already, so commit all that is there before you \
-                     merge. Run there, one after the other: \"git add --all\", \"git commit -m \
-                     agent\", \"git merge refs/agent/head\".";
         Ok(match imported {
             Imported::Nothing => None,
             Imported::Commits { .. } => {
@@ -154,12 +158,12 @@ impl LiveFolders for GitFolders {
             }
             Imported::Diverged { .. } => Some(format!(
                 "You and the agent both made commits, so its own are not on the branch {} yet. \
-                 {merge}",
+                 {MERGE}",
                 work.branch
             )),
             Imported::NeedsYou { submodules } => Some(format!(
                 "Its commits change other repos inside of this one ({}), so they are not on the \
-                 branch {} yet. Look at them first. {merge}",
+                 branch {} yet. Look at them first. {MERGE}",
                 names(folder.path(), &submodules),
                 work.branch
             )),
@@ -237,24 +241,28 @@ impl LiveFolders for Beside<GitFolders> {
         let (repo, path) = (repo.to_string(), path.to_path_buf());
         self.run(|inner| async move { inner.branch_at(&repo, &path).await })
             .await
+            .map_err(without_work)
     }
 
     async fn open(&self, work: &WorkPlace) -> Result<Opening, Failure> {
         let work = work.clone();
         self.run(|inner| async move { LiveFolders::open(&*inner, &work).await })
             .await
+            .map_err(without_work)
     }
 
     async fn look(&self, work: &WorkPlace) -> Result<Look, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.look(&work).await })
             .await
+            .map_err(without_work)
     }
 
     async fn take_over(&self, work: &WorkPlace) -> Result<Option<String>, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.take_over(&work).await })
             .await
+            .map_err(without_work)
     }
 
     async fn leave(&self, place: &AgentPlace) {

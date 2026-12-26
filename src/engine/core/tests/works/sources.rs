@@ -234,7 +234,7 @@ async fn an_agent_that_the_settings_do_not_allow_any_more_gets_nothing() {
     );
 
     let gone = "Your settings have no repo shop/billing-api any more, or its folder is missing. \
-        Bring it back to go on";
+        Bring it back, or drop this work";
     assert_eq!(means("", true, &claude).await, failure(gone, false));
 
     let away = means(&of_repo(""), false, &claude)

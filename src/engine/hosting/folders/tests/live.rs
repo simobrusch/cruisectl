@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::agent::AgentPlace;
-use crate::engine::hosting::folders::live::{LiveFolders, Opening};
+use crate::engine::hosting::folders::Beside;
+use crate::engine::hosting::folders::live::{LiveFolders, MERGE, Opening};
 use crate::git::AgentGit;
 
 impl Site {
@@ -131,6 +132,37 @@ async fn after_another_checkout_the_user_hears_how_an_agent_can_start_again() {
     site.open().await;
 }
 
+/// A session has no work that could be dropped.
+#[tokio::test]
+async fn without_its_repo_a_session_only_says_to_bring_it_back() {
+    let site = Site::new().await;
+    site.write_settings(String::new());
+    let folders = Beside::new(site.folders);
+    let text = "Your settings have no repo shop/pay any more, or its folder is missing. Bring it \
+         back";
+    let whys = [
+        LiveFolders::open(&folders, &place()).await.err(),
+        folders.look(&place()).await.err(),
+        folders.take_over(&place()).await.err(),
+        folders.branch_at("shop/pay", Path::new("/pay")).await.err(),
+    ];
+    for failure in whys {
+        assert_eq!(failure.expect("a refusal").why, text);
+    }
+}
+
+/// A file with a secret in it would stay in the history, also if a later commit deletes it.
+#[test]
+fn the_user_looks_at_the_files_before_all_of_them_are_committed() {
+    let (look, rest) = MERGE.split_once("move away").expect("what to do with them");
+    assert_eq!(commands_in(look), ["status"]);
+    let rest = commands_in(rest);
+    assert_eq!(
+        rest,
+        ["add --all", "commit -m agent", "merge refs/agent/head"]
+    );
+}
+
 /// Both have commits and files that nobody has committed, and the agent has a new file and a
 /// changed one.
 fn both_work(site: &Site, place: &AgentPlace) {
@@ -144,13 +176,15 @@ fn both_work(site: &Site, place: &AgentPlace) {
     fs::write(own, "own and later\n").expect("write");
 }
 
+fn commands_in(told: &str) -> Vec<&str> {
+    let parts = told.split('"');
+    parts.filter_map(|part| part.strip_prefix("git ")).collect()
+}
+
 /// Runs the commands of a text as they stand there, and nothing else.
 fn do_as_told(site: &Site, place: &AgentPlace, told: &str) {
-    let commands: Vec<_> = told
-        .split('"')
-        .filter_map(|part| part.strip_prefix("git "))
-        .collect();
-    assert_eq!(commands.len(), 3, "{told}");
+    let commands = commands_in(told);
+    assert_eq!(commands.len(), 4, "{told}");
     for command in commands {
         site.user_git(place, &command.split(' ').collect::<Vec<_>>());
     }

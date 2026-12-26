@@ -13,15 +13,15 @@ the last words
 
 
 
-
  Another branch or commit was checked out in its folder, so cruisectl stopped
  it: its files would have got mixed up. Start it again for the story.
  The branch feat/PAY-155-cache-customer-lookup was on GitHub already, so the
  agent goes on with it.
  You and the agent both made commits, so its own are not on the branch
  feat/PAY-155-cache-customer-lookup yet. Its files lie in the folder already,
- so commit all that is there before you merge. Run there, one after the other:
- "git add --all", "git commit -m agent", "git merge refs/agent/head".
+ and all that is there gets committed. So look there with "git status" first,
+ and move away what doesn't belong in the repo, such as a file with a password.
+ Then run: "git add --all", "git commit -m agent", "git merge refs/agent/head".
  Its files are in
  /home/alexandra/.local/share/cruisectl/default/work/shop/billing-api/feat-PAY-
  155-cache-customer-lookup.
