@@ -76,9 +76,10 @@ impl WantedFiles {
             is_skipped: test.is_skipped,
         });
         self.tests.found.extend(found);
-        let unread = named.unsure.into_iter().map(|name| Unread {
+        let unread = named.unsure.into_iter().map(|doubt| Unread {
             path: path.into(),
-            name: name.into(),
+            name: doubt.name.into(),
+            why: doubt.why,
         });
         self.tests.unread.extend(unread);
     }

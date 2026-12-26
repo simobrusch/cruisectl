@@ -273,7 +273,7 @@ impl Walk<'_, '_> {
 }
 
 /// The brace after `throws A, B`.
-fn behind_throws(scan: &Scan, from: usize) -> Option<usize> {
+pub(super) fn behind_throws(scan: &Scan, from: usize) -> Option<usize> {
     let mut i = from;
     while scan.is_word(i) || matches!(scan.code(i), "," | ".") {
         i += 1;

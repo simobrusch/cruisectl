@@ -36,6 +36,7 @@ mod rest;
 mod rust;
 mod script;
 mod search;
+mod sure;
 mod texts;
 mod unsure;
 mod ways;

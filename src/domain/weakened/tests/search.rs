@@ -13,7 +13,7 @@ fn search<'n>(path: &str, source: &str, names: &[&'n str]) -> Named<'n> {
 /// The line of a test with this name, and whether it is always skipped.
 fn one(path: &str, source: &str, name: &str) -> (u32, bool) {
     let named = search(path, source, &[name]);
-    assert_eq!(named.unsure, [""; 0], "{name} in {source}");
+    assert_eq!(named.unsure, [], "{name} in {source}");
     let [test] = named.found.as_slice() else {
         panic!("{name}: {named:?} in {source}");
     };
@@ -26,9 +26,13 @@ fn nothing(path: &str, source: &str, name: &str) {
     assert_eq!(named, Named::default(), "{name} in {source}");
 }
 
+fn unsure_names<'n>(named: &Named<'n>) -> Vec<&'n str> {
+    named.unsure.iter().map(|doubt| doubt.name).collect()
+}
+
 fn unsure(path: &str, source: &str, name: &str) {
     let named = search(path, source, &[name]);
-    assert_eq!(named.unsure, [name], "{name} in {source}");
+    assert_eq!(unsure_names(&named), [name], "{name} in {source}");
 }
 
 const RUST: &str =
@@ -108,7 +112,9 @@ fn a_title_is_what_the_code_says() {
         (r#""\U0001f600 a""#, "😀 a"),
     ];
     for (title, name) in go {
-        let source = format!("func TestPay(t *testing.T) {{\n t.Run({title}, run)\n}}");
+        let source = format!(
+            "func TestPay(t *testing.T) {{\n t.Run({title}, func(t *testing.T) {{ b(t) }})\n}}"
+        );
         assert_eq!(one("pay_test.go", &source, name), (2, false));
     }
 }
@@ -286,11 +292,6 @@ fn a_test_that_runs_sometimes_is_not_skipped() {
         ),
         (
             "src/test/PTest.java",
-            "abstract class PTest { @Test void a() {} }",
-            "a",
-        ),
-        (
-            "src/test/PTest.java",
             "class PTest { @Test @EnabledOnOs(LINUX) void a() {} }",
             "a",
         ),
@@ -447,7 +448,7 @@ fn other_calls_make_no_names() {
         "describe.each(['takes visa'])('c %s', () => { it('b', () => {}); });",
         "it('b', ctx => { ctx.skip(old, 'takes visa'); });",
         "it('b', async () => { await test.step(kind, () => { pay('takes visa'); }); });",
-        "it('b', () => { test('takes visa'); test(kind); });",
+        "it('b', () => { run('takes visa'); test(kind); });",
     ];
     for source in script {
         nothing("p.test.js", source, "takes visa");
@@ -462,7 +463,7 @@ fn the_word_for_a_made_name_is_no_name() {
     nothing("p.test.js", "it(name, () => {});", "name");
     let source = "it(name, () => { pay('name', 1); });";
     let named = search("p.test.js", source, &["name"]);
-    assert_eq!((named.found.len(), named.unsure), (0, vec!["name"]));
+    assert_eq!((named.found.len(), unsure_names(&named)), (0, vec!["name"]));
     let source = "it.runIf('CI' in env)('takes visa', () => {});";
     assert_eq!(one("p.test.js", source, "takes visa"), (1, false));
 }
@@ -505,7 +506,11 @@ fn a_file_that_nobody_can_follow_is_unsure_for_the_names_in_it() {
     ];
     for (path, source, name, other) in cases {
         let named = search(path, source, &[other, name]);
-        assert_eq!((named.found.len(), named.unsure), (0, vec![name]), "{path}");
+        assert_eq!(
+            (named.found.len(), unsure_names(&named)),
+            (0, vec![name]),
+            "{path}"
+        );
     }
     // With letters written as numbers, nobody can look for a word.
     unsure("p.test.js", "it('Z\\u00fcrich', () => {", "Zürich");
@@ -518,7 +523,8 @@ fn a_file_that_nobody_can_follow_is_unsure_for_the_names_in_it() {
 fn a_file_without_its_text_is_unsure_for_every_name() {
     let large = "a ".repeat(MB / 2 + 1);
     let names = ["takes visa", "a"];
-    let search = |path, text: &Text, is_meant| tests_named(path, text, &names, is_meant).unsure;
+    let search =
+        |path, text: &Text, is_meant| unsure_names(&tests_named(path, text, &names, is_meant));
 
     for text in [Text::TooLarge(String::new()), Text::NotText(String::new())] {
         assert_eq!(search("p.test.js", &text, false), names);
@@ -546,6 +552,12 @@ fn only_files_that_can_have_tests_are_read() {
         "a.py",
         "test/pay_test.rb",
         "a.bats",
+        // No language that is known here, but the name says enough.
+        "tests/pay_test.zig",
+        "test/pay_test.gleam",
+        "src/pay.test.vue",
+        "tests/pay.robot",
+        "test/pay.coffee",
     ] {
         assert!(can_have_tests(path), "{path}");
     }
@@ -556,6 +568,13 @@ fn only_files_that_can_have_tests_are_read() {
         "lib/pay.rb",
         "Cargo.lock",
         "tests/a.json",
+        "tests/pay_test.json",
+        "pay_test.snap",
+        "test.log",
+        "docs/test.md",
+        ".github/workflows/test.yml",
+        "lib/pay.zig",
+        "latest.zig",
     ] {
         assert!(!can_have_tests(path), "{path}");
     }

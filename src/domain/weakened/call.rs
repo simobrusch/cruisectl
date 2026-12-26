@@ -15,14 +15,14 @@ pub(super) const MAX_OPTIONS: usize = 50;
 /// What a test function is called with, such as `it.skip.each([1])('pays', ...)`.
 pub(super) struct Call<'a> {
     at: usize,
-    base: Base,
+    pub base: Base,
     /// The words behind the dots, each with its token.
-    words: Vec<(&'a str, usize)>,
+    pub words: Vec<(&'a str, usize)>,
     /// The condition of `skipIf` or `runIf`.
-    condition: Option<(usize, usize)>,
-    args: Option<usize>,
+    pub condition: Option<(usize, usize)>,
+    pub args: Option<usize>,
     /// What `each` is given.
-    table: Option<(usize, usize)>,
+    pub table: Option<(usize, usize)>,
     /// Whether a word is worked out only when the test runs.
     is_computed: bool,
 }
@@ -107,8 +107,7 @@ impl<'a> Call<'a> {
         let Some(open) = self.args.filter(|_| is_clear) else {
             return false;
         };
-        let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
-        self.words.iter().all(is_known) && scan.is_text(open + 1) && scan.code(open + 2) == ","
+        self.is_known() && scan.is_text(open + 1) && scan.code(open + 2) == ","
     }
 
     fn follow(&mut self, scan: &Scan<'a>) {
@@ -199,7 +198,7 @@ impl<'a> Call<'a> {
         Ok(())
     }
 
-    fn is_group(&self) -> bool {
+    pub(super) fn is_group(&self) -> bool {
         matches!(
             self.base,
             Base::Group | Base::SkippedGroup | Base::OnlyGroup
@@ -219,12 +218,17 @@ impl<'a> Call<'a> {
             && (has_table || !is_plain(&parts[0]))
     }
 
-    fn is_test(&self, scan: &Scan, parts: &[(usize, usize)], is_named: bool) -> bool {
+    /// Whether all its words are known here.
+    pub(super) fn is_known(&self) -> bool {
         let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
+        self.words.iter().all(is_known)
+    }
+
+    fn is_test(&self, scan: &Scan, parts: &[(usize, usize)], is_named: bool) -> bool {
         let is_skipped = self.words.iter().any(|(word, _)| SKIPS.contains(word));
         !self.is_group()
             && self.base != Base::Running
-            && self.words.iter().all(is_known)
+            && self.is_known()
             && if is_skipped {
                 is_named
             } else {
@@ -386,6 +390,6 @@ fn options(scan: &Scan, (from, to): (usize, usize)) -> Vec<Mark> {
 }
 
 /// `[]`
-fn is_empty(scan: &Scan, (from, to): (usize, usize)) -> bool {
+pub(super) fn is_empty(scan: &Scan, (from, to): (usize, usize)) -> bool {
     from + 2 == to && scan.partner(from) == Some(from + 1)
 }

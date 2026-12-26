@@ -1,0 +1,229 @@
+use super::*;
+
+const A: &str = "a";
+
+#[test]
+fn the_plain_tests_of_rust_are_sure() {
+    check(
+        "p.rs",
+        A,
+        &[
+            (Runs, "#[test]\nfn a() { b(); }"),
+            (Runs, "mod b { mod tests { #[test] fn a() { b(); } } }"),
+            (
+                Runs,
+                "#[cfg(test)]\n#[allow(clippy::pedantic)]\nmod tests {\n use super::*;\n \
+                 #[test]\n fn a() -> Result<(), E> { b()?; Ok(()) }\n}",
+            ),
+            (
+                Runs,
+                "#[tokio::test(flavor = \"multi_thread\")]\nasync fn a() { b().await; }",
+            ),
+            (Runs, "/// Pays.\n#[serial]\n#[test]\npub fn a() { b(); }"),
+            (
+                Runs,
+                "#[rstest]\n#[case(1)]\n#[case::two(2)]\nfn a(#[case] b: u8) { c(b); }",
+            ),
+            (Runs, "#[test_case(1; \"one\")]\nfn a(b: u8) { c(b); }"),
+            (
+                Runs,
+                "#[doc = \"x\"]\n#[test]\n#[expect(unused)]\n#[inline]\nfn a() { b(); }",
+            ),
+            (
+                Runs,
+                "proptest! {\n #![proptest_config(c())]\n #[test]\n fn a(b in c()) { d(b); }\n}",
+            ),
+            (Runs, "#![cfg(test)]\n#[test] fn a() { b(); }"),
+            (
+                Runs,
+                "#[test]\nfn a() { b!(c); }\nmacro_rules! b { ($a:tt) => {} }",
+            ),
+        ],
+    );
+}
+
+/// `cargo test` always sets `test`.
+#[test]
+fn a_condition_of_rust_has_the_value_that_it_has_in_a_test() {
+    let test = "#[test] fn a() { b(); }";
+    let cases = [
+        (Runs, "test"),
+        (Runs, "all()"),
+        (Runs, "not(any())"),
+        (Runs, "true"),
+        (Runs, "any(test, windows)"),
+        (Runs, "all(test, feature = \"x\")"),
+        (Runs, "not(windows)"),
+        (Runs, "not(feature = \"test\")"),
+        (Skipped, "not(test)"),
+        (Skipped, "any()"),
+        (Skipped, "false"),
+        (Skipped, "not(all())"),
+        (Skipped, "all(unix, any())"),
+        (Skipped, "all(unix, not(test))"),
+        (Unsure, "unix, windows"),
+        (Unsure, "sum(test)"),
+    ];
+    for (expected, condition) in cases {
+        check(
+            "p.rs",
+            A,
+            &[
+                (expected, &format!("#[cfg({condition})]\n{test}")),
+                (
+                    expected,
+                    &format!("#[cfg({condition})]\nmod b {{ {test} }}"),
+                ),
+                (expected, &format!("#![cfg({condition})]\n{test}")),
+                (
+                    expected,
+                    &format!("mod b {{ #![cfg({condition})]\n{test} }}"),
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_test_of_rust_that_is_ignored_for_sure_is_skipped() {
+    check(
+        "p.rs",
+        A,
+        &[
+            (Skipped, "#[test]\n#[ignore = \"later\"]\nfn a() { b(); }"),
+            (
+                Skipped,
+                "#[cfg_attr(test, ignore)]\n#[test] fn a() { b(); }",
+            ),
+            (
+                Skipped,
+                "#[cfg_attr(all(), ignore)]\n#[test] fn a() { b(); }",
+            ),
+            (
+                Skipped,
+                "#[cfg_attr(not(any()), ignore)]\n#[test] fn a() { b(); }",
+            ),
+            (Skipped, "#[cfg_attr(any(), test)]\nfn a() { b(); }"),
+            (
+                Skipped,
+                "#[cfg(false)] mod x { mod y { #[test] fn a() { b(); } } }",
+            ),
+            (
+                Skipped,
+                "#[test] fn a() { if true { return; } assert!(false); }",
+            ),
+            (
+                Runs,
+                "#[cfg_attr(not(test), ignore)]\n#[test] fn a() { b(); }",
+            ),
+            (
+                Runs,
+                "#[cfg_attr(windows, ignore)]\n#[test] fn a() { b(); }",
+            ),
+            (Runs, "#[cfg_attr(test, test)]\nfn a() { b(); }"),
+            (
+                Runs,
+                "#[cfg_attr(all(test, windows), ignore)]\n#[test] fn a() { b(); }",
+            ),
+            // Both conditions have to be true.
+            (
+                Runs,
+                "#[cfg_attr(test, cfg_attr(windows, ignore))]\n#[test] fn a() { b(); }",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_test_of_rust_in_other_code_is_a_doubt() {
+    check(
+        "p.rs",
+        A,
+        &[
+            (Unsure, "const _: () = { #[test] fn a() { b(); } };"),
+            (Unsure, "static B: u8 = { #[test] fn a() { b(); } 1 };"),
+            (Unsure, "impl X { #[test] fn a() { b(); } }"),
+            (Unsure, "trait X { #[test] fn a() { b(); } }"),
+            (
+                Unsure,
+                "macro_rules! drop_it { ($($t:tt)*) => {} }\ndrop_it! { #[test] fn a() { b(); } }",
+            ),
+            (
+                Unsure,
+                "const T: &str = stringify! { #[test] fn a() { b(); } };",
+            ),
+            (
+                Unsure,
+                "cfg_if! { if #[cfg(unix)] { #[test] fn a() { b(); } } }",
+            ),
+            (
+                Unsure,
+                "macro_rules! c { () => { #[test] fn a() { b(); } } }\nfn b() { let c = 1; }",
+            ),
+            (
+                Unsure,
+                "macro_rules! c { () => { #[test] fn a() { b(); } } }\nc!();",
+            ),
+            // A file that this one names later can use it.
+            (
+                Unsure,
+                "macro_rules! c { () => { #[test] fn a() { b(); } } }\nmod d;",
+            ),
+            (
+                Unsure,
+                "macro_rules! c { () => { mod d { #[test] fn a() { b(); } } } }\nc!();",
+            ),
+            (
+                Unsure,
+                "mod b { drop_it! { mod c { #[test] fn a() { b(); } } } }",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_attribute_that_nobody_knows_is_a_doubt() {
+    check(
+        "p.rs",
+        A,
+        &[
+            (Unsure, "#[no_test] fn a() { b(); }"),
+            (Unsure, "#[apply(cards)] fn a() { b(); }"),
+            (Unsure, "#[only_on_mondays]\n#[test] fn a() { b(); }"),
+            (
+                Unsure,
+                "#[only_on_mondays]\nmod c { #[test] fn a() { b(); } }",
+            ),
+            (
+                Unsure,
+                "#[cfg_attr(windows, only_on_mondays)]\n#[test] fn a() { b(); }",
+            ),
+            // These are no tests, whatever else the file has.
+            (Nothing, "fn a() { b(); }\n#[test] fn b() { a(); }"),
+            (
+                Nothing,
+                "#[inline]\n#[must_use]\nfn a() { b(); }\n#[test] fn b() { a(); }",
+            ),
+            (Nothing, "fn b() { #[test] fn a() { c(); } }"),
+            (
+                Nothing,
+                "/* /* */ #[test] fn a() {} */ #[doc = \"#[test] fn a() {}\"] fn b() {}",
+            ),
+            (
+                Nothing,
+                "const B: &str = r##\"\n#[test]\nfn a() {}\n\"# \"##;",
+            ),
+        ],
+    );
+}
+
+/// `rstest` and others make names from what stands in their brackets.
+#[test]
+fn a_name_from_an_attribute_is_a_doubt() {
+    let source = "#[test_case(1; \"takes visa\")]\nfn a(b: u8) { c(b); }";
+    check("p.rs", "takes_visa", &[(Unsure, source)]);
+    let source = "#[rstest]\n#[case::takes_visa(1)]\nfn a(#[case] b: u8) { c(b); }";
+    check("p.rs", "takes_visa", &[(Unsure, source)]);
+    let source = "#[deprecated = \"takes visa\"]\nfn b() {}\n#[test]\nfn a() { c(); }";
+    check("p.rs", "takes_visa", &[(Nothing, source)]);
+}

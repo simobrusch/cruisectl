@@ -1,0 +1,59 @@
+//! Which names of a file of JavaScript stand for something of its own.
+
+use std::collections::HashSet;
+
+use super::super::aliases::Aliases;
+use super::super::scan::Scan;
+
+/// How many brackets around a name can belong to what a function is given.
+const MAX_BRACKETS: usize = 4;
+
+/// The names that are declared, given to a function, or get another value. What is
+/// known as another name for a function of a library is none.
+pub(super) fn redefined<'a>(scan: &Scan<'a>, aliases: &Aliases<'a>) -> HashSet<&'a str> {
+    let names = (0..scan.tokens.len()).filter(|&i| scan.is_word(i) && scan.before(i) != ".");
+    let names = names.filter(|&i| !aliases.is_defined_at(i) && is_redefined(scan, i));
+    names.map(|i| scan.code(i)).collect()
+}
+
+fn is_redefined(scan: &Scan, i: usize) -> bool {
+    let sign = scan.code(i + 1);
+    let gets_value = sign == "=" && !matches!(scan.code(i + 2), "=" | ">");
+    if matches!(scan.before(i), "function" | "class") {
+        return true;
+    }
+    if gets_value {
+        return !is_extended(scan, i + 2);
+    }
+    // `check as it`, but not `it as check`
+    if scan.before(i) == "as" {
+        return scan.code(i.saturating_sub(2)) != scan.code(i);
+    }
+    let is_given = sign == "=" && scan.code(i + 2) == ">";
+    is_given || matches!(sign, "," | "}" | ")" | "]" | ":") && is_in_head(scan, i)
+}
+
+/// `base.extend({ ... })` is still a function that makes tests.
+fn is_extended(scan: &Scan, from: usize) -> bool {
+    scan.is_word(from) && scan.code(from + 1) == "." && scan.code(from + 2) == "extend"
+}
+
+/// Whether a name is in the brackets before the code of a function, or in
+/// `const { it } = ...`.
+fn is_in_head(scan: &Scan, i: usize) -> bool {
+    let around = std::iter::successors(scan.outer(i), |&i| scan.outer(i));
+    for open in around.take(MAX_BRACKETS) {
+        let end = scan.skip(open);
+        match scan.code(open) {
+            "{" | "[" if matches!(scan.before(open), "const" | "let" | "var") => return true,
+            "(" => {
+                let is_arrow = (scan.code(end), scan.code(end + 1)) == ("=", ">");
+                let is_named = scan.code(open.saturating_sub(2)) == "function";
+                return is_arrow || is_named || scan.before(open) == "function";
+            }
+            "{" | "[" => {}
+            _ => return false,
+        }
+    }
+    false
+}

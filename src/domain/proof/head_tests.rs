@@ -43,6 +43,7 @@ fn unread(path: &str, name: &str) -> Unread {
     Unread {
         path: path.into(),
         name: name.into(),
+        why: "nobody could read the file",
     }
 }
 
@@ -184,6 +185,40 @@ fn the_file_of_a_proposal_is_always_read() {
     let tests = search(std::slice::from_ref(&proposal), &[(PAY, whole(PAY_TEXT))]);
     let state = prove(&proposal, tests, &["takes_visa"]);
     assert_eq!(state, ProofState::Missing(Why::NotThere));
+}
+
+/// The run that passed can be of the other test, and most runs name no files.
+#[test]
+fn a_second_test_in_any_form_is_a_doubt() {
+    let name = "takes visa";
+    let proposal = proposal("a.test.js", name);
+    let one = "if (process.env.OLD) { it('takes visa', () => { expect(pay()).toBe(1); }); }";
+    let others = [
+        "for (const c of Object.keys({ visa: 1 })) it(`takes ${c}`, () => {});",
+        "test('b', async t => { await t.test('takes visa', () => {}); });",
+        "Deno.test('takes visa', () => {});",
+        "check('takes visa', () => {});",
+        "it('takes \\x76isa', () => {});",
+        "it('takes visa', () => {});",
+    ];
+    for other in others {
+        let both = format!("{one}\n{other}");
+        for files in [
+            vec![("a.test.js", whole(one)), ("b.test.js", whole(other))],
+            vec![("a.test.js", whole(&both))],
+        ] {
+            let tests = search(std::slice::from_ref(&proposal), &files);
+            let state = prove(&proposal, tests, &[name]);
+            let is_doubt = matches!(state, ProofState::Missing(Why::SeveralTests | Why::NotRead));
+            assert!(is_doubt, "{state:?} for {other} in {} files", files.len());
+        }
+    }
+    let tests = search(
+        std::slice::from_ref(&proposal),
+        &[("a.test.js", whole(one))],
+    );
+    let state = prove(&proposal, tests, &[name]);
+    assert!(matches!(state, ProofState::Holds { .. }), "{state:?}");
 }
 
 #[test]

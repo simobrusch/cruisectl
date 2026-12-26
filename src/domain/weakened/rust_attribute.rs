@@ -13,7 +13,7 @@ pub(super) struct Attribute<'a> {
     /// The last word of its path, such as `test` of `tokio::test`.
     pub name: &'a str,
     /// The tokens between its brackets or behind its `=`.
-    args: Option<(usize, usize)>,
+    pub args: Option<(usize, usize)>,
     /// All its tokens.
     pub span: (usize, usize),
     /// The condition of the `cfg_attr` around it.

@@ -195,7 +195,7 @@ fn function<'a>(
 }
 
 /// Go runs `TestPay` and `Test_pay`, but not `Testpay`.
-fn is_test(name: &str) -> bool {
+pub(super) fn is_test(name: &str) -> bool {
     ["Test", "Fuzz", "Example"]
         .iter()
         .filter_map(|start| name.strip_prefix(start))
@@ -224,7 +224,7 @@ fn part(found: &mut Collector, scan: &Scan, i: usize) {
 }
 
 /// The names of values from `testing`, such as `t *testing.T`.
-fn testers<'a>(scan: &Scan<'a>) -> HashSet<&'a str> {
+pub(super) fn testers<'a>(scan: &Scan<'a>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
     for i in 0..scan.tokens.len() {
         let after = i + 1 + usize::from(scan.code(i + 1) == "*");

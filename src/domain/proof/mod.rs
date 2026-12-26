@@ -190,12 +190,15 @@ pub struct HeadTests {
 }
 
 /// A file that may have a test with this name, and nobody can tell: it is too
-/// large or in an unknown language, or it makes names while it runs.
+/// large or in an unknown language, it makes names while it runs, or its code has a
+/// form that no known runner surely runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unread {
     /// As in [`HeadTest`].
     pub path: String,
     pub name: String,
+    /// Why nobody can tell, in plain words.
+    pub why: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
