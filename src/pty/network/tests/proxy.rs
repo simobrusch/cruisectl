@@ -152,11 +152,8 @@ async fn an_address_that_changes_after_the_check_is_refused() {
 
 #[tokio::test]
 async fn a_host_that_can_not_be_reached_is_named() {
-    // Nobody listens there any more.
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        listener.local_addr().expect("an address")
-    };
+    let kept = KeptPort::new();
+    let closed = kept.address();
     let proxy = Proxy::new(MadeUp::new(&[&[PUBLIC]], closed));
     assert!(proxy.answer(HOST).await.contains("could not be reached"));
     let proxy = Proxy::new(MadeUp::new(&[], closed));

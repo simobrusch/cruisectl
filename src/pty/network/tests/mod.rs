@@ -1,3 +1,4 @@
+mod kept_port;
 mod proxy;
 mod sandbox;
 
@@ -9,6 +10,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+pub(crate) use kept_port::KeptPort;
 
 use super::hello::tests::hello;
 use super::*;
