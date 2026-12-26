@@ -99,6 +99,15 @@ impl Gate {
         drop(passed.unwrap_or_else(PoisonError::into_inner));
     }
 
+    /// The UI has ended, so whatever is typed from now on is for the shell.
+    /// Doesn't wait for the reader.
+    pub fn leave(&self) {
+        let mut state = self.state();
+        if *state != State::Gone {
+            *state = State::Stops;
+        }
+    }
+
     /// The reader has ended.
     pub fn close(&self) {
         self.set(State::Gone);

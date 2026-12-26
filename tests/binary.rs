@@ -1,5 +1,7 @@
 //! Runs the real program: its commands, and its UI in a pseudo-terminal.
 
+#[path = "binary/closing.rs"]
+mod closing;
 #[path = "binary/comments.rs"]
 mod comments;
 #[path = "binary/crash.rs"]

@@ -20,11 +20,11 @@ use super::home::{Home, until};
 use super::ui::Ui;
 
 /// The home folder of the test, where files tell each side what to do.
-fn file(name: &str) -> PathBuf {
+pub fn file(name: &str) -> PathBuf {
     PathBuf::from(env::var_os("HOME").expect("a home")).join(name)
 }
 
-fn run_ui(sender: Sender, inputs: &Receiver, on_effect: impl FnMut(Effect)) -> io::Result<()> {
+pub fn run_ui(sender: Sender, inputs: &Receiver, on_effect: impl FnMut(Effect)) -> io::Result<()> {
     terminal::end_on_panic();
     let paths = Paths::for_profile(&Profile::demo()).expect("paths");
     let editor = Editor::of_user(&paths, |_| None);
@@ -85,13 +85,16 @@ fn ui_with_a_panic_while_it_closes() {
 
 /// Opens this test program with one of the tests above.
 fn open(home: &Home, test: &str) -> Ui {
-    let name = format!("crash::{test}");
-    let ui = home.open(&["--ignored", "--exact", &name, "--nocapture"]);
+    open_test(home, &format!("crash::{test}"))
+}
+
+pub fn open_test(home: &Home, name: &str) -> Ui {
+    let ui = home.open(&["--ignored", "--exact", name, "--nocapture"]);
     ui.wait_for(&["Loading..."]);
     ui
 }
 
-fn home_of_this_program() -> Home {
+pub fn home_of_this_program() -> Home {
     Home::new().with_program(env::current_exe().expect("this program"))
 }
 
