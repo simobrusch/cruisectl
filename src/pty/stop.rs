@@ -8,7 +8,7 @@ use std::time::Duration;
 use rustix::process::Signal;
 use tokio::process::Child;
 use tokio::sync::{oneshot, watch};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::crew::Crew;
 use super::helper::{id_of, watch_exit};
@@ -83,6 +83,8 @@ pub(super) struct Session {
     exit: oneshot::Receiver<()>,
     has_exited: bool,
     crew: Crew,
+    /// It had its time to end by itself.
+    is_ending: bool,
     is_done: bool,
     /// Its lock goes only when nothing can use it any more.
     home: Option<Box<AgentHome>>,
@@ -102,6 +104,7 @@ impl Session {
             exit,
             has_exited: false,
             crew,
+            is_ending: false,
             is_done: false,
             home: None,
             open: None,
@@ -183,22 +186,28 @@ impl Session {
 
     /// Ends what is left, and says who could not be ended.
     async fn end(&mut self) -> (Ended, Vec<Leftover>) {
-        let ending = async {
-            loop {
-                self.crew.look().await;
-                // A search that finds nothing is the last one.
-                if self.crew.left().is_empty() {
-                    break;
-                }
-                self.kill();
-                self.pause().await;
+        self.is_ending = true;
+        let mut last = None;
+        loop {
+            // On a busy computer this can take long. The time only counts from the
+            // first kill, or else it could be over before anything was killed.
+            self.crew.look().await;
+            // A search that finds nothing is the last one.
+            if self.crew.left().is_empty() {
+                break;
             }
-            // The program itself ends even if it looks detached, or can't be found.
-            // Dropping it does the same, but only after the wait.
             self.kill();
-            self.exited().await;
-        };
-        let _ = timeout(LAST_WAIT, ending).await;
+            let last = *last.get_or_insert_with(|| Instant::now() + LAST_WAIT);
+            self.pause().await;
+            if Instant::now() >= last {
+                break;
+            }
+        }
+        // The program itself ends even if it looks detached, or can't be found.
+        // Dropping it does the same, but only after the wait.
+        self.kill();
+        let last = last.unwrap_or_else(|| Instant::now() + LAST_WAIT);
+        let _ = timeout_at(last, self.exited()).await;
         // Its number is free for others from here on.
         let status = if self.has_exited {
             self.child.wait().await.ok()
@@ -218,18 +227,20 @@ impl Session {
     }
 }
 
-/// For a runtime that ends in the middle. A shell is not killed, since it may
-/// want to save something. But its jobs have to hear of the end from us: bash
-/// only tells them if the signal reaches it before the end of its input does.
+/// For a runtime that ends in the middle. A shell that still has time is not
+/// killed, since it may want to save something. But its jobs have to hear of the
+/// end from us: bash only tells them if the signal reaches it before the end of
+/// its input does.
 impl Drop for Session {
     fn drop(&mut self) {
         if self.is_done {
             return;
         }
-        if self.crew.is_sandbox() {
+        // Only does something for a shell.
+        self.crew.look_at_once();
+        if self.crew.is_sandbox() || self.is_ending {
             self.kill();
         } else {
-            self.crew.look_at_once();
             self.crew.ask_to_end();
         }
     }
@@ -250,4 +261,97 @@ fn how(status: ExitStatus, in_bwrap: bool) -> Ended {
         return Ended::Signal(signal);
     }
     Ended::Code(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Stdio;
+    use std::sync::mpsc::{Sender, channel};
+    use std::thread;
+
+    use rustix::process::Pid;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+    use tokio::runtime::Builder;
+    use tokio::task::spawn_blocking;
+
+    use super::*;
+    use crate::family::{Process, Started};
+
+    /// A shell with a child, of which neither ends when it is hung up.
+    struct Stubborn {
+        session: Session,
+        all: Started,
+    }
+
+    impl Stubborn {
+        async fn start() -> Self {
+            // It has this instead of a terminal, or else it would look detached.
+            let terminal = "/dev/null";
+            let script = "trap '' HUP; sleep 1000 & echo $!; wait";
+            let mut command = Command::new("setsid");
+            command.args(["sh", "-c", script]).stdin(Stdio::null());
+            let mut child = command.stdout(Stdio::piped()).spawn().expect("start");
+            let id = id_of(child.id().expect("it runs")).expect("an id");
+            let mut line = String::new();
+            let output = child.stdout.take().expect("an output");
+            let mut output = BufReader::new(output);
+            output.read_line(&mut line).await.expect("read");
+            let other = Pid::from_raw(line.trim().parse().expect("a number"));
+            let all = [Some(id), other].map(|id| Process::of(id.expect("an id")));
+            let all = Started(all.map(|one| one.expect("it runs")).into());
+            let mut crew = Crew::in_terminal(id, terminal.into(), Process::send);
+            crew.look().await;
+            assert_eq!(crew.left().len(), 2);
+            let session = Session::new(child, crew).expect("a thread");
+            Self { session, all }
+        }
+    }
+
+    /// Runs this where a search only gets a thread once the sender is gone, as
+    /// on a very busy computer.
+    fn while_busy<F: Future>(work: impl FnOnce(Stubborn, Sender<()>) -> F) -> F::Output {
+        let mut runtime = Builder::new_current_thread();
+        let runtime = runtime.enable_all().max_blocking_threads(1).build();
+        runtime.expect("a runtime").block_on(async {
+            let shell = Stubborn::start().await;
+            let (release, held) = channel::<()>();
+            spawn_blocking(move || held.recv());
+            work(shell, release).await
+        })
+    }
+
+    #[test]
+    fn a_program_ends_even_if_the_search_for_it_takes_long() {
+        while_busy(|mut shell, release| async move {
+            thread::spawn(move || {
+                thread::sleep(LAST_WAIT + Duration::from_secs(1));
+                drop(release);
+            });
+
+            let (ended, left) = shell.session.end().await;
+
+            assert_eq!((ended, left), (Ended::Signal(9), Vec::new()));
+            assert!(shell.all.is_gone());
+        });
+    }
+
+    /// It had its time to save something.
+    #[test]
+    fn a_program_that_is_being_ended_is_killed_if_the_runtime_ends() {
+        while_busy(|mut shell, release| async move {
+            let _release = release;
+            let ending = shell.session.end();
+            assert!(timeout(Duration::from_millis(50), ending).await.is_err());
+
+            drop(shell.session);
+
+            let gone = async {
+                while !shell.all.is_gone() {
+                    sleep(PAUSE).await;
+                }
+            };
+            timeout(Duration::from_secs(20), gone).await.expect("gone");
+        });
+    }
 }

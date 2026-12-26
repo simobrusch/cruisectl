@@ -154,7 +154,7 @@ impl Group {
         }
     }
 
-    /// Ends what is left, and waits until it is gone.
+    /// Ends what is left, and waits until it is gone, but not for long.
     pub async fn end(&mut self) {
         let ending = async {
             loop {
@@ -174,6 +174,10 @@ impl Group {
         };
         if timeout(LAST_WAIT, ending).await.is_err() {
             tracing::warn!("a stopped AI program has not ended yet");
+            // On a busy computer the first search alone can take this long, so
+            // maybe nothing was killed. Dropping this does it, and the guard
+            // searches for the rest as long as it takes.
+            return;
         }
         self.is_over = true;
         let _ = self.guard.kill().await;
@@ -184,7 +188,7 @@ impl Group {
     }
 }
 
-/// For a run that is given up in the middle. There is no time for a search
+/// For a run that is given up in the middle, or takes too long to end. There is no time for a search
 /// here, but the guard does one.
 impl Drop for Group {
     fn drop(&mut self) {
@@ -219,8 +223,14 @@ mod tests {
     use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::sync::mpsc::channel;
+
+    use tokio::runtime::Builder;
+    use tokio::task::spawn_blocking;
 
     use super::*;
+    use crate::ai::tests::fake::wait_until;
+    use crate::family::{Process, Started};
 
     /// Runs the guard with a `kill` that only writes down what it would do. A
     /// real one could end everything of this user if a safeguard is missing.
@@ -277,5 +287,38 @@ mod tests {
             assert!(!log.is_empty() && log.iter().all(is_single), "{log:?}");
         }
         assert!(right.contains(&group), "{right:?}");
+    }
+
+    /// As on a very busy computer: the search never ends, since it gets no thread.
+    #[test]
+    fn a_program_ends_even_if_the_search_for_it_takes_too_long() {
+        let mut runtime = Builder::new_current_thread();
+        let runtime = runtime.enable_all().max_blocking_threads(1).build();
+        let parent = tempfile::tempdir().expect("temp dir");
+        let folder = RunFolder::create(&parent.path().join("runs"), Vec::new(), None);
+        let folder = folder.expect("a folder");
+        let ids = parent.path().join("ids");
+        // One child leaves the group, so only a search can find it.
+        let script = "sleep 1000 & one=$!; setsid sleep 1000 & \
+                      echo \"$$ $one $!\" >\"$0.new\"; mv \"$0.new\" \"$0\"; wait";
+        runtime.expect("a runtime").block_on(async {
+            let group = Group::start(&folder, Path::new("/bin/sh"), |command| {
+                command.args(["-c", script]).arg(&ids);
+            });
+            let mut group = group.expect("should start");
+            wait_until(|| ids.exists()).await;
+            let ids = fs::read_to_string(&ids).expect("read");
+            let ids = ids.split_whitespace().map(|id| id.parse().expect("an id"));
+            let ids = ids.map(|id| Pid::from_raw(id).expect("an id"));
+            let all = Started(ids.filter_map(Process::of).collect());
+            assert_eq!(all.0.len(), 3);
+            let (_release, held) = channel::<()>();
+            spawn_blocking(move || held.recv());
+
+            group.end().await;
+            drop(group);
+
+            wait_until(|| all.is_gone()).await;
+        });
     }
 }

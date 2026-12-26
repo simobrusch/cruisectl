@@ -239,6 +239,26 @@ pub(crate) fn processes() -> Vec<Process> {
     ids.filter_map(Process::read).collect()
 }
 
+/// What a test started. It ends with the test, also if that fails.
+#[cfg(test)]
+pub(crate) struct Started(pub Vec<Process>);
+
+#[cfg(test)]
+impl Started {
+    pub fn is_gone(&self) -> bool {
+        !self.0.iter().any(Process::is_there)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        for one in &self.0 {
+            one.send(Signal::KILL);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::process::{Child, Command};
