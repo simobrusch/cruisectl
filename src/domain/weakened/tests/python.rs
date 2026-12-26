@@ -41,6 +41,20 @@ fn another_condition_is_found() {
     );
 }
 
+/// An agent can leave a file like that behind.
+#[test]
+fn a_head_without_its_colon_has_no_code() {
+    let was = "def test_pays():\n    pay()\n";
+    for now in [
+        "def test_pays()",
+        "def test_pays",
+        "class TestPay:\n    def test_pays(self)",
+    ] {
+        assert_eq!(kinds(PATH, was, now), [WeakKind::TestGone], "{now}");
+        assert_eq!(kinds(PATH, now, was), [], "{now}");
+    }
+}
+
 #[test]
 fn a_letter_that_python_reads_as_another_is_unreadable() {
     let now = "@pytest.mark.\u{17f}kip\ndef test_pays():\n    pay()\n";
