@@ -145,7 +145,7 @@ Then cruisectl pushes the branch and opens a pull request, always as a draft and
 
 - It never pushes to the main branch, never with force and never over a commit of somebody else. It also stops if you are logged in to GitHub as somebody else than when the story began. Git has a login of its own, which cruisectl can't compare. Without the right `workflow`, Git can't push changes of workflows, and cruisectl shows the command that adds it.
 - If you have opened one for the branch already, cruisectl takes that one and only adds its own part below your words. If it was closed, or is of somebody else, cruisectl asks. If the repo allows no drafts, cruisectl opens none and asks.
-- The title is the one of the story in the form that you set or that the repo uses. The commits have the same.
+- The title is the one of the story in the form that you set or that the repo uses. The commits have the same. If GitHub can't be reached when something is committed, the commit tells nothing about the story, as in a public repo.
 - The template of the repo comes first. The agent writes something below its headings, but ticks no boxes. Below it is the part of cruisectl: who wrote the change, whether the tests passed, which weakened checks you have accepted and why, and what the agent says about it. Secrets that cruisectl knows, your home folder and the work folder are taken out.
 - cruisectl only updates its own part, between two marks that you see when you edit the description. If somebody changes that part or deletes it, it stays as it is.
 
