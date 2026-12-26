@@ -2,6 +2,8 @@
 
 use super::*;
 
+const OTHER_OFFER: &str = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s to see it again.";
+
 #[tokio::test(start_paused = true)]
 async fn a_story_that_is_handed_over_is_shown_and_built() {
     let office = Office::open(Plan::default()).await;
@@ -38,7 +40,7 @@ async fn nothing_begins_if_something_is_in_the_way() {
                 account: Some(crate::domain::samples::account()),
                 ..right.clone()
             },
-            "The account changed, so no agent has begun. Look at the story again first.",
+            "The account changed, so no agent has begun. Close the form and press s to see it again.",
         ),
         (
             HandOver {
@@ -67,6 +69,30 @@ async fn nothing_begins_if_something_is_in_the_way() {
                 ..right.clone()
             },
             "Your settings don't allow copilot in shop/billing-api. Add it to \"agents\" there.",
+        ),
+        (
+            HandOver {
+                model: Some("opus".into()),
+                ..right.clone()
+            },
+            OTHER_OFFER,
+        ),
+        (
+            HandOver {
+                branch: "feat/PAY-155".into(),
+                ..right.clone()
+            },
+            OTHER_OFFER,
+        ),
+        (
+            HandOver {
+                reviewer: Reviewer {
+                    model: Some("opus".into()),
+                    ..right.reviewer.clone()
+                },
+                ..right.clone()
+            },
+            OTHER_OFFER,
         ),
     ];
     for (wrong, text) in cases {

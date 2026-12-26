@@ -1,5 +1,6 @@
 //! Where an agent works, and who lets it.
 
+use std::env::{join_paths, split_paths};
 use std::path::PathBuf;
 
 use async_trait::async_trait;
@@ -20,6 +21,9 @@ pub struct AgentPlace {
     pub covered: Vec<PathBuf>,
     /// What else the agent may read.
     pub reads: Vec<PathBuf>,
+    /// Folders with programs of the user, which it can read and run. They come from the
+    /// settings of the user, never from the repo.
+    pub tools: Vec<PathBuf>,
     /// An existing folder for this step. What an agent leaves there, the next
     /// one in it can read.
     pub temp: PathBuf,
@@ -37,9 +41,33 @@ impl AgentPlace {
             git: git.git.clone(),
             covered: git.submodules.clone(),
             reads: git.reads.clone(),
+            tools: Vec::new(),
             temp,
             network: Network::default(),
         }
+    }
+
+    /// The variables of the user, with these programs before all others.
+    pub(super) fn env(&self, all: &[(String, String)]) -> Vec<(String, String)> {
+        let mut all = all.to_vec();
+        for (_, value) in all.iter_mut().filter(|(name, _)| name == "PATH") {
+            let known: Vec<PathBuf> = split_paths(value.as_str()).collect();
+            let bins = self.tools.iter().map(|folder| {
+                let is_bin = folder.ends_with("bin");
+                if is_bin {
+                    folder.clone()
+                } else {
+                    folder.join("bin")
+                }
+            });
+            let new = bins.filter(|folder| folder.is_dir() && !known.contains(folder));
+            let path = join_paths(new.chain(known.iter().cloned()));
+            // One with a colon in its name can't be a part of it.
+            if let Some(path) = path.ok().and_then(|path| path.into_string().ok()) {
+                *value = path;
+            }
+        }
+        all
     }
 
     /// For the sandbox. Without `may_write`, only the temporary folder and the
@@ -55,7 +83,7 @@ impl AgentPlace {
             git: self.git.clone(),
             may_write,
             covered: self.covered.clone(),
-            reads: self.reads.clone(),
+            reads: [&*self.reads, &self.tools].concat(),
             home: home.map(Box::new),
             temp: self.temp.clone(),
             network,

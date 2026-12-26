@@ -36,7 +36,7 @@ pub const MOST_FINDINGS: usize = 50;
 /// More of the parts that were checked are only counted.
 pub const MOST_CHECKED: usize = 30;
 /// In characters.
-const LONGEST_WORDS: usize = 2_000;
+pub const LONGEST_WORDS: usize = 2_000;
 
 /// What the reviewer was given. Its answer names criteria and earlier findings by
 /// their number in these lists, from 1.

@@ -1,7 +1,11 @@
-//! What is read from GitHub only while somebody looks at it, with every variant.
+//! What is only read while somebody looks at it, with every variant.
 
-use super::{alex, at, place, pr_id, sha};
+use super::{alex, at, place, pr_id, settling, sha, spent};
+use crate::domain::work::{
+    HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, Step, TestsEnd, ToSettle, WorkId, WorkPage,
+};
 use crate::domain::*;
+use uuid::Uuid;
 
 /// Fails to compile when a variant is added. Then add it below.
 const _: fn(Subject, Content, ChangeBody, ChangeKind) = |subject, content, body, change| {
@@ -14,7 +18,8 @@ const _: fn(Subject, Content, ChangeBody, ChangeKind) = |subject, content, body,
         | Subject::Log { .. }
         | Subject::Workflows { .. }
         | Subject::Inputs { .. }
-        | Subject::Deployments { .. } => {}
+        | Subject::Deployments { .. }
+        | Subject::Work(_) => {}
     }
     match content {
         Content::Changes(_)
@@ -25,7 +30,8 @@ const _: fn(Subject, Content, ChangeBody, ChangeKind) = |subject, content, body,
         | Content::Log(_)
         | Content::Workflows(_)
         | Content::Inputs(_)
-        | Content::Deployments(_) => {}
+        | Content::Deployments(_)
+        | Content::Work(_) => {}
     }
     match body {
         ChangeBody::Rows(_)
@@ -123,6 +129,7 @@ pub fn subjects() -> Vec<Subject> {
             repo: REPO.into(),
             run: 7,
         },
+        Subject::Work(WorkId(Uuid::from_u128(1))),
     ]
 }
 
@@ -166,6 +173,85 @@ pub fn contents() -> Vec<Content> {
             }],
         }),
     ]
+    .into_iter()
+    .chain(
+        work_pages()
+            .into_iter()
+            .map(|page| Content::Work(Box::new(page))),
+    )
+    .collect()
+}
+
+/// One for each way in which tests can end. The first has every way in which a step can.
+fn work_pages() -> Vec<WorkPage> {
+    let _: fn(HowEnded, TestsEnd) = |how, tests| {
+        match how {
+            HowEnded::Done | HowEnded::Found(_) | HowEnded::Failed(_) | HowEnded::Unknown => {}
+        }
+        match tests {
+            TestsEnd::NotRun
+            | TestsEnd::Passed
+            | TestsEnd::Code(_)
+            | TestsEnd::Signal
+            | TestsEnd::TimeUp => {}
+        }
+    };
+    let ends = [
+        None,
+        Some(HowEnded::Done),
+        Some(HowEnded::Found("the tests failed".into())),
+        Some(HowEnded::Failed("The disk is full".into())),
+        Some(HowEnded::Unknown),
+    ];
+    let steps = ends.into_iter().zip(1..).map(|(how, number)| PastStep {
+        id: Uuid::from_u128(number),
+        step: Step::Test,
+        began: at(1),
+        end: how.map(|how| PastEnd {
+            at: at(2),
+            how,
+            spent: Some(spent()),
+        }),
+    });
+    let tests = |how| SeenTests {
+        command: Some("just test".into()),
+        how,
+        output: "1 failed".into(),
+        blocked: vec!["example.com".into()],
+        is_memory_open: true,
+        at: at(2),
+    };
+    let first = WorkPage {
+        title: Some("Pay by card".into()),
+        story_changed: Some(at(3)),
+        steps: steps.collect(),
+        earlier: 2,
+        to_settle: None,
+        plan: Some(SeenPlan {
+            text: "1. Add a form".into(),
+            at: at(1),
+            is_old: true,
+        }),
+        tests: Some(tests(TestsEnd::Code(1))),
+        folder: Some("/home/alex/work/feat-pay-1".into()),
+        is_folder_unread: true,
+        unread: vec!["Something is missing.".into()],
+    };
+    let others = [
+        TestsEnd::NotRun,
+        TestsEnd::Passed,
+        TestsEnd::Signal,
+        TestsEnd::TimeUp,
+    ];
+    let others = others.map(|how| WorkPage {
+        tests: Some(tests(how)),
+        ..WorkPage::default()
+    });
+    let asking = settling::to_settle().into_iter().map(|what| WorkPage {
+        to_settle: Some(ToSettle { since: at(3), what }),
+        ..WorkPage::default()
+    });
+    [first].into_iter().chain(others).chain(asking).collect()
 }
 
 fn rows() -> Vec<Row> {

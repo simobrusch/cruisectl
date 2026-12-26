@@ -309,6 +309,14 @@ fn row(found: &Items, work: &WorkItem, kind: Kind) -> Row {
                 row.run = Some(title);
             }
         }
+        ItemRef::Work(id) => {
+            let mut works = found.snapshot.works.iter().flatten();
+            if let Some(work) = works.find(|work| work.id == *id) {
+                row.key = clean(&work.story.0);
+                row.title = clean(&format!("{}  {}", work.repo, work.branch));
+                row.repo.clone_from(&work.repo);
+            }
+        }
     }
     row
 }

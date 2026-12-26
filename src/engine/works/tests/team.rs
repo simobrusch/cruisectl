@@ -67,6 +67,8 @@ pub struct Team {
     pub seen: Mutex<Vec<(String, String)>>,
     pub story: Mutex<Result<StoryDetails, Failure>>,
     pub means: Mutex<Result<Means, Failure>>,
+    /// The settings change to these once a review has read them.
+    pub next_means: Mutex<Option<Means>>,
     /// How long Jira takes for its answer.
     pub story_takes: Mutex<Duration>,
     /// Jira gives no answer.
@@ -98,6 +100,7 @@ impl Team {
             seen: Mutex::default(),
             story: Mutex::new(Ok(samples::details())),
             means: Mutex::new(Ok(means)),
+            next_means: Mutex::default(),
             story_takes: Mutex::default(),
             is_silent: AtomicBool::new(false),
             has_pr,
@@ -151,8 +154,15 @@ impl Sources for Team {
         self.story.lock().expect("a story").clone().map(Box::new)
     }
 
-    async fn means(&self, _: &SavedWork, _: Step) -> Result<Means, Failure> {
-        self.means.lock().expect("means").clone()
+    async fn means(&self, _: &SavedWork, step: Step) -> Result<Means, Failure> {
+        let mut means = self.means.lock().expect("means");
+        let now = means.clone();
+        if step == Step::Review
+            && let Some(next) = self.next_means.lock().expect("means").take()
+        {
+            *means = Ok(next);
+        }
+        now
     }
 }
 

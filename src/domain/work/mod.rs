@@ -64,12 +64,14 @@ mod judge;
 mod learn;
 mod next;
 mod order_text;
+mod page;
 mod points;
 mod progress;
 mod queue;
 mod recover;
 mod rules;
 mod saved;
+mod settle;
 mod state;
 mod step;
 #[cfg(test)]
@@ -79,6 +81,7 @@ mod turn;
 mod user;
 mod view;
 mod waiting;
+mod whole;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -98,12 +101,14 @@ pub use order_text::{
     FixAnswers, FixOrder, NoAnswers, NotTold, PointFacts, answers_shape, fix_order, needs_code,
     read_answers, settle_findings,
 };
+pub use page::{HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, TestsEnd, WorkPage};
 pub use progress::Fingerprint;
 pub use queue::may_start;
 pub use recover::{after_restart, inspect_anew};
 pub use rules::{
     FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS, TRIES,
 };
+pub use settle::{AskedChange, AskedPoint, Dispute, ToSettle, Unsettled};
 pub use state::{Counts, Phase, Reruns, RoundMark, Work};
 pub use step::{
     Before, Conversation, LimitKind, Merged, Spent, Step, StepEnd, StepRecord, Tree, Yield,

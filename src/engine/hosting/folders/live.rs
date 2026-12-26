@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::beside::Beside;
 use super::failure::without_work;
-use super::{GitFolders, failed, is_folder_quiet, main_of, question, sha};
+use super::{GitFolders, failed, is_folder_quiet, main_of, question, sha, tools_of};
 use crate::agent::AgentPlace;
 use crate::clean::clean;
 use crate::domain::Sha;
@@ -75,6 +75,9 @@ impl LiveFolders for GitFolders {
     }
 
     async fn open(&self, work: &WorkPlace) -> Result<Opening, Failure> {
+        // Before anything is made for it.
+        let (_, repo) = self.linked.settings_of(&work.repo).await?;
+        let tools = tools_of(&repo).await?;
         let folders = self.linked.folders(&work.repo).await?;
         let found = folders.find(&work.branch).await.map_err(failed)?;
         let (folders, folder, news) = if let Some(folder) = found {
@@ -91,7 +94,6 @@ impl LiveFolders for GitFolders {
                 again: true,
             });
         }
-        let (_, repo) = self.linked.settings_of(&work.repo).await?;
         let git = match folders.prepare_agent(&folder).await {
             Ok(git) => git,
             Err(error) => return Err(self.refused(work, &folders, &folder, error).await),
@@ -106,6 +108,7 @@ impl LiveFolders for GitFolders {
         Ok(Opening {
             place: AgentPlace {
                 network: repo.network,
+                tools,
                 ..AgentPlace::new(&git, temp)
             },
             commit: sha(&commit),

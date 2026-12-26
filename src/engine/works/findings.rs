@@ -11,9 +11,9 @@
 use serde_json::json;
 
 use crate::domain::review::{
-    About, AiFinding, Decision, FindingState, Place, Reply, ReviewAnswer, Said, Weight,
+    About, AiFinding, Decision, FindingState, LeftOut, Place, Reply, ReviewAnswer, Said, Weight,
 };
-use crate::domain::work::{FindingId, Hold, Need, Open, Work};
+use crate::domain::work::{AskedPoint, Dispute, FindingId, Hold, Need, Open, Work};
 use crate::domain::{RemarkId, Sha};
 use crate::store::{Loaded, Note};
 
@@ -22,6 +22,8 @@ const REVIEW: &str = "review";
 const VERSION: u32 = 1;
 /// Before the ID of a comment that is treated like a finding.
 const COMMENT: &str = "comment/";
+/// Which program reviewed, beside the review itself. An older note has none.
+const BY: &str = "by";
 
 const NOT_KNOWN: &str =
     "Nobody has asked about this, so nothing was changed. Look at the work again.";
@@ -45,6 +47,8 @@ pub(super) struct Comment {
 pub(super) struct Findings {
     /// `None` if there is none, or if nobody can read it.
     review: Option<ReviewAnswer>,
+    /// The program that reviewed, if it is known.
+    by: Option<String>,
     /// What the writer has rejected and no reviewer can judge: the review doesn't have it,
     /// or the reason says nothing. The user hasn't left it either.
     lost: Vec<FindingId>,
@@ -76,6 +80,7 @@ impl Findings {
     pub fn of(notes: &Loaded<Note>, work: &Work) -> Self {
         let mut found = Self {
             review: None,
+            by: None,
             lost: Vec::new(),
             unread: Vec::new(),
             answered: Vec::new(),
@@ -87,6 +92,7 @@ impl Findings {
             let json = (note.version == VERSION).then(|| note.json.clone());
             let json = json.unwrap_or_default();
             if note.id == REVIEW {
+                found.by = json[BY].as_str().map(Into::into);
                 found.review = serde_json::from_value(json).ok();
                 found.is_complete &= found.review.is_some();
             } else if let Ok(decision) = serde_json::from_value(json) {
@@ -203,6 +209,40 @@ impl Findings {
         }
     }
 
+    /// What the user has to read about these points before they settle them.
+    pub fn dispute(self, work: &Work, points: &[Open]) -> Dispute {
+        let known = self.review.iter().flat_map(|review| &review.findings);
+        let asked = points.iter().map(|point| {
+            let id = id_of(point);
+            let mut known = known.clone();
+            let rejection = work.rejected.iter().find(|old| old.point == *point);
+            AskedPoint {
+                point: point.clone(),
+                finding: known.find(|one| Some(&one.id) == id.as_ref()).cloned(),
+                reason: rejection.map(|old| old.reason.clone()),
+                is_answer_lost: id.is_some_and(|id| self.unread.contains(&id)),
+            }
+        });
+        let points = asked.collect();
+        let Some(review) = self.review else {
+            return Dispute {
+                by: None,
+                points,
+                description: None,
+                checked: Vec::new(),
+                left_out: LeftOut::default(),
+            };
+        };
+        let checked = review.checked.iter().map(|one| one.as_str().to_owned());
+        Dispute {
+            by: self.by,
+            points,
+            description: review.description,
+            checked: checked.collect(),
+            left_out: review.left_out,
+        }
+    }
+
     /// The finding that this decision of the user is about. An error is for the user.
     pub fn decided(
         &self,
@@ -266,8 +306,11 @@ fn id_of(point: &Open) -> Option<FindingId> {
     }
 }
 
-pub(super) fn review_note(review: &ReviewAnswer) -> Note {
-    note(REVIEW, json!(review))
+/// `by` is the program that reviewed.
+pub(super) fn review_note(review: &ReviewAnswer, by: &str) -> Note {
+    let mut json = json!(review);
+    json[BY] = by.into();
+    note(REVIEW, json)
 }
 
 pub(super) fn decision_note(id: &FindingId, decision: &Decision) -> Note {
@@ -286,7 +329,6 @@ fn note(id: &str, json: serde_json::Value) -> Note {
 mod tests {
     use super::*;
     use crate::domain::fixtures;
-    use crate::domain::review::LeftOut;
     use crate::domain::work::{Rejection, WorkId};
 
     const WHY: &str = "Nobody pays in yen";
@@ -320,14 +362,15 @@ mod tests {
     }
 
     fn review(findings: Vec<AiFinding>) -> Note {
-        review_note(&ReviewAnswer {
+        let review = ReviewAnswer {
             commit: sha(),
             criteria: Vec::new(),
             description: None,
             findings,
             checked: vec![said("The form")],
             left_out: LeftOut::default(),
-        })
+        };
+        review_note(&review, "claude")
     }
 
     fn loaded(items: Vec<Note>) -> Loaded<Note> {

@@ -62,6 +62,14 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 
+/// A line of a file in rows of at most `limit` columns. All of its spaces stay.
+pub fn chop(line: &str, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    pieces(line, limit)
+}
+
 /// At most so many rows, with a mark if there are more.
 pub fn cut_rows(mut rows: Vec<String>, most: usize, columns: usize) -> Vec<String> {
     if rows.len() > most {

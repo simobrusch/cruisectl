@@ -1,6 +1,8 @@
 //! Pull requests are merged, and what can follow that.
 
-use crossterm::event::KeyCode;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 use cruisectl::domain::*;
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
@@ -131,6 +133,19 @@ fn the_proposed_texts_go_out_with_the_commit() {
     let mut ui = form(|_| {});
     let expected = merge(Some(MergeMethod::Squash), TITLE, "");
     assert_eq!(sent(&ui.ctrl('s')).1, expected);
+}
+
+/// Some terminals also tell whether it is on.
+#[test]
+fn a_form_is_sent_with_num_lock_too() {
+    let mut ui = form(|_| {});
+    let state = KeyEventState::NUM_LOCK;
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    ui.buffer();
+    let later = now() + Duration::from_secs(1);
+    let effects = ui.app.on_key(KeyEvent { state, ..ctrl_s }, later);
+    let expected = merge(Some(MergeMethod::Squash), TITLE, "");
+    assert_eq!(sent(&effects).1, expected);
 }
 
 #[test]

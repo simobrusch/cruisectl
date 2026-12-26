@@ -184,8 +184,15 @@ impl App {
             };
             Span::styled(format!(" {name} "), style)
         };
-        let names: Line = self.pages.iter().enumerate().map(tab).collect();
-        let shows = self.pages.iter().map(|page| Cmd::Show(page.id));
+        let works = self.snapshot.as_ref().and_then(|s| s.works.as_ref());
+        let has_works = works.is_some_and(|works| !works.is_empty());
+        // Most of the time, nobody has to know that this one exists.
+        let is_shown = |(index, page): &(usize, &Page)| {
+            page.id != ScreenId::Queue || has_works || *index == self.open
+        };
+        let pages = || self.pages.iter().enumerate().filter(is_shown);
+        let names: Line = pages().map(tab).collect();
+        let shows = pages().map(|(_, page)| Cmd::Show(page.id));
         let widths = names.spans.iter().map(Span::width);
         let parts = widths.zip(shows.map(|cmd| Some(Target::Cmd(cmd))));
         self.hits.add_row(area, parts);
@@ -388,6 +395,7 @@ impl App {
         };
         match detail.scene() {
             (ItemRef::Pr(_) | ItemRef::Run(_), _) => true,
+            (ItemRef::Work(_), _) => false,
             (ItemRef::Story(_), tab) => matches!(tab, Tab::Changes | Tab::Review | Tab::Checks),
         }
     }

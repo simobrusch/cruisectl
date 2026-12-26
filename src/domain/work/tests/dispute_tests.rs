@@ -245,6 +245,21 @@ fn a_dispute_that_the_user_knows_is_no_news() {
     assert_eq!(told(&sent, disputing(&sent, &points)).work.hold, None);
 }
 
+/// The user reads all points at once, so the second answer names the same time.
+#[test]
+fn a_dispute_stays_the_same_question_until_its_last_point_is_answered() {
+    let work = Work {
+        since: Timestamp::UNIX_EPOCH,
+        ..asked(&[finding("f"), finding("g")])
+    };
+    let next = decide(&work, finding("f"), false);
+    assert_eq!(need(&next), &Need::Disputed(vec![finding("g")]));
+    assert_eq!(next.since, work.since);
+    let next = decide(&next, finding("g"), false);
+    assert_eq!(next.hold, None);
+    assert!(next.since > work.since);
+}
+
 /// Two windows can show the same question, and the clock can go back between two answers.
 #[test]
 fn an_answered_question_is_over_by_the_clock_too() {

@@ -1,0 +1,49 @@
+---
+source: tests/ui/settling.rs
+assertion_line: 774
+expression: ui.text()
+---
+ Sprint 42   4 days left                                                                                                     6 need you   0 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Weakened check 1 of 2 in PAY-155
+
+ │ The test "it_pays" checks less now.
+▌
+ At line 3 of this file:
+ │ tests/it_pays.rs
+
+ Before:
+ │ fn it_pays() {
+ │     assert!(paid);
+ │ }
+
+ After:
+ │ fn it_pays() {}
+
+ claude said this at the end of its last run:
+ │ I had no other way.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ a Accept   x Undo   → Next   Esc Close

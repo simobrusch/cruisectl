@@ -11,6 +11,7 @@ mod contents;
 mod deeds;
 mod every_variant;
 mod github;
+mod settling;
 mod works;
 
 pub use contents::*;

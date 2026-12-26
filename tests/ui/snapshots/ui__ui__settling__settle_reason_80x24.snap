@@ -1,0 +1,28 @@
+---
+source: tests/ui/settling.rs
+assertion_line: 774
+expression: ui.text()
+---
+ Sprint 42   4 days left                     6 need you   0 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Weakened check in PAY-155
+
+ This file decides what is checked, and it has changed.
+▌
+ │ .github/workflows/ci.yml
+ It runs other commands now.
+ │ -   9     - run: just test
+ │ +   1     - run: step 1
+ │ +   2     - run: step 2
+ │ +   3     - run: step 3
+
+
+ Others can read your reason in the pull request.
+ The old command is gone
+
+
+
+
+ Ctrl+s Send   PgDn Read on   Ctrl+e Editor   Esc Back

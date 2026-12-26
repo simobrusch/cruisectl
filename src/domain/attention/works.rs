@@ -48,12 +48,14 @@ fn items(s: &Index, reason: impl Fn(&WorkView) -> Option<String>) -> Vec<WorkIte
     works.collect()
 }
 
-/// A work is shown as its pull request is, and before there is one as its story.
+/// A work is shown as its pull request is, and before there is one as its story. If neither
+/// is here, it stands for itself.
 pub(super) fn item_of_work(s: &Index, work: &WorkView) -> ItemRef {
     let pr = work.pr.as_ref();
     let pr = pr.and_then(|id| s.prs.iter().find(|pr| pr.id == *id));
-    pr.map_or_else(
-        || ItemRef::Story(work.story.clone()),
-        |pr| item_of_pr(s, pr),
-    )
+    match (pr, s.story(&work.story)) {
+        (Some(pr), _) => item_of_pr(s, pr),
+        (None, Some(story)) => ItemRef::Story(story.key.clone()),
+        (None, None) => ItemRef::Work(work.id),
+    }
 }

@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tempfile::TempDir;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use crate::engine::works::{Cut, Folders};
 use crate::git::tests::world::{World, environment, has_sandbox};
 use crate::git::{Address, Repo, Store, WorkFolders};
 use crate::pty::Network;
+use crate::pty::tests::fake::script;
 
 mod crashes;
 mod failures;
@@ -572,6 +574,52 @@ async fn each_step_gets_an_empty_folder_for_its_own_files() {
     assert!(!second.temp.starts_with(&first.folder));
 }
 
+#[tokio::test]
+async fn tests_and_agents_get_the_programs_that_the_settings_name() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let tools = site.world.path("home/tools/bin");
+    let more = format!("test = \"measure\"\ntools = [\"{}\"]", tools.display());
+    site.write_settings(settings(&site.world, &more));
+    site.make().await;
+
+    // Without them, nobody could tell why the tests fail.
+    let stop = CancellationToken::new();
+    let test = site.folders.test(&place(), stop.clone()).await;
+    let failure = test.expect_err("the folder is missing");
+    let why = format!(
+        "The folder {} is missing. Install its programs again, or correct \"tools\" in your \
+         settings",
+        tools.display()
+    );
+    assert_eq!((failure.why, failure.again), (why.clone(), true));
+    let failure = site.folders.agent_place(&place()).await;
+    assert_eq!(failure.expect_err("the folder is missing").why, why);
+
+    let real = site.world.path("home/real");
+    script(&real.join("measure"), "echo meters");
+    fs::create_dir(site.world.path("home/tools")).expect("folder");
+    symlink(&real, &tools).expect("link");
+    let failure = site.folders.agent_place(&place()).await;
+    let why = failure.expect_err("a link").why;
+    assert!(
+        why.contains(&format!("is a link to {}", real.display())),
+        "{why}"
+    );
+
+    fs::remove_file(&tools).expect("remove");
+    fs::rename(&real, &tools).expect("rename");
+    let agent = site.folders.agent_place(&place()).await.expect("a place");
+    assert_eq!(agent.tools, [tools]);
+    let Ok(Cut::Done(tested)) = site.folders.test(&place(), stop).await else {
+        panic!("should run");
+    };
+    let end = tested.run.expect("a run").end;
+    assert_eq!((end.code, &*end.output), (Some(0), "meters\n"));
+}
+
 struct Ended(Child);
 
 impl Drop for Ended {
@@ -631,6 +679,7 @@ async fn the_sandbox_of_a_step_is_noticed() {
         git,
         covered: Vec::new(),
         reads: Vec::new(),
+        tools: Vec::new(),
         temp,
         network: Network::default(),
     };
@@ -792,4 +841,73 @@ async fn settings_in_an_old_character_set_still_name_files() {
     site.commit(&head).await;
     let weak = site.folders.inspect(&place()).await.expect("a look");
     assert_eq!(weak.len(), 1);
+}
+
+#[test]
+fn a_link_is_followed_only_above_the_home_folder() {
+    let (real, outer) = (
+        TempDir::new().expect("folder"),
+        TempDir::new().expect("folder"),
+    );
+    let home = outer.path().join("alex");
+    symlink(real.path(), &home).expect("link");
+    for folder in [".cargo/bin", ".ssh"] {
+        fs::create_dir_all(real.path().join(folder)).expect("folder");
+    }
+    let find = |folder: PathBuf| super::find_tool(&folder, Some(&home));
+
+    let bin = real.path().join(".cargo/bin");
+    assert_eq!(find(home.join(".cargo/bin")), Ok(bin.clone()));
+    assert_eq!(find(bin.clone()), Ok(bin.clone()));
+    // Also if it isn't below the home folder itself, but the link is above both.
+    let user = home.join("users/alex");
+    fs::create_dir_all(&user).expect("folder");
+    assert_eq!(
+        super::find_tool(&home.join(".cargo/bin"), Some(&user)),
+        Ok(bin.clone())
+    );
+
+    fs::write(real.path().join("file"), "").expect("write");
+    let why = find(home.join("file")).expect_err("a file");
+    assert!(why.contains("file is no folder"), "{why}");
+
+    symlink(&bin, real.path().join("mine")).expect("link");
+    let why = find(home.join("mine")).expect_err("a link");
+    assert!(
+        why.contains(&format!("is a link to {}", bin.display())),
+        "{why}"
+    );
+}
+
+/// The settings were read before, and a folder can have become another one since.
+#[test]
+fn the_real_place_of_programs_is_compared_with_that_of_logins() {
+    let (real, outer) = (
+        TempDir::new().expect("folder"),
+        TempDir::new().expect("folder"),
+    );
+    let home = outer.path().join("alex");
+    symlink(real.path(), &home).expect("link");
+    let keys = outer.path().join("keys");
+    fs::create_dir_all(&keys).expect("folder");
+    symlink(&keys, real.path().join(".ssh")).expect("link");
+    fs::create_dir_all(real.path().join(".aws")).expect("folder");
+    for folder in [real.path().join(".aws"), home.join(".aws"), keys] {
+        let why = super::find_tool(&folder, Some(&home)).expect_err("logins");
+        assert!(why.contains("can hold logins"), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_look_for_the_work_folder_links_nothing() {
+    let site = Site::new().await;
+    assert_eq!(site.folders.path(&place()).await, Ok(None));
+    let stores = fs::read_dir(site.world.path("works/git/stores"));
+    assert_eq!(stores.expect("the place of all").count(), 0);
+
+    site.make().await;
+    let folder = site.folder().await;
+    assert_eq!(site.folders.path(&place()).await, Ok(Some(folder.clone())));
+    fs::remove_dir_all(folder).expect("remove");
+    assert_eq!(site.folders.path(&place()).await, Ok(None));
 }

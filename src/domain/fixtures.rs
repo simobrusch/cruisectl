@@ -210,6 +210,7 @@ pub fn work(story: &str, phase: Phase, since: i64) -> WorkView {
     WorkView {
         id: WorkId(Uuid::from_u128(1)),
         account: None,
+        me: Some("U_alex".into()),
         story: key(story),
         repo: "shop/pay".into(),
         branch: format!("feat/{story}"),
@@ -225,5 +226,6 @@ pub fn work(story: &str, phase: Phase, since: i64) -> WorkView {
         place: None,
         trouble: None,
         last_run: None,
+        left: None,
     }
 }
