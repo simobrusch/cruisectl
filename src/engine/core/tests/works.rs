@@ -14,6 +14,8 @@ use async_trait::async_trait;
 use super::*;
 use crate::agent::Logins;
 use crate::config::Config;
+use jiff::Timestamp;
+
 use crate::domain::work::{HandOver, Hold, Phase, UserWish, WorkId, WorkRequest, WorkView};
 use crate::engine::hosting::{AgentLogins, Host};
 use crate::engine::server::Server;
@@ -193,7 +195,15 @@ impl Office {
     }
 
     async fn tell(&self, work: WorkId, what: UserWish) -> ActionOutcome {
-        self.t.engine.work(WorkRequest::Tell { work, what }).await
+        let works = self.works();
+        let mut works = works.iter().filter(|now| now.id == work);
+        let seen = works.next().map_or(Timestamp::UNIX_EPOCH, |now| now.since);
+        self.tell_about(work, seen, what).await
+    }
+
+    async fn tell_about(&self, work: WorkId, seen: Timestamp, what: UserWish) -> ActionOutcome {
+        let request = WorkRequest::Tell { work, seen, what };
+        self.t.engine.work(request).await
     }
 
     fn works(&self) -> Vec<WorkView> {

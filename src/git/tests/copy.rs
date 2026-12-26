@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::story::Story;
 use super::world::BRANCH;
-use crate::git::{AgentGit, Copied, GitError, Tree};
+use crate::git::{AgentGit, Commit, Copied, GitError, Tree};
 
 /// An empty folder in the place of the last one.
 fn empty(story: &Story, name: &str) -> PathBuf {
@@ -152,4 +152,49 @@ async fn what_tests_do_with_git_ends_with_the_copy() {
     assert_eq!(refs(), before);
     let commit = story.commit(&story.start).await;
     assert_eq!(story.parents(&commit), std::slice::from_ref(&story.start));
+}
+
+/// Whoever reviews a commit must not see what came after it.
+#[tokio::test]
+async fn a_copy_of_a_commit_has_only_what_that_commit_has() {
+    let story = Story::new().await;
+    story.write("new.rs", "new\n");
+    let commit = story.commit(&story.start).await;
+    story.write("total.rs", "of a later commit\n");
+    story.commit(&commit).await;
+    story.write("later.rs", "in no commit\n");
+    story.write("run.log", "ignored\n");
+    let refs = || story.git(&["for-each-ref"]);
+    let (before, now) = (refs(), story.tree().await);
+    let (to, git) = (empty(&story, "copy"), empty(&story, "copy-git"));
+
+    let folders = &story.world.folders;
+    let copied = folders.copy_commit(&story.folder, &commit, &to, &git).await;
+
+    let Copied { tree, git } = copied.expect("should copy");
+    assert_eq!(read(&to, "new.rs").as_deref(), Some("new\n"));
+    assert_ne!(
+        read(&to, "total.rs").as_deref(),
+        Some("of a later commit\n")
+    );
+    assert_eq!(read(&to, "later.rs"), None);
+    assert_eq!(read(&to, "run.log"), None);
+    let ask = |words: &[&str]| story.world.agent_git(&git, words);
+    assert_eq!(ask(&["status", "--porcelain"]), "");
+    assert_eq!(ask(&["rev-parse", "HEAD"]), commit.as_str());
+    assert_eq!(ask(&["rev-parse", "HEAD^{tree}"]), tree.as_str());
+    assert_eq!(ask(&["branch", "--show-current"]), BRANCH);
+    assert_eq!((refs(), story.tree().await), (before, now));
+}
+
+#[tokio::test]
+async fn a_commit_that_is_gone_gets_no_copy() {
+    let story = Story::new().await;
+    let (to, git) = (empty(&story, "copy"), empty(&story, "copy-git"));
+    let gone = Commit::parse(&"5".repeat(40)).expect("a commit");
+
+    let folders = &story.world.folders;
+    let copied = folders.copy_commit(&story.folder, &gone, &to, &git).await;
+
+    assert!(matches!(copied, Err(GitError::NoCommit(_))), "{copied:?}");
 }

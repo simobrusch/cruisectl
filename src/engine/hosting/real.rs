@@ -29,13 +29,14 @@ impl Host {
         let live = Live::new(folders.clone(), runner.clone(), &paths.data_dir);
         let folders: Arc<dyn Folders> = folders;
         let book = Arc::new(engine.book());
+        let ports = engine.ports();
         let script = Words {
             sources: Arc::new(Now::new(engine, settings.clone())),
             folders: folders.clone(),
+            github: ports.github.clone(),
             book: book.clone(),
             clock: Arc::new(RealClock),
         };
-        let ports = engine.ports();
         let outside = Outside {
             runner: runner.clone(),
             folders,
