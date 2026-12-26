@@ -1,0 +1,38 @@
+---
+source: tests/ui/works.rs
+expression: ui.text()
+---
+ Sprint 42   4 days left                                                                                                     6 need you   0 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   a Go on   C Answer   x Drop   e Edit   c Comment   o Browser   / Search   Tab Next tab   T Log time   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-155  Cache customer lookup                                                                                                                           To Do
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌claude   ? asks you   27m   shop/billing-api
+
+ The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail,
+ or take over.
+
+ Last tests  27m ago
+ Command       just test
+ Result        ✗ failed with exit code 101
+ ! It wanted to reach db.example.com
+
+   test refund ... FAILED
+   error: no route to host
+
+ Story         Refund a part
+ Step          building the story
+ Branch        feat/PAY-155
+ Used          22m 5s   41 turns   $1.23
+
+ Steps  the newest first
+ ! testing   30m ago   3m 2s   $0.20
+   the tests failed
+ ✓ building the story   40m ago   3m 2s   $0.20
+ ✓ planning   50m ago   3m 2s   $0.20
+
+ Plan  47m ago
+ 1. Add the amount.
+ 2. Test it.

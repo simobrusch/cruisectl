@@ -1,0 +1,27 @@
+---
+source: tests/ui/work_answers.rs
+expression: ui.text()
+---
+ Sprint 42   4 days left                     6 need you   0 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ PAY-155  Cache customer lookup                                           To Do
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌claude   ? asks you   9m   shop/billing-api
+
+ The tests┌ Please confirm ──────────────────────────────────────────┐ore tries
+ if they s│ The tests failed 3 times in a row. Go on to run them     │
+          │ again, and for more tries if they still fail, or take    │
+ Last test│ over.                                                    │
+ Command  │                                                          │
+ Result   │ Go on?                                                   │
+ ! It want│                                                          │
+          │ y Yes   n No                                             │
+   test re└──────────────────────────────────────────────────────────┘
+   error: no route to host
+
+ Story         Refund a part
+ Step          building the story
+                                                                     1-15 of 26

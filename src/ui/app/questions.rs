@@ -20,6 +20,7 @@ use super::pasted::Texts;
 use super::posts::PostYes;
 use super::shown::Shown;
 use super::sprints;
+use crate::domain::work::WorkRequest;
 use crate::domain::{Action, Doubt, Errand, Person, PostRequest};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap_quoted};
@@ -65,6 +66,10 @@ pub(super) enum Answer {
     OtherLogin(Box<(Person, Errand)>),
     /// Forget the text of the open form for GitHub, and close it.
     DropText,
+    /// The same for an answer to an agent, which nobody keeps.
+    DropWords,
+    /// Tell this to a work of an agent.
+    Tell(Box<WorkRequest>),
     /// This is on GitHub. A no says that it isn't.
     Seen(Box<Doubt>),
 }

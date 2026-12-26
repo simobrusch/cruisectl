@@ -3,10 +3,11 @@
 use cruisectl::domain::work::Hold;
 use cruisectl::domain::work::{
     HowEnded, Need, PastEnd, PastStep, Phase, RunNotes, SeenPlan, SeenTests, Spent, Step, TestsEnd,
-    WorkId, WorkPage, WorkView,
+    WorkId, WorkPage, WorkRequest, WorkView,
 };
 use cruisectl::domain::{Content, Snapshot, Subject};
-use cruisectl::protocol::ToUi;
+use cruisectl::protocol::{ToEngine, ToUi};
+use cruisectl::ui::app::Effect;
 use uuid::Uuid;
 
 use super::detail_support::*;
@@ -126,4 +127,44 @@ pub fn open_work(s: Snapshot, page: WorkPage) -> Ui {
     ui.keys("3");
     tell_page(&mut ui, Ok(page));
     ui
+}
+
+/// Works in every state, of which three wait to begin: PAY-155 is the first of them, then
+/// PAY-157 and PAY-158.
+pub fn queue() -> Snapshot {
+    let doing = Phase::Doing(Step::Build);
+    let sprint = Snapshot {
+        sessions: Vec::new(),
+        ..real_snapshot()
+    };
+    let all = [
+        ("PAY-158", Phase::Queued, None),
+        ("PAY-151", doing, None),
+        ("PAY-155", Phase::Queued, None),
+        ("PAY-133", Phase::Checking, Some(asks_about_tests())),
+        ("PAY-157", Phase::Queued, None),
+        ("PAY-142", Phase::WithTeam, None),
+        ("PAY-148", Phase::Merged, None),
+        ("PAY-139", Phase::Dropped, None),
+    ];
+    let mut s = showing_works(sprint, &all);
+    for (index, place) in [(0, 2), (2, 0), (4, 1)] {
+        works_in(&mut s)[index].place = Some(place);
+    }
+    s
+}
+
+pub fn asked_for(effects: &[Effect]) -> Vec<(u64, WorkRequest)> {
+    let asked = effects.iter().filter_map(|effect| match effect {
+        Effect::Send(ToEngine::Work { id, request }) => Some((*id, (**request).clone())),
+        _ => None,
+    });
+    asked.collect()
+}
+
+/// The only thing that was asked for, with its number.
+pub fn asked_once(effects: &[Effect]) -> (u64, WorkRequest) {
+    let mut asked = asked_for(effects);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    asked.remove(0)
 }

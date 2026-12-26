@@ -116,6 +116,9 @@ impl App {
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.shows_no_item()) else {
             return false;
         };
+        if self.is_for_work(cmd) {
+            return false;
+        }
         let place = self.form_place();
         let is_there = place.run.is_some() || place.pr.is_some();
         let wanted = forms::wanted(cmd, &place, snapshot).filter(|_| is_there);
@@ -133,6 +136,9 @@ impl App {
 
     /// What the command opens for a pull request here, if it opens anything.
     pub(super) fn wants_on_pr(&self, cmd: Cmd) -> Option<forms::Wanted> {
+        if self.is_for_work(cmd) {
+            return None;
+        }
         let snapshot = self.snapshot.as_ref().filter(|_| !self.shows_no_item())?;
         let wanted = forms::wanted(cmd, &self.form_place(), snapshot)?;
         forms::open(&wanted, snapshot).is_ok().then_some(wanted)
@@ -167,7 +173,7 @@ impl App {
         self.dialogs.iter().any(is_form)
     }
 
-    fn form(&mut self) -> Option<&mut OpenForm> {
+    pub(super) fn form(&mut self) -> Option<&mut OpenForm> {
         self.dialogs.iter_mut().find_map(|dialog| match dialog {
             Dialog::Form(form) => Some(&mut **form),
             _ => None,
@@ -217,6 +223,7 @@ impl App {
                 }
                 return self.drop_text();
             }
+            FormStep::Tell(request) => return self.tell_from_form(*request),
             FormStep::Send(errand) => return self.send_from_form(*errand),
         }
         Vec::new()
@@ -433,7 +440,7 @@ impl App {
         self.dialogs.push_back(Dialog::Form(Box::new(form)));
     }
 
-    fn drop_form(&mut self, id: u64) {
+    pub(super) fn drop_form(&mut self, id: u64) {
         let is_its = |form: &OpenForm| form.waits_for == Some(id);
         self.aside.retain(|form| !is_its(form));
         self.dialogs

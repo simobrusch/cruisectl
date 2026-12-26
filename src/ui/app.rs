@@ -51,6 +51,7 @@ mod together;
 mod typed;
 mod undoing;
 mod way;
+mod works;
 
 pub(super) use choices::list::List;
 pub(super) use hints::{Hint, place};
@@ -226,6 +227,8 @@ pub struct App {
     /// How many drafts of other accounts the user has heard of.
     elsewhere: usize,
     works_news: WorksNews,
+    /// What the engine hasn't answered about works of agents.
+    works_asked: Vec<works::Asked>,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
     /// What it hasn't answered about sprints.
@@ -307,6 +310,7 @@ impl App {
             on_screen: None,
             elsewhere: 0,
             works_news: WorksNews::Known,
+            works_asked: Vec::new(),
             asked: Vec::new(),
             sprints_asked: Vec::new(),
             looks: Looks::default(),
@@ -484,20 +488,21 @@ impl App {
         effects
             .into_iter()
             .filter(|effect| connected || !matches!(effect, Effect::Send(_)))
-            .map(|effect| match effect {
+            .filter_map(|effect| match effect {
+                Effect::Send(ToEngine::Work { request, .. }) => self.number_work(*request),
                 Effect::Send(ToEngine::Act {
                     action, confirmed, ..
                 }) => {
                     self.last_id += 1;
                     self.sent.push(Sent::new(self.last_id, action.clone()));
-                    Effect::Send(ToEngine::Act {
+                    Some(Effect::Send(ToEngine::Act {
                         id: self.last_id,
                         account: account.clone(),
                         action,
                         confirmed,
-                    })
+                    }))
                 }
-                other => other,
+                other => Some(other),
             })
             .collect()
     }

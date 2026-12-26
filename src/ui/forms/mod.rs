@@ -3,6 +3,7 @@
 //! Every form has its own file with an `open` function. [`wanted`] says which of
 //! them a command is for, and [`open`] is the only way to them.
 
+pub mod answer;
 pub mod deploy;
 mod fields;
 pub mod link;
@@ -21,6 +22,7 @@ use ratatui::layout::Rect;
 use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
+use crate::domain::work::WorkRequest;
 use crate::domain::{
     Check, CheckState, Content, Deed, Errand, ItemRef, LineRemark, PrId, ReviewDraft, Run,
     RunIndex, RunState, Sha, Snapshot, StoryKey, Subject, newest,
@@ -53,6 +55,8 @@ pub enum FormStep {
     /// Read or change the notes of a review, which stay on this computer.
     /// [`Form::on_draft`] gets the answer.
     Draft(DraftRequest),
+    /// Tell this to a work of an agent. The form closes once the engine has it.
+    Tell(Box<WorkRequest>),
     /// All that was written is among those notes now, so it closes without a question.
     Done,
 }
@@ -125,6 +129,17 @@ pub trait Form: Debug {
     /// filled in for them. If they leave the form, the app asks whether to keep it.
     fn holds(&self) -> Option<Deed> {
         None
+    }
+
+    /// Whether it holds a text that nobody else keeps, so that it's gone with the form.
+    /// The app asks before that.
+    fn has_unkept_text(&self) -> bool {
+        false
+    }
+
+    /// Who has what it has sent.
+    fn waits_for(&self) -> &'static str {
+        "Waiting for GitHub."
     }
 
     /// The notes of a review whose words are in that text now.

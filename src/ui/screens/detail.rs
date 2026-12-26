@@ -38,6 +38,7 @@ use std::rc::Rc;
 use jiff::Timestamp;
 
 use super::looks::Looks;
+use super::queue::keys_for;
 use super::{View, words};
 use crate::domain::work::WorkView;
 use crate::domain::{self, Closed, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
@@ -381,9 +382,17 @@ impl Detail {
         let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         let in_code = |cmd| self.name_in_code(cmd, s).is_some();
+        let work = self.work(s);
+        let on_work = |cmd| {
+            let mut keys = work.into_iter().flat_map(keys_for);
+            keys.any(|(its, works)| its == cmd && works)
+        };
         let in_talk = |cmd| self.name_in_talk(cmd, s).is_some();
         [
             (Cmd::Back, true),
+            (Cmd::Approve, on_work(Cmd::Approve)),
+            (Cmd::Answer, on_work(Cmd::Answer)),
+            (Cmd::Stop, on_work(Cmd::Stop)),
             (Cmd::Comment, in_code(Cmd::Comment)),
             (Cmd::Approve, in_code(Cmd::Approve) || in_talk(Cmd::Approve)),
             (Cmd::Stop, in_code(Cmd::Stop) || in_talk(Cmd::Stop)),
@@ -435,6 +444,21 @@ impl Detail {
         let mut prs = subject.prs.iter().copied().enumerate();
         let chosen = prs.clone().find(|(_, pr)| Some(&pr.id) == self.pr.as_ref());
         chosen.or_else(|| prs.next())
+    }
+
+    /// The work under the cursor on the tab of agents. Between the works it is the first one,
+    /// and at the terminals below them there is none.
+    pub(in crate::ui) fn work<'a>(&self, s: &'a Snapshot) -> Option<&'a WorkView> {
+        if self.tab != Tab::Agent {
+            return None;
+        }
+        let works = Subject::find(&self.item, s)?.works;
+        let part = self.row(s).map(|row| row.part).unwrap_or_default();
+        if part.starts_with("session") {
+            return None;
+        }
+        let is_at = |work: &&&WorkView| part.starts_with(&work::part(work.id));
+        works.iter().find(is_at).or(works.first()).copied()
     }
 
     /// The pull request whose page the browser opens here. In front of the texts

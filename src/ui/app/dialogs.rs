@@ -201,7 +201,7 @@ impl Dialog {
 impl App {
     pub(super) fn on_outcome(&mut self, id: u64, outcome: ActionOutcome) {
         let Some(index) = self.sent.iter().position(|sent| sent.id == id) else {
-            return self.on_deed_outcome(id, outcome);
+            return self.on_work_outcome(id, outcome);
         };
         let Sent {
             action,
@@ -419,6 +419,15 @@ impl App {
             Answer::DropText => {
                 self.dialogs.pop_front();
                 self.drop_text()
+            }
+            Answer::DropWords => {
+                self.dialogs.pop_front();
+                self.close_form();
+                Vec::new()
+            }
+            Answer::Tell(request) => {
+                self.dialogs.pop_front();
+                self.ask_works(*request)
             }
             Answer::Seen(doubt) => self.settle_doubt(*doubt, true),
             // By now it would stop more than the user has read.

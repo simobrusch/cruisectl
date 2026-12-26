@@ -63,6 +63,7 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:backlog` | The sprints and the backlog in order |
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
+| `:queue` | Stories that agents build by themselves |
 | `:shell` | Open a shell |
 | `:run` | Start a workflow of GitHub Actions |
 | `:new` | Write a new story |
@@ -137,6 +138,14 @@ After that, cruisectl runs your `test` command in a copy of the files. The copy 
 Tests don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can't run, and there is no setting for that yet. One for the whole system can.
 
 If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Once you have installed or allowed what is missing, go on: the tests run again before another agent gets to work. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. If it leaves something in a Git stash, cruisectl asks you once. Go on without it, or get it first: in the work folder of the story, run `git fetch <folder> refs/stash` and then `git stash apply FETCH_HEAD`, where `<folder>` is the newest one for this story in `git/old` of your data folder. Run no other Git command there: the agent could write the settings of that folder, and Git starts programs that they name. Without a `test` command, nobody tests the files, and the story goes on without it.
+
+`:queue` lists the stories that agents build by themselves: which one needs you, which ones are at work, and which ones wait to begin, in their order. `J` and `K` change that order. `Enter` opens a story on its Agent tab. There you see what the agent asks, the last run of the tests with what they couldn't reach, the steps with their time and price, and the plan.
+
+| Key | What it does there |
+|---|---|
+| `a` | Go on after a question. It shows the whole question first |
+| `C` | Tell the agent what to do, when it asks something or has finished |
+| `x` | Drop the work. The agent stops for good, and its branch stays |
 
 Only Claude Code can work by itself so far. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one.
 

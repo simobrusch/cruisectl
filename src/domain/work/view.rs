@@ -65,6 +65,20 @@ impl WorkView {
         (is_stuck || self.phase == Phase::Clean) && !self.phase.is_over()
     }
 
+    /// Whether the user can let it go on. Weakened checks need more than that, and what the
+    /// user has taken over has to be handed back.
+    pub fn can_go_on(&self) -> bool {
+        let is_question = |hold: &Hold| !matches!(hold, Hold::TakenOver | Hold::Weakened(_));
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
+    }
+
+    /// Whether it takes an order from the user. While an agent is at work, it doesn't.
+    pub fn can_be_told(&self) -> bool {
+        let rests = matches!(self.phase, Phase::Checking | Phase::Clean | Phase::WithTeam);
+        let may = self.hold.is_some() || rests;
+        may && !self.phase.is_over() && self.hold != Some(Hold::TakenOver)
+    }
+
     /// Whether it begins by itself as soon as there is a place for it.
     pub fn waits_to_begin(&self) -> bool {
         self.phase == Phase::Queued && self.hold.is_none()
