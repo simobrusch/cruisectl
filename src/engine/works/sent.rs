@@ -36,6 +36,9 @@ pub(super) struct Kept {
     /// Our part of the description as GitHub has it, or `None` if it has none of ours.
     /// `draft` may have changed that.
     part: PartHash,
+    /// The title that we gave the pull request last. A person can have changed it since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     /// What was sent, or is about to be, if nobody knows yet whether it arrived.
     draft: Option<Draft>,
 }
@@ -64,6 +67,10 @@ enum Text {
         part: String,
         was: PartHash,
     },
+    Retitle {
+        title: String,
+        was: String,
+    },
 }
 
 impl Text {
@@ -73,6 +80,7 @@ impl Text {
                 base, title, body, ..
             } => Some(Self::Open { base, title, body }),
             LoopDeed::Describe { part, was, .. } => Some(Self::Describe { part, was }),
+            LoopDeed::Retitle { title, was, .. } => Some(Self::Retitle { title, was }),
             _ => None,
         }
     }
@@ -90,6 +98,10 @@ impl Text {
                 let pr = work.pr.clone()?;
                 Some(LoopDeed::Describe { pr, part, was })
             }
+            Self::Retitle { title, was } => {
+                let pr = work.pr.clone()?;
+                Some(LoopDeed::Retitle { pr, title, was })
+            }
         }
     }
 
@@ -98,6 +110,15 @@ impl Text {
         match self {
             Self::Open { body, .. } => own_part(body).ok(),
             Self::Describe { part, .. } => Some(part),
+            Self::Retitle { .. } => None,
+        }
+    }
+
+    /// Our title if this has arrived.
+    fn title(&self) -> Option<&String> {
+        match self {
+            Self::Open { title, .. } | Self::Retitle { title, .. } => Some(title),
+            Self::Describe { .. } => None,
         }
     }
 
@@ -109,7 +130,7 @@ impl Text {
 impl Kept {
     /// If it can't be read, it is as if we had written nothing. Then our own part looks like
     /// one of somebody else, and stays as it is.
-    fn of(notes: &Loaded<Note>) -> Self {
+    pub fn of(notes: &Loaded<Note>) -> Self {
         let mut notes = notes.items.iter();
         let note = notes.find(|note| note.id == ID && note.version == VERSION);
         let kept = note.and_then(|note| serde_json::from_value(note.json.clone()).ok());
@@ -131,6 +152,17 @@ impl Kept {
         }
     }
 
+    /// Our title before the last change of it. Whoever changes it compares it with the one on
+    /// GitHub, since nobody knows here whether a draft has arrived.
+    pub fn title(&self) -> Option<String> {
+        let draft = self.draft.as_ref().and_then(|draft| match &draft.text {
+            Text::Open { title, .. } => Some(title),
+            Text::Retitle { was, .. } => Some(was),
+            Text::Describe { .. } => None,
+        });
+        draft.or(self.title.as_ref()).cloned()
+    }
+
     fn draft_for(&self, record: &StepRecord) -> Option<&Draft> {
         let draft = self.draft.as_ref();
         draft.filter(|draft| draft.step == record.id)
@@ -138,18 +170,29 @@ impl Kept {
 
     /// What to keep once this answer has come, or `None` if nobody knows more than before.
     pub fn after(&self, answer: &Answered) -> Option<Note> {
-        let part = match answer {
+        let (part, title) = match answer {
             Answered::Unclear => return None,
             Answered::NotSent => {
                 let mut kept = self.clone();
                 kept.draft.as_mut()?.is_unsent = true;
                 return Some(kept.note());
             }
-            Answered::Done(_) => self.draft.as_ref()?.text.hash(),
+            Answered::Done(_) => {
+                let text = &self.draft.as_ref()?.text;
+                let part = match text {
+                    Text::Retitle { .. } => self.part.clone(),
+                    _ => text.hash(),
+                };
+                (part, text.title().or(self.title.as_ref()).cloned())
+            }
             // It surely changed nothing.
-            Answered::Failed(_) | Answered::Theirs(_) => self.part.clone(),
+            Answered::Failed(_) | Answered::Theirs(_) => (self.part.clone(), self.title.clone()),
         };
-        let kept = Self { part, draft: None };
+        let kept = Self {
+            part,
+            title,
+            draft: None,
+        };
         Some(kept.note())
     }
 }
@@ -173,7 +216,8 @@ pub(super) async fn prepare(
         text,
         is_unsent: false,
     });
-    let kept = Kept { part, draft };
+    let title = kept.title();
+    let kept = Kept { part, title, draft };
     let book = &hub.outside.book;
     let saving = book.keep(saved.work.id, NoteKind::Proof, kept.note());
     saving.await.map_err(|error| unread(&error))?;
@@ -201,7 +245,7 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
         // If our part from before is there, it is ours. With the time, any two changes of the
         // description would look as if somebody had put it back.
         Text::Describe { .. } if kept.part.0.is_some() => None,
-        Text::Describe { .. } => draft.since,
+        Text::Describe { .. } | Text::Retitle { .. } => draft.since,
     };
     let sent = Sent {
         since,
@@ -299,6 +343,7 @@ mod tests {
         let before = part_hash("before");
         let kept = Kept {
             part: before.clone(),
+            title: None,
             draft: Some(draft("now")),
         };
 
@@ -316,6 +361,7 @@ mod tests {
         let before = part_hash("before");
         let kept = Kept {
             part: before.clone(),
+            title: None,
             draft: Some(draft("now")),
         };
         let after = |answer| {
@@ -341,6 +387,7 @@ mod tests {
     fn without_a_readable_note_nothing_is_ours() {
         let kept = Kept {
             part: part_hash("before"),
+            title: None,
             draft: Some(draft("now")),
         };
         for note in [
@@ -361,5 +408,42 @@ mod tests {
             assert_eq!(read.part, PartHash(None));
             assert!(read.draft.is_none());
         }
+    }
+
+    /// A change of the title says nothing about our part, and the other way round.
+    #[test]
+    fn a_title_and_a_part_are_known_side_by_side() {
+        let done = || Answered::Done(Yield::Nothing);
+        let title = |kept: &Kept, title: &str| Kept {
+            draft: Some(Draft {
+                text: Text::Retitle {
+                    title: title.into(),
+                    was: "Pay".into(),
+                },
+                ..draft("")
+            }),
+            ..kept.clone()
+        };
+        let before = Kept {
+            part: part_hash("before"),
+            title: Some("Pay".into()),
+            draft: None,
+        };
+
+        let renamed = after(&title(&before, "feat: pay"), &done()).expect("a note");
+        assert_eq!(renamed.title().as_deref(), Some("feat: pay"));
+        assert_eq!(renamed.part, before.part);
+
+        let theirs = Answered::Theirs(String::new());
+        let refused = after(&title(&before, "feat: pay"), &theirs).expect("a note");
+        assert_eq!(refused.title().as_deref(), Some("Pay"));
+
+        let described = Kept {
+            draft: Some(draft("now")),
+            ..renamed
+        };
+        let described = after(&described, &done()).expect("a note");
+        assert_eq!(described.title().as_deref(), Some("feat: pay"));
+        assert_eq!(described.part, part_hash("now"));
     }
 }

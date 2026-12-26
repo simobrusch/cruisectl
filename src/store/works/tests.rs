@@ -95,6 +95,7 @@ fn full() -> Work {
             merges: 1,
             reviews: 1,
             is_merged: true,
+            is_retitled: false,
             more: 1,
         },
         ..queued(1)
@@ -251,8 +252,21 @@ pub fn saved_works() -> Vec<SavedWork> {
         },
         beside: Beside::default(),
     });
+    let retitled = SavedWork {
+        work: Work {
+            phase: Phase::Checking,
+            refused: vec![Attempt { run: 5, attempt: 2 }],
+            counts: Counts {
+                is_retitled: true,
+                ..Counts::default()
+            },
+            ..queued(110)
+        },
+        beside: Beside::default(),
+    };
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks, read]).chain(new).collect()
+    let works = works.chain([with_checks, read]).chain(new);
+    works.chain([retitled]).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -333,6 +347,7 @@ pub fn step_lines() -> Vec<StepLine> {
         (Step::Open, StepResult::ClosedPr(pr_id())),
         (Step::Test, StepResult::Unknown),
         (Step::Review, StepResult::Said(StepEnd::Unreachable)),
+        done(Step::Retitle, Yield::Nothing),
     ];
     let lines = steps
         .into_iter()

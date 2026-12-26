@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use super::{AboutRepo, LoginProblem, NotConnected, PortError};
-use crate::domain::{Content, Deed, ItemRef, Made, Person, Pr, PrId, Repo, Run, Subject};
+use crate::domain::{Content, Deed, Evidence, ItemRef, Made, Person, Pr, PrId, Repo, Run, Subject};
 
 /// A run by its name, so that it can be asked for without a list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -132,6 +132,11 @@ pub trait GitHub: Send + Sync {
     /// also if this login may not see the repo. GitHub can need a moment to work out
     /// whether it can be merged, and until then that is unknown.
     async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError>;
+
+    /// The same with all that says whether it is clean, for whoever has to act on it.
+    async fn pr_with_evidence(&self, _: &PrId) -> Result<Option<(Pr, Evidence)>, PortError> {
+        Err(PortError::Refused("This is not available here.".into()))
+    }
 
     /// Reads something that is too long for a fetch, because somebody looks at it.
     async fn look(&self, at: &Subject) -> Result<Content, PortError>;

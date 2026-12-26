@@ -12,6 +12,9 @@ use crate::store::SavedWork;
 const CHANGED_TOO: &str = "Somebody may have changed the description of the pull request just when \
      cruisectl did, and that change would be gone. Look at \"edited\" above it on GitHub.";
 
+const TITLE_TOO: &str = "Somebody may have changed the title of the pull request just when \
+     cruisectl did, and that change would be gone. Look at its history on GitHub.";
+
 /// A deed and the login that it is for.
 pub(super) struct Asked {
     pub me: String,
@@ -84,7 +87,8 @@ fn belongs_to(deed: &LoopDeed, work: &Work, record: &StepRecord) -> bool {
         (Step::Open, LoopDeed::Open { repo, branch, .. }) => {
             *repo == work.repo && *branch == work.branch
         }
-        (Step::Describe, LoopDeed::Describe { pr, .. }) => work.pr.as_ref() == Some(pr),
+        (Step::Describe, LoopDeed::Describe { pr, .. })
+        | (Step::Retitle, LoopDeed::Retitle { pr, .. }) => work.pr.as_ref() == Some(pr),
         (Step::AskCopilot, LoopDeed::AskCopilot { pr, head, .. }) => {
             work.pr.as_ref() == Some(pr) && record.before.head.as_ref() == Some(head)
         }
@@ -170,10 +174,11 @@ pub(super) fn result_of(step: Step, repo: &str, made: Made) -> Option<Yield> {
         (Step::Open, Made::Opened(pr)) if pr.repo.eq_ignore_ascii_case(repo) => {
             Some(Yield::Opened(pr))
         }
-        (Step::Describe | Step::AskCopilot | Step::Rerun { .. }, Made::Done) => {
+        (Step::Describe | Step::Retitle | Step::AskCopilot | Step::Rerun { .. }, Made::Done) => {
             Some(Yield::Nothing)
         }
         (Step::Describe, Made::DoneOver) => Some(Yield::Noted(CHANGED_TOO.into())),
+        (Step::Retitle, Made::DoneOver) => Some(Yield::Noted(TITLE_TOO.into())),
         _ => None,
     }
 }
@@ -274,6 +279,7 @@ mod tests {
     fn a_description_that_changed_at_the_same_moment_is_done_with_a_word() {
         let done = |step| result_of(step, REPO, Made::DoneOver);
         assert_eq!(done(Step::Describe), Some(Yield::Noted(CHANGED_TOO.into())));
+        assert_eq!(done(Step::Retitle), Some(Yield::Noted(TITLE_TOO.into())));
         assert_eq!(done(Step::AskCopilot), None);
     }
 
@@ -361,6 +367,11 @@ mod tests {
             part: String::new(),
             was: PartHash(None),
         };
+        let retitle = |number| LoopDeed::Retitle {
+            pr: pr_id(number),
+            title: "feat: pay".into(),
+            was: "Pay".into(),
+        };
         let rerun = |repo: &str, run, attempt| LoopDeed::Rerun {
             repo: repo.into(),
             run,
@@ -378,6 +389,9 @@ mod tests {
             (Step::AskCopilot, copilot(1, "c2"), false),
             (Step::Describe, describe(1), true),
             (Step::Describe, describe(2), false),
+            (Step::Retitle, retitle(1), true),
+            (Step::Retitle, retitle(2), false),
+            (Step::Retitle, describe(1), false),
             (again, rerun(REPO, 5, 1), true),
             (again, rerun("shop/web", 5, 1), false),
             (again, rerun(REPO, 6, 1), false),

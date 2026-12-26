@@ -71,6 +71,10 @@ pub struct Facts {
     /// The weakened checks that nobody has accepted.
     pub weakened: Vec<WeakId>,
     pub errors: Vec<FirstError>,
+    /// What the pull request is called now.
+    pub title: String,
+    /// Whether the title is still ours and there is another one to try.
+    pub can_retitle: bool,
     pub since_push: SignedDuration,
     pub pr: PrState,
 }

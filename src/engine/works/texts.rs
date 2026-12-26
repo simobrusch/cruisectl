@@ -10,12 +10,13 @@ use super::deeds::github_failed;
 use super::findings::Findings;
 use super::outside::{Failure, RepoTemplate};
 use super::saying::Saying;
+use super::sent::Kept;
 use super::test_run;
 use super::words::{LOOK, Words, unread};
 use crate::domain::pr_text::{
     Filled, Filling, Naming, PartFacts, Places, Private, SecondReview, Shown, StoryNames,
     SummaryFacts, Template, TemplateAt, TitleStory, accepted, add_part, choose_template, fill,
-    headings, name, our_part, reviewed, summary,
+    headings, name, our_part, reviewed, stricter, summary,
 };
 use crate::domain::proof::CriterionId;
 use crate::domain::review::ReviewAnswer;
@@ -27,6 +28,15 @@ use crate::store::{Loaded, Note, NoteKind, SavedWork};
 
 /// Stands for a reason of the user in which something private could still be read.
 const NO_REASON: &str = "(left out, since it tells something that isn't public)";
+
+const NO_PR: &str = "nobody knows which pull request it is about";
+const NO_TITLE: &str = "there is no other title to try";
+
+/// Another title of the pull request, and the one before it.
+pub(super) struct Retitled {
+    pub title: String,
+    pub was: String,
+}
 
 /// What the settings and Jira say for the pull request of a work.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -191,7 +201,7 @@ impl Words {
         record: &StepRecord,
     ) -> Result<LoopDeed, Failure> {
         let pr = saved.work.pr.clone();
-        let pr = pr.ok_or_else(|| last("nobody knows which pull request it is about"))?;
+        let pr = pr.ok_or_else(|| last(NO_PR))?;
         let about = self.about(saved).await?;
         let mut facts = self.facts_for(saved, Some(about)).await?;
         if let Some(head) = &record.before.head {
@@ -202,6 +212,31 @@ impl Words {
             part: facts.harmless(|saying| facts.part(record, None, saying))?,
             was: PartHash(None),
         })
+    }
+
+    /// Another title for the pull request, after a check has refused ours. `None` if we don't
+    /// know ours, or if there is no other one to try.
+    pub(super) async fn retitled(&self, saved: &SavedWork) -> Result<Option<Retitled>, Failure> {
+        let about = self.about(saved).await?;
+        let facts = self.facts_for(saved, Some(about)).await?;
+        // Whoever sets a pattern wants exactly that.
+        let was = Kept::of(&facts.proof).title();
+        let Some(was) = was.filter(|_| facts.means.pattern.is_none()) else {
+            return Ok(None);
+        };
+        let key = facts.tells_story().then_some(saved.work.story.0.as_str());
+        let title = stricter(&was, key, &facts.means.kind);
+        // The repo can have been a private one when the first title was written.
+        let title =
+            title.filter(|title| facts.with_private(|private| !private.is_title_of_story(title)));
+        Ok(title.map(|title| Retitled { title, was }))
+    }
+
+    pub(super) async fn retitle(&self, saved: &SavedWork) -> Result<LoopDeed, Failure> {
+        let pr = saved.work.pr.clone().ok_or_else(|| last(NO_PR))?;
+        let new = self.retitled(saved).await?;
+        let Retitled { title, was } = new.ok_or_else(|| last(NO_TITLE))?;
+        Ok(LoopDeed::Retitle { pr, title, was })
     }
 
     async fn about(&self, saved: &SavedWork) -> Result<AboutRepo, Failure> {

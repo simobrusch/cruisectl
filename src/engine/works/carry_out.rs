@@ -250,7 +250,7 @@ impl Task {
     async fn on_github(&self, extra: &mut Extra) -> Ending {
         let (hub, saved, record) = (&self.hub, &self.saved, &self.record);
         let asked = match record.step {
-            Step::Open | Step::Describe => {
+            Step::Open | Step::Describe | Step::Retitle => {
                 let prepared = prepare(hub, saved, record).await;
                 prepared.map(|(asked, kept)| (asked, Some(kept)))
             }

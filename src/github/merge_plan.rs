@@ -107,7 +107,7 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Me
     let repo = whole(on.ask::<Answer>(MERGE_PLAN, variables).await?)?.repository;
     let proposal = &repo.pull_request;
     let now = now::read(on, watched, id).await?;
-    let Now { pr, rules } = now.ok_or(Failed::NotFound)?;
+    let Now { pr, rules, .. } = now.ok_or(Failed::NotFound)?;
     if pr.head.0 != proposal.head_ref_oid || pr.base != proposal.base_ref_name {
         return Err(now::moved());
     }

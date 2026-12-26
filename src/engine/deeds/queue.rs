@@ -34,6 +34,7 @@ impl Place {
             | Deed::AskReviewers { pr, .. }
             | Deed::AskCopilot { pr, .. }
             | Deed::Describe { pr, .. }
+            | Deed::Retitle { pr, .. }
             | Deed::DeleteBranch { pr, .. }
             | Deed::Merge { pr, .. } => Self::Item(GitHubItem::Pr(pr.clone())),
             Deed::Rerun { repo, run, .. }

@@ -196,6 +196,11 @@ impl Script for World {
                 attempt,
                 what: RerunWhat::Failed,
             },
+            Step::Retitle => LoopDeed::Retitle {
+                pr: pr(),
+                title: "feat: pay by card".into(),
+                was: "Pay by card".into(),
+            },
             step => panic!("{step:?} is nothing for GitHub"),
         })
     }
@@ -236,44 +241,72 @@ fn check(name: &str, run: u64, attempt: u32, state: CheckState) -> Check {
 }
 
 impl Truth {
-    /// What GitHub shows for the newest commit.
-    fn facts(&self, work: &Work) -> Facts {
-        let remote = &self.remote[&work.branch];
-        let has = |what| remote.files.contains(what);
-        let is_red = self.plan.needs_fix && !has("fix");
+    fn is_red(&self, branch: &str) -> bool {
+        self.plan.needs_fix && !self.remote[branch].files.contains("fix")
+    }
+
+    pub fn checks(&self, branch: &str) -> Vec<Check> {
         let attempt = self.attempts[&7];
         let is_cancelled = self.plan.is_cancelled && attempt == 1;
         let state = |is_bad, bad| if is_bad { bad } else { CheckState::Passed };
+        let build = state(self.is_red(branch), CheckState::Failed);
+        let build = if self.plan.still_runs {
+            CheckState::Running
+        } else {
+            build
+        };
+        let e2e = state(is_cancelled, CheckState::Cancelled);
+        let mut checks = vec![check("build", 1, 1, build), check("e2e", 7, attempt, e2e)];
+        let others = (100..).take(self.plan.others_fail);
+        checks.extend(others.map(|run| check("other", run, 1, CheckState::Failed)));
+        // Of several runs of one workflow, only the newest counts.
+        let newest = self.seen_titles.iter().next_back();
+        if let (Some(title), Some((run, seen))) = (self.plan.title_check, newest) {
+            let state = state(!seen.starts_with(title.wants), CheckState::Failed);
+            checks.push(Check {
+                workflow: Some("CI".into()),
+                workflow_id: Some(20),
+                ..check(title.name, *run, self.attempts[run], state)
+            });
+        }
+        checks
+    }
+
+    /// What GitHub shows for the newest commit.
+    pub fn evidence(&self, branch: &str) -> Evidence {
+        let remote = &self.remote[branch];
+        let has_conflict = self.plan.has_moved_main && !remote.files.contains("main");
+        Evidence {
+            head: remote.sha.clone(),
+            checks: self.checks(branch),
+            runs: Some(Vec::new()),
+            required: Vec::new(),
+            ai_remarks: Vec::new(),
+            conflict: Some(has_conflict),
+            changed_checks: Vec::new(),
+            gaps: Vec::new(),
+        }
+    }
+
+    fn facts(&self, work: &Work) -> Facts {
+        let evidence = self.evidence(&work.branch);
         let error = FirstError {
             check: "build".into(),
             text: "no fix".into(),
         };
+        let is_red = self.is_red(&work.branch);
         let pr = self.prs.iter().rfind(|pr| pr.branch == work.branch);
+        let title = pr.map(|pr| pr.title.clone()).unwrap_or_default();
         Facts {
-            evidence: Evidence {
-                head: remote.sha.clone(),
-                checks: vec![
-                    check("build", 1, 1, state(is_red, CheckState::Failed)),
-                    check(
-                        "e2e",
-                        7,
-                        attempt,
-                        state(is_cancelled, CheckState::Cancelled),
-                    ),
-                ],
-                runs: Some(Vec::new()),
-                required: Vec::new(),
-                ai_remarks: Vec::new(),
-                conflict: Some(self.plan.has_moved_main && !has("main")),
-                changed_checks: Vec::new(),
-                gaps: Vec::new(),
-            },
-            findings: (work.reviewed.as_ref() == Some(&remote.sha)).then(Vec::new),
+            findings: (work.reviewed.as_ref() == Some(&evidence.head)).then(Vec::new),
+            evidence,
             disputes: Vec::new(),
             unjudged: Vec::new(),
             wants_review: false,
             weakened: Vec::new(),
             errors: is_red.then_some(error).into_iter().collect(),
+            can_retitle: title == "Pay by card",
+            title,
             since_push: SignedDuration::from_mins(15),
             pr: match pr.map(|pr| pr.state) {
                 Some(State::Merged(_)) => PrState::Merged,

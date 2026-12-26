@@ -8,7 +8,7 @@ use super::prs::{self, Around, Listed};
 use super::reader::Reader;
 use super::repos::{Watched, concerns_all};
 use super::rules::{self, Rules};
-use crate::domain::{Cleanliness, Gap, Pr, PrId};
+use crate::domain::{Evidence, Gap, Pr, PrId};
 
 /// So long after a change, checks can still appear.
 const SETTLING: SignedDuration = SignedDuration::from_secs(60);
@@ -18,6 +18,8 @@ pub(super) struct Now {
     /// What its target asks for, or `None` if nobody could read it. The pull request
     /// isn't called clean then.
     pub rules: Option<Rules>,
+    /// What its cleanliness was judged by.
+    pub evidence: Evidence,
 }
 
 /// `None` if its repo doesn't have it.
@@ -52,11 +54,17 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Op
         is_early: is_early(&listed, asked),
         rules: rules.as_ref(),
     };
-    let mut pr = prs::pr(listed, &around);
+    let (mut pr, mut evidence) = prs::with_evidence(listed, &around);
     if rules.is_none() {
-        pr.clean = with_unknown_rules(pr.clean, &base);
+        let gap = Gap::SourceFailed(format!("the rules of {base}"));
+        evidence.gaps.push(gap.clone());
+        pr.clean = pr.clean.with_gap(gap);
     }
-    Ok(Some(Now { pr, rules }))
+    Ok(Some(Now {
+        pr,
+        rules,
+        evidence,
+    }))
 }
 
 /// Whether checks could still appear when it was `asked` for. Only the clock of GitHub
@@ -64,10 +72,6 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Op
 fn is_early(listed: &Listed, asked: Option<Timestamp>) -> bool {
     let updated = listed.mark().updated;
     asked.is_none_or(|asked| asked.duration_since(updated) < SETTLING)
-}
-
-fn with_unknown_rules(clean: Cleanliness, branch: &str) -> Cleanliness {
-    clean.with_gap(Gap::SourceFailed(format!("the rules of {branch}")))
 }
 
 pub(super) fn moved() -> Failed {

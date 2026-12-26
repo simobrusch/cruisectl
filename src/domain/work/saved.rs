@@ -112,6 +112,7 @@ impl Reader {
             rejected: self.list_or_none("rejected"),
             past: self.list_or_none("past"),
             reruns: self.list_or_none("reruns"),
+            refused: self.list_or_none("refused"),
             spent: self.or("spent", unknown_costs()),
             since: self.or("since", Timestamp::UNIX_EPOCH),
             files: self.or("files", Files::unknown()),

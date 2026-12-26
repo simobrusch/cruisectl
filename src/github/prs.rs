@@ -497,6 +497,11 @@ fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
 }
 
 pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
+    with_evidence(listed, around).0
+}
+
+/// The same with all that its cleanliness was judged by.
+pub(super) fn with_evidence(listed: Listed, around: &Around) -> (Pr, Evidence) {
     let Listed {
         id,
         right,
@@ -534,7 +539,8 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
         ..merge_facts(&node, right, &checks, around)
     };
     let merge = merge_state(&facts);
-    Pr {
+    let evidence = evidence(&head, &facts, &merge, gaps, is_proven, around);
+    let pr = Pr {
         id,
         story: None,
         link: Link::None,
@@ -549,7 +555,7 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
             _ => PrState::Closed(node.closed_at.unwrap_or(node.updated_at)),
         },
         reviewers,
-        clean: proof(&head, &facts, &merge, gaps, is_proven, around),
+        clean: cleanliness(&evidence),
         merge,
         checks,
         remarks: full.map(|full| full.heads.clone()),
@@ -561,7 +567,8 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
         url: node.url,
         base: node.base_ref_name,
         updated: node.updated_at,
-    }
+    };
+    (pr, evidence)
 }
 
 /// Without what the reviews and the gaps say.
@@ -590,14 +597,14 @@ fn merge_facts(node: &Node, right: RepoRight, checks: &[Check], around: &Around)
 }
 
 /// `is_proven` says whether somebody has looked at these very checks in full.
-fn proof(
+fn evidence(
     head: &Sha,
     facts: &MergeFacts,
     merge: &MergeState,
     mut gaps: Vec<Gap>,
     is_proven: bool,
     around: &Around,
-) -> Cleanliness {
+) -> Evidence {
     // GitHub weighs all that a branch asks for, but doesn't say what is missing.
     let is_fine = matches!(
         facts.status,
@@ -630,7 +637,7 @@ fn proof(
     } else {
         gaps.push(Gap::NotReadYet);
     }
-    let proof = cleanliness(&Evidence {
+    let mut evidence = Evidence {
         head: head.clone(),
         checks: facts.checks.clone(),
         runs,
@@ -639,13 +646,14 @@ fn proof(
         conflict: facts.conflict,
         changed_checks,
         gaps,
-    });
-    match proof {
-        // Every reason against it can be told at once. That there is none takes a
-        // look at everything.
-        Cleanliness::Clean(_) if !is_proven || around.is_early => proof.with_gap(Gap::NotReadYet),
-        proof => proof,
+    };
+    // Every reason against it can be told at once. That there is none takes a look at
+    // everything.
+    let is_doubtful = !is_proven || around.is_early;
+    if is_doubtful && matches!(cleanliness(&evidence), Cleanliness::Clean(_)) {
+        evidence.gaps.push(Gap::NotReadYet);
     }
+    evidence
 }
 
 /// `None` if GitHub didn't give all of them.

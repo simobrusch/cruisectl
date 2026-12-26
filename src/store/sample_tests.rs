@@ -150,21 +150,29 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
         }
         deed
     };
-    let old = deeds().into_iter().map(without_base);
+    // The rows of a sample never change, so later ones come at the end.
+    let is_later = |deed: &Deed| matches!(deed, Deed::Retitle { .. });
+    let (later, deeds): (Vec<Deed>, Vec<Deed>) = deeds().into_iter().partition(is_later);
+    let old = deeds.clone().into_iter().map(without_base);
     let is_new = |deed: &Deed| matches!(deed, Deed::Merge { .. } | Deed::Review { .. });
-    let new = deeds().into_iter().filter(is_new).map(|deed| SavedDeed {
+    let count = deeds.len();
+    let new = deeds.into_iter().filter(is_new).map(|deed| SavedDeed {
         notes: match &deed {
             Deed::Review { lines, .. } => lines.iter().map(LineRemark::as_sent).collect(),
             _ => Vec::new(),
         },
-        ..saved((deeds().len(), deed))
+        ..saved((count, deed))
     });
     let new = (0..).zip(new).map(|(index, deed)| SavedDeed {
         id: DeedId(format!("new {index}")),
         ..deed
     });
     let old = old.enumerate().map(saved);
-    old.chain(new).collect()
+    let later = later.into_iter().map(|deed| SavedDeed {
+        id: DeedId("retitle".into()),
+        ..saved((count, deed))
+    });
+    old.chain(new).chain(later).collect()
 }
 
 fn answers() -> [RemarkAnswer; 5] {

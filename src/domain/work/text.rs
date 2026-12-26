@@ -22,6 +22,7 @@ impl fmt::Display for Step {
             Self::AskCopilot => "asking Copilot for a review",
             Self::Review => "reviewing the change",
             Self::Describe => "describing the pull request",
+            Self::Retitle => "changing the title of the pull request",
             Self::Rerun { run, .. } => return write!(f, "starting run {run} again"),
             Self::Fix => "fixing what is open",
             Self::MergeMain => "merging the main branch",

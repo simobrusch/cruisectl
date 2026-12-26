@@ -21,6 +21,7 @@ const _: fn(Deed, RerunWhat, Effort, Consent) = |deed, rerun, effort, consent| {
         | Deed::AskReviewers { .. }
         | Deed::AskCopilot { .. }
         | Deed::Describe { .. }
+        | Deed::Retitle { .. }
         | Deed::Merge { .. }
         | Deed::DeleteBranch { .. }
         | Deed::Rerun { .. }
@@ -227,6 +228,11 @@ fn changes_of_the_pr() -> Vec<Deed> {
             pr: pr_id(),
             part: "How to test it".into(),
             was: PartHash(Some("9f8e".into())),
+        },
+        Deed::Retitle {
+            pr: pr_id(),
+            title: "feat: add card form".into(),
+            was: "Add card form".into(),
         },
         Deed::Merge {
             pr: pr_id(),

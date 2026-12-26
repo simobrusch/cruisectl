@@ -15,12 +15,16 @@ const THEIRS: &str = "cruisectl can't tell whether its last text has reached the
     the pull request, since somebody seems to have changed it meanwhile. It leaves the \
     description as it is now. Look at it on GitHub.";
 
+const THEIR_TITLE: &str = "cruisectl can't tell whether its new title has reached the pull request, \
+    since somebody seems to have changed it meanwhile. It leaves the title as it is now. Look at \
+    it on GitHub.";
+
 pub(super) async fn look_up(hub: &Hub, saved: &SavedWork, record: &StepRecord) -> Found {
     let look = Look { hub, saved, record };
     match record.step {
         Step::Open => look.at_the_pr().await,
         Step::AskCopilot => look.at_the_review().await,
-        Step::Describe => look.at_the_text().await,
+        Step::Describe | Step::Retitle => look.at_the_text().await,
         Step::Rerun { .. } => look.at_the_deed(None).await,
         _ => look.in_the_folder().await,
     }
@@ -181,6 +185,9 @@ impl Look<'_> {
             // words of others alone too.
             Ok(ports::Found::Unclear) if self.record.step == Step::Describe => {
                 Found::Done(Yield::Noted(THEIRS.into()))
+            }
+            Ok(ports::Found::Unclear) if self.record.step == Step::Retitle => {
+                Found::Done(Yield::Noted(THEIR_TITLE.into()))
             }
             Ok(ports::Found::Unclear) => Found::Unclear,
             Err(error) => no_look(&error),

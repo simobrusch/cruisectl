@@ -75,6 +75,7 @@ mod step;
 #[cfg(test)]
 mod tests;
 mod text;
+mod title;
 mod turn;
 mod user;
 mod view;
@@ -98,17 +99,19 @@ pub use order_text::{
     FixAnswers, FixOrder, NoAnswers, NotTold, PointFacts, answers_shape, fix_order, needs_code,
     read_answers, settle_findings,
 };
+pub use points::failed_checks;
 pub use progress::Fingerprint;
 pub use queue::may_start;
 pub use recover::{after_restart, inspect_anew};
 pub use rules::{
     FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS, TRIES,
 };
-pub use state::{Counts, Phase, Reruns, RoundMark, Work};
+pub use state::{Attempt, Counts, Phase, Reruns, RoundMark, Work};
 pub use step::{
     Before, Conversation, LimitKind, Merged, Spent, Step, StepEnd, StepRecord, Tree, Yield,
 };
 
+pub use title::refusing_title;
 pub use view::{HandOver, RunNotes, UserWish, WorkRequest, WorkView};
 
 /// One story in one repo.

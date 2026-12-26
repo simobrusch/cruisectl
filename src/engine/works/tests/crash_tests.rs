@@ -153,3 +153,26 @@ async fn many_crashes_end_the_same() {
         assert_eq!(rest, expected, "seed {seed} with crashes after {deaths:?}");
     }
 }
+
+/// Neither the title nor the check gets a second try.
+#[tokio::test(start_paused = true)]
+async fn a_crash_while_a_title_is_repaired_ends_the_same() {
+    for is_for_edits in [true, false] {
+        let plan = Plan {
+            title_check: Some(TitleCheck {
+                name: "PR title",
+                wants: "feat: ",
+                is_for_edits,
+            }),
+            ..Plan::default()
+        };
+        let rest = assert_same_after_each_crash(plan).await;
+
+        assert_eq!(rest.prs[0].title, "feat: pay by card");
+        let count = |name: &str| rest.deeds.iter().filter(|deed| *deed == name).count();
+        assert_eq!(
+            (count("Retitle"), count("Rerun")),
+            (1, usize::from(!is_for_edits))
+        );
+    }
+}

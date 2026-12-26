@@ -29,6 +29,7 @@ mod private;
 mod quiet;
 mod reviewed;
 mod said;
+mod stricter;
 mod summary;
 mod template;
 mod title;
@@ -40,6 +41,7 @@ pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
 pub use parts::has_parts;
 pub use private::{Places, Private, StoryNames, is_two_short_words};
 pub use reviewed::{Reviewed, Shown, reviewed};
+pub use stricter::stricter;
 pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
 pub use template::{
     Filled, Filling, Section, Template, TemplateAt, choose_template, fill, find_template, headings,

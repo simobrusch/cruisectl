@@ -87,7 +87,7 @@ fn a_saved_work_is_read_and_nothing_is_lost() {
     assert!(!asks(&work), "{:?}", work.hold);
     let again = serde_json::to_value(&work).expect("write");
     for (name, value) in saved().as_object().expect("a work") {
-        assert_eq!(&again[name], value, "{name}");
+        assert_kept(value, &again[name], name);
     }
 }
 
@@ -127,6 +127,25 @@ fn a_missing_field_in_any_struct_is_no_question_and_the_rest_stays() {
     assert_eq!(unexpected, Vec::<String>::new());
 }
 
+/// All that was saved is still there. A struct can have new fields beside it.
+fn assert_kept(saved: &Value, read: &Value, place: &str) {
+    match (saved, read) {
+        (Value::Object(old), Value::Object(new)) => {
+            for (name, value) in old {
+                let new = new.get(name).unwrap_or(&Value::Null);
+                assert_kept(value, new, &format!("{place}/{name}"));
+            }
+        }
+        (Value::Array(old), Value::Array(new)) => {
+            assert_eq!(new.len(), old.len(), "{place}");
+            for (old, new) in old.iter().zip(new) {
+                assert_kept(old, new, place);
+            }
+        }
+        _ => assert_eq!(read, saved, "{place}"),
+    }
+}
+
 /// All fields of the work but the one with this place are as they were saved.
 fn assert_rest_is_kept(work: &Work, place: &str) {
     let changed = place.split('/').nth(1).expect("a field");
@@ -135,7 +154,7 @@ fn assert_rest_is_kept(work: &Work, place: &str) {
         // Without the files, nobody knows what is carried out.
         let depends = ["carried_out", "open", "begun"].contains(&name.as_str());
         if name != changed && !(changed == "files" && depends) {
-            assert_eq!(&read[name], value, "{name} without {place}");
+            assert_kept(value, &read[name], &format!("{name} without {place}"));
         }
     }
 }
