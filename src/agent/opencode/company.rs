@@ -31,9 +31,9 @@ fn is_harmless(key: &str, value: &Value) -> bool {
         // The same as in our settings, or as without any.
         "share" => value == "disabled",
         "update" => value == "disable",
-        "automations" | "formatter" | "lsp" | "snapshots" | "warming" => value == false,
-        // These have the names of version 1, and still count.
-        "autoshare" | "autoupdate" | "snapshot" => value == false,
+        "automations" | "formatter" | "lsp" | "snapshots" | "warming"
+        // These and the next two have the names of version 1, and still count.
+        | "autoshare" | "autoupdate" | "snapshot" => value == false,
         "permission" => is_stricter_in_version_1(value),
         "tools" => value
             .as_object()

@@ -292,6 +292,13 @@ async fn what_only_forbids_claude_more_does_not_stop_it() {
             assert!(!is_stopped.await, "{key}");
         }
     }
+    stage.of_company(Program::Claude, "CLAUDE.md", "Be kind.");
+    assert_eq!(stage.why(Program::Claude).await, None);
+}
+
+#[tokio::test]
+async fn a_lock_of_claude_counts_only_if_it_is_closed() {
+    let stage = Stage::new();
     for key in [
         "allowManagedPermissionRulesOnly",
         "disableAgentView",
@@ -337,8 +344,6 @@ async fn what_only_forbids_claude_more_does_not_stop_it() {
         let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(false));
         assert!(!is_stopped.await, "{key}");
     }
-    stage.of_company(Program::Claude, "CLAUDE.md", "Be kind.");
-    assert_eq!(stage.why(Program::Claude).await, None);
 }
 
 #[tokio::test]
