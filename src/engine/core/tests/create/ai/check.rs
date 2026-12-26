@@ -21,10 +21,10 @@ fn check(key: &str) -> AiRequest {
     }
 }
 
-fn answer(readiness: &str, reason: &str, questions: &[&str]) -> Result<Answer, AiError> {
-    Ok(Answer::Checked(json!({
+fn answer(readiness: &str, reason: &str, questions: &[&str]) -> Answer {
+    Answer::Checked(json!({
         "readiness": readiness, "reason": reason, "parts": [], "questions": questions,
-    })))
+    }))
 }
 
 /// The user has agreed that Claude checks stories.
@@ -80,11 +80,11 @@ impl Author {
 #[tokio::test(start_paused = true)]
 async fn an_answer_is_told_and_stands_on_the_board() {
     let a = checker().await;
-    a.ai.say(answer(
+    a.ai.say(Ok(answer(
         "unclear",
         "Nobody says who may pay.",
         &["Who may pay?"],
-    ));
+    )));
 
     let text = done(a.ask(check(WHOLE)).await);
 
@@ -104,7 +104,7 @@ async fn an_answer_is_told_and_stands_on_the_board() {
 #[tokio::test(start_paused = true)]
 async fn nobody_pays_twice_for_the_same_text() {
     let a = checker().await;
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     done(a.ask(check(WHOLE)).await);
 
     let a = a.restarted().await;
@@ -116,7 +116,7 @@ async fn nobody_pays_twice_for_the_same_text() {
     );
     assert_eq!(a.ai.runs().len(), 1);
     a.change(WHOLE).await;
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     done(a.ask(check(WHOLE)).await);
     assert_eq!(a.ai.runs().len(), 2, "another text is another check");
 }
@@ -125,7 +125,7 @@ async fn nobody_pays_twice_for_the_same_text() {
 async fn two_windows_at_once_pay_once() {
     let a = checker().await;
     a.ai.take(30);
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     let first = a.start(check(WHOLE)).await;
     let second = AiRequest::Check {
         id: Uuid::from_u128(10),
@@ -167,7 +167,7 @@ async fn a_yes_to_writing_is_no_yes_to_checking() {
         assert!(question.contains(part), "{question}");
     }
     assert!(a.ai.runs().is_empty());
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     let agreed = AiRequest::Check {
         id: CHECK,
         story: StoryKey(WHOLE.into()),
@@ -183,8 +183,8 @@ async fn a_yes_to_writing_is_no_yes_to_checking() {
 async fn what_can_not_be_read_is_never_ready() {
     let a = checker().await;
     for odd in [
-        answer("yes", "", &[]),
-        answer("unclear", "", &[]),
+        Ok(answer("yes", "", &[])),
+        Ok(answer("unclear", "", &[])),
         Ok(Answer::Checked(json!({"readiness": "ready"}))),
         Ok(Answer::Raw("ready".into())),
     ] {
@@ -214,7 +214,7 @@ async fn a_stopped_check_says_nothing_about_the_story() {
 async fn a_story_that_changes_during_its_check_is_not_ready() {
     let a = checker().await;
     a.ai.take(60);
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     let checking = a.start(check(WHOLE)).await;
 
     a.change(WHOLE).await;
@@ -247,7 +247,7 @@ async fn the_users_word_counts_more_than_any_other() {
 async fn a_word_during_a_check_beats_its_answer() {
     let a = checker().await;
     a.ai.take(60);
-    a.ai.say(answer("unclear", "Who pays?", &[]));
+    a.ai.say(Ok(answer("unclear", "Who pays?", &[])));
     let checking = a.start(check(WHOLE)).await;
 
     a.say(WHOLE, true).await;
@@ -262,7 +262,7 @@ async fn a_word_during_a_check_beats_its_answer() {
 async fn a_word_after_a_new_comment_beats_the_answer_too() {
     let a = checker().await;
     a.ai.take(60);
-    a.ai.say(answer("unclear", "Who pays?", &[]));
+    a.ai.say(Ok(answer("unclear", "Who pays?", &[])));
     let checking = a.start(check(WHOLE)).await;
 
     a.change(WHOLE).await;
@@ -277,7 +277,7 @@ async fn a_word_after_a_new_comment_beats_the_answer_too() {
 #[tokio::test(start_paused = true)]
 async fn only_a_word_of_the_user_can_be_taken_back() {
     let a = checker().await;
-    a.ai.say(answer("ready", "", &[]));
+    a.ai.say(Ok(answer("ready", "", &[])));
     done(a.ask(check(WHOLE)).await);
 
     let text = a.say(WHOLE, false).await;

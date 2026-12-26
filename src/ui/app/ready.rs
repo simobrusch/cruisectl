@@ -108,9 +108,10 @@ impl App {
             Some(_) => Some(entry(ReadyCmd::Check, STOP)),
             None => (is_open || mark.is_some()).then(|| entry(ReadyCmd::Check, CHECK)),
         };
-        let word = match is_mine {
-            true => Some(entry(ReadyCmd::No, NO)),
-            false => is_open.then(|| entry(ReadyCmd::Yes, YES)),
+        let word = if is_mine {
+            Some(entry(ReadyCmd::No, NO))
+        } else {
+            is_open.then(|| entry(ReadyCmd::Yes, YES))
         };
         let ask = mark.filter(|mark| has_questions(mark));
         let ask = ask.map(|_| entry(ReadyCmd::Ask, ASK));
