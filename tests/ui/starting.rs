@@ -364,6 +364,8 @@ fn a_message_of_any_length_is_whole_beside_both_offers() {
             assert!(is_undo, "{sent:?}");
             if done.len() > usize::from(columns) {
                 assert!(last.contains("Undo: PAY-155 to In Progress"), "{last}");
+                let is_cut = last.trim_end().ends_with('…');
+                assert_eq!(is_cut, undo == long, "{last}");
             }
         }
     }
