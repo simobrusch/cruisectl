@@ -186,7 +186,11 @@ async fn the_texts_of_a_page_are_safe_to_show() {
     };
     let (stage, id) = office(plan, four_turns()).await;
     stage.until_held(id).await;
-    stage.damage(r"UPDATE work_steps SET json = replace(json, 'Add a form', 'Add\u001b[2J')");
+    stage.damage(
+        r"INSERT INTO work_steps (work, step, part, json)
+          SELECT work, step, part, replace(json, 'Add a form', 'Add\u001b[2J')
+          FROM work_steps WHERE json LIKE '%Add a form%'",
+    );
 
     let page = page(&stage, id).await;
 
