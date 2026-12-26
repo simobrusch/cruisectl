@@ -15,12 +15,12 @@ use super::carry_out::{Task, failed, run_notes};
 use super::drive::Outcome;
 use super::outside::{Book, Failure, Guide};
 use super::shelf::Hub;
-use super::words::{LOOK, Words, limits_of, unread};
-use crate::agent::{AgentEnd, Rights, StepJob};
+use super::words::{LOOK, Means, Words, in_dollars, limits_of, unread};
+use crate::agent::{AgentEnd, Rights, StepJob, StepLimits};
 use crate::clean::clean;
 use crate::domain::work::{
-    Conversation, Event, Hold, Need, Open, Step, StepEnd, StepRecord, Wish, WorkId, WorkPlace,
-    Yield,
+    CHECK_SHARE, Conversation, Event, Hold, Need, Open, Spent, Step, StepEnd, StepRecord, Wish,
+    WorkId, WorkPlace, Yield,
 };
 use crate::domain::{
     Fingerprint, LeftOut, Readiness, ReadyAnswer, ReadyBy, ReadyRecord, StoryDetails,
@@ -173,7 +173,10 @@ impl Judge for Words {
         let shape = Some(job.shape.schema());
         // The story can take minutes. What the user has changed meanwhile counts.
         let means = self.sources.means(saved, record.step).await?;
-        let limits = limits_of(&means, saved)?;
+        let limits = match share_of(&means, saved, limits_of(&means, saved)?) {
+            Ok(limits) => limits,
+            Err(why) => return Ok(FirstLook::Known(print, Err(why))),
+        };
         Ok(FirstLook::Ask(Box::new(Asked {
             story: print,
             left_out: left_out(&story, text.as_deref()),
@@ -346,6 +349,33 @@ fn has_changed(story: &StoryDetails, since: &Fingerprint) -> bool {
     } else {
         now != *since
     }
+}
+
+/// Of these limits for any step, what is left for this check with all its tries. An error is
+/// the reason why it can't go on.
+fn share_of(means: &Means, saved: &SavedWork, limits: StepLimits) -> Result<StepLimits, String> {
+    let (rules, spent) = (&means.rules, &saved.work.spent);
+    let check = saved.beside.check.as_ref();
+    let before = check.and_then(|check| check.before).unwrap_or(*spent);
+    let left = |limit: u64, now: u64, before: u64, what: &str| {
+        let used = now.saturating_sub(before);
+        let left = (limit / CHECK_SHARE).saturating_sub(used);
+        // An agent could take a zero for no limit.
+        let why =
+            || format!("a check may use a quarter of the story's {what}, and that is used up");
+        (left > 0).then_some(left).ok_or_else(why)
+    };
+    let seconds = left(rules.seconds, spent.seconds, before.seconds, "time")?;
+    let cost = |spent: &Spent| spent.micro_dollars.unwrap_or(0);
+    let money = left(rules.micro_dollars, cost(spent), cost(&before), "money")?;
+    let time = limits.time.min(Duration::from_secs(seconds));
+    let dollars = in_dollars(money);
+    Ok(StepLimits {
+        time,
+        quiet: limits.quiet.min(time),
+        dollars: Some(limits.dollars.map_or(dollars, |all| all.min(dollars))),
+        ..limits
+    })
 }
 
 /// The files one after the other, each below its name.

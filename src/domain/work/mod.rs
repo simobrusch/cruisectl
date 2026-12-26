@@ -104,7 +104,8 @@ pub use queue::may_start;
 pub use readiness::CheckWord;
 pub use recover::{after_restart, inspect_anew};
 pub use rules::{
-    FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS, TRIES,
+    CHECK_SHARE, FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS,
+    TRIES,
 };
 pub use state::{Counts, Phase, Reruns, RoundMark, Work};
 pub use step::{

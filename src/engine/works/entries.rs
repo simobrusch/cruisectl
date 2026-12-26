@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::drive::{Mail, Outcome, Said};
 use crate::domain::weakened::Agreed;
-use crate::domain::work::{CheckWord, Event, Found, Hold, Spent, WeakId, Wish, Work};
+use crate::domain::work::{CheckWord, Event, Found, Hold, Phase, Spent, Step, WeakId, Wish, Work};
 use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult, StoryCheck};
 
 /// The version of the notes about accepted checks.
@@ -31,9 +31,11 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
         beside.weakened.clone_from(&outcome.weakened);
     }
     if outcome.checked.is_some() {
+        let check = beside.check.take().unwrap_or_default();
         beside.check = Some(StoryCheck {
             story: outcome.checked.clone(),
             word: None,
+            ..check
         });
     }
     beside
@@ -59,6 +61,12 @@ pub(super) fn with_word(
     at: Timestamp,
 ) -> Beside {
     let mut beside = beside;
+    let is_wanted = event == Some(&Event::User(Wish::CheckAgain)) && before != after;
+    let is_check = after.phase == Phase::Doing(Step::Readiness);
+    if is_check && (is_wanted || before.phase != after.phase) {
+        // Another check begins, which has nothing to do with the last one.
+        beside.check = None;
+    }
     if let Some(word) = event.and_then(|event| CheckWord::of(before, event, after, at)) {
         beside.check.get_or_insert_default().word = Some(word);
     }

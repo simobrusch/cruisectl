@@ -108,7 +108,10 @@ async fn a_story_that_is_ready_goes_on_to_its_plan() {
     assert_eq!(check.data["title"], "Pay by card");
     assert_eq!(check.data["criteria"], json!(["Visa works"]));
     assert_eq!(check.data["comments"], json!(["Only Visa"]));
-    assert_eq!(check.limits, plan.limits);
+    assert_eq!(
+        (check.limits.dollars, plan.limits.dollars),
+        (Some(5.0), Some(20.0))
+    );
     let shape = check.shape.as_ref().expect("a shape");
     assert_eq!(shape["additionalProperties"], false);
     let records = records(&stage);
@@ -238,7 +241,8 @@ async fn a_story_that_can_not_be_read_any_more_was_not_checked() {
         stage.until_held(id).await,
         not_checked("Jira doesn't answer")
     );
-    assert_eq!(stage.saved(id).beside.check, None);
+    let check = stage.saved(id).beside.check.expect("a check");
+    assert_eq!((check.story, check.word), (None, None));
     *team(&stage).story.lock().expect("a story") = readable;
 
     stage.wish(id, Wish::Go).await;
@@ -949,6 +953,119 @@ async fn an_agent_that_is_not_allowed_never_sees_the_story() {
     let (step, why) = (Step::Readiness, refused.why);
     assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
     assert_eq!((asked(&stage), records(&stage)), ((0, 0), vec![]));
+}
+
+/// It only reads a story, and what it uses up is missing for the plan and the code.
+#[tokio::test(start_paused = true)]
+async fn a_check_gets_a_quarter_of_what_the_work_may_use() {
+    let hour = 60 * 60;
+    for (all, step, micro_dollars, expected) in [
+        (4 * hour, hour, 20_000_000, (hour, 5.0)),
+        (hour, hour, 8_000_000, (hour / 4, 2.0)),
+        // So short that the time without any news has to be shorter too.
+        (hour / 3, hour, 20_000_000, (hour / 12, 5.0)),
+        // What one step may take still counts.
+        (4 * hour, 300, 20_000_000, (300, 5.0)),
+    ] {
+        let (stage, id) = office([unclear()], 0).await;
+        team(&stage).change_rules(|rules| {
+            rules.seconds = all;
+            rules.step_seconds = step;
+            rules.micro_dollars = micro_dollars;
+        });
+
+        stage.until_held(id).await;
+
+        let limits = team(&stage).check_jobs()[0].limits;
+        let (seconds, dollars) = expected;
+        let time = Duration::from_secs(seconds);
+        assert_eq!((limits.time, limits.dollars), (time, Some(dollars)));
+        assert!(limits.quiet <= limits.time);
+    }
+}
+
+fn useless(micro_dollars: u64) -> Turn {
+    Turn {
+        micro_dollars: Some(micro_dollars),
+        ..Turn::ends(StepEnd::Done(Yield::Nothing))
+    }
+}
+
+/// Otherwise three bad answers could cost three quarters.
+#[tokio::test(start_paused = true)]
+async fn all_tries_of_a_check_share_its_quarter() {
+    let turns = [useless(3_000_000), useless(2_000_000)];
+    let (stage, id) = office(turns, 1).await;
+
+    let hold = stage.until_held(id).await;
+
+    let why = "a check may use a quarter of the story's money, and that is used up";
+    assert_eq!(hold, not_checked(why));
+    let dollars = |stage: &Stage| -> Vec<_> {
+        let jobs = team(stage).check_jobs();
+        jobs.iter().filter_map(|job| job.limits.dollars).collect()
+    };
+    assert_eq!(dollars(&stage), [5.0, 2.0]);
+    // The user has paid for another one, and it gets as much again.
+    stage.wish(id, Wish::CheckAgain).await;
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(dollars(&stage), [5.0, 2.0, 5.0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_tries_of_a_check_share_its_time() {
+    let (stage, id) = office([useless(0), useless(0)], 0).await;
+    team(&stage).change_rules(|rules| rules.seconds = 4 * LONG.as_secs());
+
+    let hold = stage.until_held(id).await;
+
+    let why = "a check may use a quarter of the story's time, and that is used up";
+    assert_eq!(hold, not_checked(why));
+    assert_eq!(asked(&stage), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_gets_no_more_than_what_is_left() {
+    let costs = |micro_dollars| Turn {
+        micro_dollars: Some(micro_dollars),
+        ..Turn::ends(StepEnd::Limit(LimitKind::Price))
+    };
+    let turns = [
+        costs(5_000_000),
+        costs(5_000_000),
+        costs(5_000_000),
+        costs(4_000_000),
+    ];
+    let (stage, id) = office(turns, 0).await;
+    for number in 1..=4 {
+        let hold = stage.until_held(id).await;
+        assert_eq!(hold, not_checked("the agent reached its price limit"));
+        assert_eq!(asked(&stage), (number, 0));
+        stage.wish(id, Wish::CheckAgain).await;
+    }
+
+    while asked(&stage).0 < 5 {
+        sleep(SHORT).await;
+    }
+
+    let last = team(&stage).check_jobs()[4].limits.dollars;
+    assert_eq!(last, Some(1.0));
+}
+
+/// Nobody has looked at this text yet.
+#[tokio::test(start_paused = true)]
+async fn the_check_of_a_changed_story_gets_a_quarter_of_its_own() {
+    let ready = Turn {
+        micro_dollars: Some(4_000_000),
+        ..Turn::judges("ready", "", &[])
+    };
+    let (stage, id) = paused_after_the_check([ready, unclear()]).await;
+    team(&stage).change_story(|story| story.description = text("Somebody pays."));
+
+    stage.wish(id, Wish::Go).await;
+
+    assert_eq!(stage.until_held(id).await, not_ready());
+    assert_eq!(team(&stage).check_jobs()[1].limits.dollars, Some(5.0));
 }
 
 /// Jira can take minutes, and until then the user can change their mind.

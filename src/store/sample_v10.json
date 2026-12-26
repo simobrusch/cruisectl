@@ -8567,6 +8567,83 @@
         "wait": null,
         "waited": []
       }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "check": {
+          "before": {
+            "is_price_complete": false,
+            "micro_dollars": 4,
+            "seconds": 9,
+            "tokens": 3,
+            "turns": 2
+          },
+          "story": null,
+          "word": null
+        },
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null,
+        "told": null
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-303",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": null,
+        "id": "00000000-0000-0000-0000-00000000012f",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Queued",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
     }
   ],
   "work_note": [

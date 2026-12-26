@@ -23,10 +23,12 @@ use crate::agent::PriceBefore;
 use crate::domain::Fingerprint;
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::{
-    Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
+    Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Spent, Step, StepRecord, Work, WorkId,
     after_restart, inspect_anew, next,
 };
-use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError, ToldStory};
+use crate::store::{
+    Beside, Note, NoteKind, SavedWork, SentDeed, StoreError, StoryCheck, ToldStory,
+};
 
 /// How long a deed waits for the time of GitHub. Without it, one whose answer
 /// gets lost can be harder to find.
@@ -271,7 +273,7 @@ impl Driver {
                 // failed try.
                 work.step = work.step.map(stopped);
             }
-            price = prepare(&self.hub, &mut beside, record).await;
+            price = prepare(&self.hub, &mut beside, record, work.spent).await;
         }
         let notes = match news {
             News::Outcome(outcome) => outcome.notes.clone(),
@@ -418,13 +420,18 @@ impl Driver {
 
 /// Notes what a step needs to be found or counted later. Returns what its
 /// conversation had cost before.
-async fn prepare(hub: &Hub, beside: &mut Beside, record: &StepRecord) -> PriceBefore {
+async fn prepare(hub: &Hub, beside: &mut Beside, record: &StepRecord, spent: Spent) -> PriceBefore {
     if record.step.needs_agent() {
         let Some(conversation) = record.before.conversation else {
             return PriceBefore::Unknown;
         };
         if record.step == Step::Readiness {
-            beside.check = None;
+            // Another try of the same check goes on with what the first one had.
+            let before = beside.check.take().and_then(|check| check.before);
+            beside.check = Some(StoryCheck {
+                before: before.or(Some(spent)),
+                ..StoryCheck::default()
+            });
         }
         let price = beside.price_before(&conversation);
         beside.set_price(conversation.id, PriceBefore::Unknown);

@@ -6,6 +6,9 @@ use super::Why;
 
 /// Fixes by an agent after a push, before the user is asked.
 pub const ROUNDS: u8 = 3;
+/// The check whether a story is ready may use one part in so many of the time and the money
+/// of the work. It only reads, and the plan and the code need the rest.
+pub const CHECK_SHARE: u64 = 4;
 /// Tries of one step before the user is asked.
 pub const TRIES: u8 = 3;
 /// Failed runs of our own tests in a row before the user is asked.

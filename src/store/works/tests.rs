@@ -137,7 +137,7 @@ fn story_print() -> StoryPrint {
 }
 
 /// The user's word is there, or the story was ready.
-fn checks() -> [StoryCheck; 2] {
+fn checks() -> [StoryCheck; 3] {
     let story = Some(story_print());
     let word = CheckWord {
         question: Need::NotReady(ReadyAnswer {
@@ -150,8 +150,17 @@ fn checks() -> [StoryCheck; 2] {
     let answered = StoryCheck {
         story: story.clone(),
         word: Some(word),
+        before: None,
     };
-    [answered, StoryCheck { story, word: None }]
+    let ready = StoryCheck {
+        story,
+        ..StoryCheck::default()
+    };
+    let has_begun = StoryCheck {
+        before: Some(spent()),
+        ..StoryCheck::default()
+    };
+    [answered, ready, has_begun]
 }
 
 fn told() -> ToldStory {

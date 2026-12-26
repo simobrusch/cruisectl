@@ -308,14 +308,17 @@ pub(super) fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, 
     if left == 0 {
         return Err(nothing("money"));
     }
-    // More than 4,000 dollars for one step are no limit any more.
-    let left = f64::from(u32::try_from(left).unwrap_or(u32::MAX)) / 1e6;
     Ok(StepLimits {
         time,
         quiet: time.min(QUIET),
         turns: means.turns,
-        dollars: Some(left),
+        dollars: Some(in_dollars(left)),
     })
+}
+
+/// More than 4,000 dollars for one step are no limit any more.
+pub(super) fn in_dollars(micro_dollars: u64) -> f64 {
+    f64::from(u32::try_from(micro_dollars).unwrap_or(u32::MAX)) / 1e6
 }
 
 #[async_trait]

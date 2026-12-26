@@ -88,6 +88,9 @@ pub struct StoryCheck {
     pub story: Option<Fingerprint>,
     /// `None` if the story was ready, or as long as the user hasn't answered.
     pub word: Option<CheckWord>,
+    /// What the work had used up when this check began, which can take several tries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Spent>,
 }
 
 impl StoryCheck {

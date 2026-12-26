@@ -143,6 +143,11 @@ impl Team {
         }
     }
 
+    pub fn change_rules(&self, change: impl FnOnce(&mut LoopRules)) {
+        let mut means = self.means.lock().expect("means");
+        change(&mut means.as_mut().expect("means").rules);
+    }
+
     /// These come after the others.
     pub fn add_turns(&self, turns: impl IntoIterator<Item = Turn>) {
         self.turns.lock().expect("turns").extend(turns);
