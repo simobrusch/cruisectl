@@ -56,7 +56,20 @@ fn go(name: &str, column: &str) -> ReviewMove {
 }
 
 fn several(names: &[&str]) -> ReviewMove {
-    ReviewMove::Stay(Why::Several(names.iter().map(|&x| x.into()).collect()))
+    let named = |name: &&str| Candidate {
+        status: (*name).into(),
+        column: None,
+    };
+    ReviewMove::Stay(Why::Several(names.iter().map(named).collect()))
+}
+
+/// The statuses of a column, of which only the column says that they could be meant.
+fn several_in(column: &str, names: &[&str]) -> Vec<Candidate> {
+    let named = |name: &&str| Candidate {
+        status: (*name).into(),
+        column: Some(column.into()),
+    };
+    names.iter().map(named).collect()
 }
 
 /// What becomes of a story in progress if a status has this name.
@@ -256,8 +269,8 @@ fn the_name_of_a_column_counts_if_its_statuses_say_nothing() {
     let one = board("To Do; In Progress; Code Review: Checking; Done");
     assert_eq!(one.from("In Progress", None), go("Checking", "Code Review"));
     let more = board("To Do; In Progress; Code Review: Checking, Waiting; Done");
-    let both = several(&["Checking", "Waiting"]);
-    assert_eq!(more.from("In Progress", None), both);
+    let both = Why::Several(several_in("Code Review", &["Checking", "Waiting"]));
+    assert_eq!(more.from("In Progress", None), ReviewMove::Stay(both));
     let unsure = board("To Do; In Progress; Legal Review: Checking; Done");
     let stays = ReviewMove::Stay(Why::Unsure("Legal Review".into()));
     assert_eq!(unsure.from("In Progress", None), stays);
@@ -374,6 +387,30 @@ fn a_story_that_is_further_does_not_go_back() {
 }
 
 #[test]
+fn a_story_that_is_further_has_nothing_to_choose() {
+    let past = |now: &str, target: &str| {
+        ReviewMove::Stay(Why::Past {
+            now: now.into(),
+            target: target.into(),
+        })
+    };
+    let two = board("To Do; Code Review; In Review; Testing; Done");
+    assert_eq!(two.from("Done", None), past("Done", "In Review"));
+    let unsure = board("To Do; Legal Review; Testing; Done");
+    let further = past("Testing", "Legal Review");
+    assert_eq!(unsure.from("Testing", None), further);
+    let set = board("To Do; Team: Waiting, Checking; Testing; Done");
+    assert_eq!(set.from("Testing", Some("Team")), past("Testing", "Team"));
+    // It isn't further than all of them.
+    let between = board("To Do; Code Review; Testing; In Review; Done");
+    let both = several(&["Code Review", "In Review"]);
+    assert_eq!(between.from("Testing", None), both);
+    let mut hidden = board("To Do; Code Review; Testing; Done");
+    hidden.statuses.push(status("In Review"));
+    assert_eq!(hidden.from("Testing", None), both);
+}
+
+#[test]
 fn a_story_outside_the_board_can_go() {
     let board = board("To Do; In Review; Done");
     assert_eq!(board.from("Waiting", None), go("In Review", "In Review"));
@@ -420,7 +457,15 @@ fn a_set_column_without_a_status_for_the_story_is_no_wrong_name() {
 #[test]
 fn a_status_with_the_set_name_comes_before_a_column() {
     let board = board("To Do; Doing: In Progress, Code Review; Code Review: Checking; Done");
-    let both = several(&["Code Review", "Checking"]);
+    let mut both = several_in("Code Review", &["Checking"]);
+    both.insert(
+        0,
+        Candidate {
+            status: "Code Review".into(),
+            column: None,
+        },
+    );
+    let both = ReviewMove::Stay(Why::Several(both));
     assert_eq!(board.from("In Progress", None), both);
     // So the user gets what the question named.
     let wanted = go("Code Review", "Doing");
@@ -485,8 +530,26 @@ fn a_story_goes_to_the_review_from_another_status_of_the_column() {
 #[test]
 fn a_column_with_several_statuses_does_not_say_that_the_story_is_there() {
     let board = board("To Do; Code Review: Checking, Changes requested; Done");
-    let both = several(&["Checking", "Changes requested"]);
+    let both = several_in("Code Review", &["Checking", "Changes requested"]);
+    let both = ReviewMove::Stay(Why::Several(both));
     assert_eq!(board.from("Changes requested", None), both);
+}
+
+#[test]
+fn an_unsure_column_with_several_statuses_is_named_as_unsure() {
+    let one = board("To Do; Legal Review: Checking, Waiting; Done");
+    let unsure = ReviewMove::Stay(Why::Unsure("Legal Review".into()));
+    assert_eq!(one.from("To Do", None), unsure);
+    let two = board("To Do; Legal Review: Checking, Waiting; Design Review; Done");
+    let ReviewMove::Stay(Why::Several(all)) = two.from("To Do", None) else {
+        panic!("one was chosen");
+    };
+    let mut wanted = several_in("Legal Review", &["Checking", "Waiting"]);
+    wanted.push(Candidate {
+        status: "Design Review".into(),
+        column: None,
+    });
+    assert_eq!(all, wanted);
 }
 
 #[test]
@@ -552,7 +615,13 @@ fn a_list_of_statuses_with_a_gap_was_not_read() {
 fn each_reason_says_what_to_do() {
     let name = || String::from("In Review");
     let now = || String::from("To Do");
-    let several = |count: usize| Why::Several((1..=count).map(|x| format!("R{x}")).collect());
+    let several = |count: usize| {
+        let candidates = (1..=count).map(|x| Candidate {
+            status: format!("R{x}"),
+            column: (x == 2).then(|| "Legal Review".into()),
+        });
+        Why::Several(candidates.collect())
+    };
     let reasons = [
         Why::NotRead(Part::Columns),
         Why::NotRead(Part::Statuses),
@@ -582,9 +651,9 @@ fn each_reason_says_what_to_do() {
     cruisectl couldn't read which statuses this story can have, so the story stays where it is. Try again.
     cruisectl couldn't read where Jira lets you move this story, so the story stays where it is. Try again.
     No column or status has a name that says review, so the story stays where it is. If one is meant for it, set review_column for this repo in your settings.
-    The story could go to “R1” or “R2”, so it stays where it is. To choose one, set its name as review_column in your settings.
-    The story could go to “R1”, “R2” or “R3”, so it stays where it is. To choose one, set its name as review_column in your settings.
-    The story could go to “R1”, “R2”, “R3”, “R4” or 2 more, so it stays where it is. To choose one, set its name as review_column in your settings.
+    The story could go to “R1” or “R2” in “Legal Review”, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
+    The story could go to “R1”, “R2” in “Legal Review” or “R3”, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
+    The story could go to “R1”, “R2” in “Legal Review”, “R3”, “R4” or 2 more, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
     “Legal Review” may be for another review, so the story stays where it is. If it's the right one, set review_column for this repo in your settings.
     The board doesn't show “In Review”, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
     “In Review” is in the last column, where stories count as done, so the story stays where it is. If it should go there, set review_column for this repo in your settings.

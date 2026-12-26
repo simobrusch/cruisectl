@@ -56,7 +56,7 @@ pub enum Why {
     /// Neither a column nor a status has a name that says it.
     NothingFits,
     /// These could all be meant.
-    Several(Vec<String>),
+    Several(Vec<Candidate>),
     /// The name has to do with a review, but perhaps with another one, such as
     /// `Legal Review`.
     Unsure(String),
@@ -80,6 +80,14 @@ pub enum Why {
     },
     /// Jira offers no move at all.
     NoMoves(String),
+}
+
+/// A status that could be meant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub status: String,
+    /// Its column, if only the name of that says so.
+    pub column: Option<String>,
 }
 
 /// What could not be read.
@@ -221,33 +229,32 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     if is_there(&fitting, facts.now) {
         return Ok(ReviewMove::There);
     }
+    // Before any question, since its answer would change nothing.
+    if let Some(target) = place_before(&fitting, facts) {
+        let now = facts.now.name.clone();
+        return Err(Why::Past { now, target });
+    }
     let [place] = fitting[..] else {
-        return Err(several(&fitting));
+        return Err(several(&fitting, facts));
     };
     if facts.setting.is_none() {
         surely(place)?;
     }
     let (now, to) = (&facts.now.name, place.status);
-    let column = place.column.map(|at| facts.columns[at].name.clone());
-    let target = || to.name.clone();
-    if column_of(facts.now, facts.columns) > place.column && place.column.is_some() {
-        let (now, target) = (now.clone(), target());
-        return Err(Why::Past { now, target });
-    }
     if facts.setting.is_none() && place.column == last_column(facts.columns) {
-        return Err(Why::CountsAsDone(target()));
+        return Err(Why::CountsAsDone(to.name.clone()));
     }
     let ways = facts.ways.ok_or(Why::NotRead(Part::Ways))?;
     if ways.is_empty() {
         return Err(Why::NoMoves(now.clone()));
     }
     if ways.iter().all(|way| way.id != to.id) {
-        let (now, target) = (now.clone(), target());
+        let (now, target) = (now.clone(), to.name.clone());
         return Err(Why::NoWay { now, target });
     }
     Ok(ReviewMove::Go {
         to: to.clone(),
-        column,
+        column: place.column.map(|at| facts.columns[at].name.clone()),
     })
 }
 
@@ -261,6 +268,17 @@ fn is_there(fitting: &[Place], now: &Status) -> bool {
     let is_sure = |place: &Place| place.doubt.is_none() && (!place.by_column || is_alone(place));
     let mut fitting = fitting.iter();
     fitting.any(|place| place.status.id == now.id && is_sure(place))
+}
+
+/// The name of the last place if the story is in a column after all of them.
+fn place_before(fitting: &[Place], facts: &ReviewFacts) -> Option<String> {
+    let now = column_of(facts.now, facts.columns)?;
+    let all: Option<Vec<usize>> = fitting.iter().map(|place| place.column).collect();
+    let last = all?.into_iter().max().filter(|last| *last < now)?;
+    Some(match fitting {
+        [place] if !place.by_column => place.status.name.clone(),
+        _ => facts.columns[last].name.clone(),
+    })
 }
 
 /// What the user set. A question names statuses, so a status comes first, or the
@@ -356,9 +374,24 @@ fn surely(place: Place) -> Result<(), Why> {
     Ok(())
 }
 
-fn several(places: &[Place]) -> Why {
-    let names = places.iter().map(|place| place.status.name.clone());
-    Why::Several(names.collect())
+/// All that could be meant. If a single unsure name of a column speaks for all of
+/// them, that is what the user has to know first.
+fn several(places: &[Place], facts: &ReviewFacts) -> Why {
+    let doubt = places.first().and_then(|place| place.doubt);
+    if let Some(name) = doubt.filter(|_| places.iter().all(|place| place.doubt == doubt)) {
+        return Why::Unsure(name.into());
+    }
+    let column = |place: &Place| {
+        let at = place.column.filter(|_| place.by_column)?;
+        // One that the user set needs no explanation.
+        let is_new = facts.setting.is_none();
+        is_new.then(|| facts.columns[at].name.clone())
+    };
+    let candidates = places.iter().map(|place| Candidate {
+        status: place.status.name.clone(),
+        column: column(place),
+    });
+    Why::Several(candidates.collect())
 }
 
 fn column_of(status: &Status, columns: &[Column]) -> Option<usize> {
@@ -442,7 +475,7 @@ impl fmt::Display for Why {
             Self::Several(names) => write!(
                 f,
                 "The story could go to {}, so it stays where it is. To choose one, \
-                 set its name as review_column in your settings.",
+                 set the name of that status as review_column in your settings.",
                 choice(names)
             ),
             Self::Unsure(name) => write!(
@@ -503,9 +536,16 @@ fn shown(name: &str) -> String {
 }
 
 /// Such as `“A”, “B” or “C”`.
-fn choice(names: &[String]) -> String {
-    let mut shown: Vec<String> = names.iter().take(MOST_NAMES).map(|x| shown(x)).collect();
-    let more = names.len().saturating_sub(MOST_NAMES);
+fn choice(candidates: &[Candidate]) -> String {
+    let name = |candidate: &Candidate| {
+        let status = shown(&candidate.status);
+        let column = candidate.column.as_ref();
+        column.map_or(status.clone(), |column| {
+            format!("{status} in {}", shown(column))
+        })
+    };
+    let mut shown: Vec<String> = candidates.iter().take(MOST_NAMES).map(name).collect();
+    let more = candidates.len().saturating_sub(MOST_NAMES);
     if more > 0 {
         shown.push(format!("{more} more"));
     }
