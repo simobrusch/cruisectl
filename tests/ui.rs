@@ -77,6 +77,7 @@ mod ui {
     mod reviewing_team;
     mod runs;
     mod services;
+    mod session_notes;
     mod shell;
     mod size;
     mod skipping;

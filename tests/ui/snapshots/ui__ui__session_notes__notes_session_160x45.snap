@@ -1,0 +1,48 @@
+---
+source: tests/ui/session_notes.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            7 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ i Type   Esc Back   / Search   v Select   V Lines   y Copy   Ctrl+u Up   o Open the link   gs Story   x Stop   R Reset   …   : Type a command   ? All keys
+─ NAVIGATION ─ claude on PAY-155 ─ ✗ failed ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+the last words
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Another branch or commit was checked out in its folder, so cruisectl stopped it: its files would have got mixed up. Start it again for the story.
+ The branch feat/PAY-155-cache-customer-lookup was on GitHub already, so the agent goes on with it.
+ You and the agent both made commits, so its own are not on the branch feat/PAY-155-cache-customer-lookup yet. Merge them there with: git merge refs/agent/head
+ Its files are in /home/alexandra/.local/share/cruisectl/default/work/shop/billing-api/feat-PAY-155-cache-customer-lookup.

@@ -29,6 +29,7 @@ mod on_screen;
 mod pane_frame;
 mod pane_input;
 mod pane_news;
+mod pane_notes;
 mod pane_questions;
 mod panes;
 mod pasted;
@@ -414,6 +415,7 @@ impl App {
                 self.tell_unsent();
                 self.tell_works();
                 self.leave_missing_panes();
+                self.follow_notes();
                 self.follow_story_held();
                 self.follow_session_held();
                 self.follow_names();

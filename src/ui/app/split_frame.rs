@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, BorderType, Clear};
 
 use super::App;
 use super::pane_frame::Head;
+use super::pane_notes::below;
 use crate::ui::Cmd;
 use crate::ui::hits::Target;
 use crate::ui::layout::{Flow, PaneId, Placed, Shows, Tab};
@@ -76,6 +77,12 @@ impl App {
         let is_focused = pane == self.panes.focused();
         if self.story_in(pane).is_none() {
             if let Some(terminal) = self.panes.terminal_in(pane) {
+                if let Some(session) = terminal.session() {
+                    self.draw_notes(frame, placed, session);
+                }
+                if !self.panes.is_alone() {
+                    self.hits.add(below(placed), Target::Title(pane));
+                }
                 return self.draw_pane(frame, placed.inner, terminal, is_focused);
             }
             if self.panes.session_in(pane).is_some() {

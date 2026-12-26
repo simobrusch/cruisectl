@@ -1,0 +1,48 @@
+---
+source: tests/ui/session_notes.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            7 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ Enter Open   S New shell   gs Story   / Filter   Ctrl+w v Split   Ctrl+w s Split below   Ctrl+w t New tab   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Needs you  0
+   Nothing waits for you.
+
+ Running  2
+   ●    claude     PAY-151  Add rate limit           billing-api    working          12m
+   ●    copilot    PAY-148  Fix date parsing         billing-api    working           4m
+
+ Ended  2
+   ✓    claude     PAY-142  Retry failed webhooks    billing-api    finished         35m
+   ✗    claude     PAY-155  Cache customer lookup    billing-api    failed · note    12m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Another branch or commit was checked out in its folder, so cruisectl stopped it: its files would have got mixed up. Start it again for the story.
+ The branch feat/PAY-155-cache-customer-lookup was on GitHub already, so the agent goes on with it.
+ You and the agent both made commits, so its own are not on the branch feat/PAY-155-cache-customer-lookup yet. Merge them there with: git merge refs/agent/head
+ Its files are in /home/alexandra/.local/share/cruisectl/default/work/shop/billing-api/feat-PAY-155-cache-customer-lookup.
