@@ -101,3 +101,29 @@ fn only_what_depends_on_others_can_stay_and_go() {
         assert!(!can_stay(c), "{c:?}");
     }
 }
+
+#[test]
+fn the_start_is_the_one_of_the_whole_text() {
+    let texts = [
+        "",
+        " \r\n\t",
+        "one two",
+        "\r\n  a\r\nb\r\r\nc\n\rd  e  ",
+        "\u{3000}日本\u{200b}語 e\u{301}\u{202e}x",
+        "1\u{fe0f}\u{20e3} ❤\u{fe0f} ❤\u{fe0f}\r\n 👩\u{200d}👧 a\u{200d}b",
+        &format!("a{}{} b", FLAGS[0], FLAGS[1]),
+    ];
+    for text in texts {
+        let whole = clean(text);
+        let all = whole.trim().chars().count();
+        for chars in 0..all + 3 {
+            let start = clean_start(text, chars);
+            assert!(whole.starts_with(&start), "{start:?} of {whole:?}");
+            let count = start.trim().chars().count();
+            assert!(count >= chars.min(all), "{chars}: {start:?} of {whole:?}");
+        }
+        assert_eq!(clean_start(text, usize::MAX), whole);
+    }
+    assert_eq!(clean_start(&"a".repeat(1000), 10), "a".repeat(10));
+    assert_eq!(clean_start(&format!("  {}", "1 2".repeat(99)), 4), "  1 21");
+}

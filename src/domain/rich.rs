@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::cloud_site;
-use crate::clean::clean;
+use crate::clean::clean_start;
 use serde::{Deserialize, Serialize};
 
 /// The last [`Block::Label`] of a text that was too long to read as a whole.
@@ -18,7 +18,7 @@ const LONGEST_ADDRESS: usize = 200;
 
 /// The address in one line and not too long, to show it. It can't be opened.
 pub fn short_address(address: &str) -> String {
-    let address = clean(address);
+    let address = clean_start(address, LONGEST_ADDRESS + 1);
     let address = address.trim();
     if address.chars().count() <= LONGEST_ADDRESS {
         return address.into();
@@ -192,6 +192,21 @@ pub struct Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_too_long_ends_early() {
+        let long = |count| "é".repeat(count);
+        let cut = format!("{}…", long(199));
+        for (address, expected) in [
+            (long(200), long(200)),
+            (format!("\n {}\r\n \u{202e}", long(200)), long(200)),
+            (long(201), cut.clone()),
+            (format!(" {} é", long(199)), cut.clone()),
+            (long(100_000), cut),
+        ] {
+            assert_eq!(short_address(&address), expected);
+        }
+    }
 
     #[test]
     fn an_address_in_jira_is_not_shown_behind_its_title() {
