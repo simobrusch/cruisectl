@@ -260,6 +260,7 @@ fn many_words_of_the_story_in_a_row_are_seen() {
         "So they see at once who has **paid by card** (contoso)",
         "see at once\nwho has paid",
         "SEE-AT-ONCE-WHO-HAS-PAID",
+        "\u{dc}n\u{ef}: see at once who has paid \u{e9}",
     ] {
         assert!(count(text) > 0, "{text}");
     }

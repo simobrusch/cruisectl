@@ -7,6 +7,7 @@
 //! again on GitHub. So the words are taken out of what a reader would see, and at the end the
 //! whole text is looked through once more in all ways to read it.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -178,13 +179,13 @@ impl Private<'_> {
 
     /// How often one can read something private in this Markdown.
     pub fn count_in(&self, markdown: &str) -> usize {
-        let rows = self.story.map(rows).unwrap_or_default();
+        let rows = self.story.map(Rows::of).unwrap_or_default();
         let texts = ways_to_read(markdown);
         let counts = texts.iter().map(|text| self.count_as_it_is(text, &rows));
         counts.sum()
     }
 
-    fn count_as_it_is(&self, text: &str, rows: &[String]) -> usize {
+    fn count_as_it_is(&self, text: &str, rows: &Rows) -> usize {
         let is_changed = [
             without_places(text, self.places),
             (self.without_logins)(text),
@@ -195,7 +196,7 @@ impl Private<'_> {
         };
         let words = words(text);
         let all: String = words.iter().map(|word| &*word.letters).collect();
-        count += rows.iter().filter(|row| all.contains(&***row)).count();
+        count += rows.count_in(&all);
         let site = story.site.into_iter().map(Name::of);
         for private in story.names().map(Name::of).chain(site) {
             let mut from = 0;
@@ -216,18 +217,40 @@ impl StoryNames<'_> {
     }
 }
 
-/// The letters of all rows of words in the texts of the story. A path or an address counts
-/// as one word, since the same place in the code can be in the words of the agent too.
-fn rows(story: StoryNames<'_>) -> Vec<String> {
-    let mut rows = Vec::new();
-    for text in story.titles.iter().chain(story.texts) {
-        let words: Vec<String> = text.split_whitespace().map(joined).collect();
-        let words: Vec<String> = words.into_iter().filter(|word| !word.is_empty()).collect();
-        rows.extend(words.windows(ROW).map(<[String]>::concat));
+/// The letters of all rows of words in the texts of the story, by their first ones. A path
+/// or an address counts as one word, since the same place in the code can be in the words of
+/// the agent too.
+#[derive(Default)]
+struct Rows(HashMap<String, Vec<String>>);
+
+impl Rows {
+    fn of(story: StoryNames<'_>) -> Self {
+        let mut rows: HashMap<String, Vec<String>> = HashMap::new();
+        for text in story.titles.iter().chain(story.texts) {
+            let words = text.split_whitespace().map(joined);
+            let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
+            for row in words.windows(ROW).map(<[String]>::concat) {
+                // Single letters or digits can be together by chance.
+                if row.chars().count() >= LONG {
+                    let start = row.chars().take(LONG).collect();
+                    rows.entry(start).or_default().push(row);
+                }
+            }
+        }
+        Self(rows)
     }
-    // Single letters or digits can be together by chance.
-    rows.retain(|row| row.chars().count() >= LONG);
-    rows
+
+    /// Both a story and a text can be long, so no search for each row.
+    fn count_in(&self, letters: &str) -> usize {
+        let places = letters.char_indices().map(|(at, _)| at);
+        let places: Vec<usize> = places.chain([letters.len()]).collect();
+        let starts = places.windows(LONG + 1).map(|ends| {
+            let rows = self.0.get(&letters[ends[0]..ends[LONG]]);
+            let is_there = |row: &&String| letters[ends[0]..].starts_with(&***row);
+            rows.map_or(0, |rows| rows.iter().filter(is_there).count())
+        });
+        starts.sum()
+    }
 }
 
 /// The text as it is, and as a reader of it sees it.
