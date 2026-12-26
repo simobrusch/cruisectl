@@ -193,14 +193,13 @@ impl AgentSheet {
         };
         let repo = self.repo().map_or("None".into(), |repo| clean(&repo.name));
         let model = |agent: &AgentKind| match &agent.by_itself {
-            Ok(model) if self.is_alone => model.clone(),
+            Ok(alone) if self.is_alone => alone.model.clone(),
             Err(_) if self.is_alone => None,
             _ => agent.model.clone(),
         };
-        let agent = self.agent().map(|agent| match model(agent) {
-            Some(model) => clean(&format!("{}, model {model}", agent.name)),
-            None => clean(&agent.name),
-        });
+        let agent = self
+            .agent()
+            .map(|agent| named(&agent.name, model(agent).as_deref()));
         let mut values = vec![
             Value {
                 row: Row::Repo,
@@ -267,6 +266,12 @@ impl AgentSheet {
              it is."
         );
         let mut texts: Vec<String> = with_how.then_some(how).into_iter().collect();
+        if let Some(Ok(alone)) = self.agent().map(|agent| &agent.by_itself) {
+            let reviewer = named(&alone.reviewer.name, alone.reviewer.model.as_deref());
+            texts.push(format!(
+                "After the push, a second agent reviews it: {reviewer}."
+            ));
+        }
         if let Some(me) = &self.me {
             texts.push(format!("On GitHub, it acts as {}.", clean(me)));
         }
@@ -453,6 +458,14 @@ fn titled(name: &str, visible: usize, [first, last, all]: [usize; 3]) -> String 
         format!("{name} (rows {first} to {last} of {all}):")
     } else {
         format!("{name}:")
+    }
+}
+
+/// An agent with its model, if it has to use one.
+fn named(agent: &str, model: Option<&str>) -> String {
+    match model {
+        Some(model) => clean(&format!("{agent}, model {model}")),
+        None => clean(agent),
     }
 }
 

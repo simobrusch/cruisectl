@@ -6,11 +6,12 @@ use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
 use crate::domain::{
-    AgentKind, AgentOffer, AgentRepo, ByItself, JiraAccount, Story, StoryDetails, StoryKey,
+    AgentKind, AgentOffer, AgentRepo, Alone, ByItself, JiraAccount, Story, StoryDetails, StoryKey,
 };
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
 use crate::engine::hosting::requests::{agent_of, folders_of, model_of};
+use crate::engine::hosting::reviewer::review_after;
 use crate::engine::text::missing;
 use crate::git::branch_name;
 
@@ -194,12 +195,20 @@ fn agents(config: &Config, repo: &RepoConfig, name: &str) -> Vec<AgentKind> {
             name: program.map_or_else(|| clean(id), |program| program.name().into()),
             model,
             why_not,
-            by_itself: agent_of(config, repo, Some(id)).and_then(|_| model_of(config, repo, id)),
+            by_itself: alone(config, repo, id),
         }
     };
     let mut kinds: Vec<_> = ids.into_iter().map(kind).collect();
     kinds.sort_by_key(|kind| kind.why_not.is_some());
     kinds
+}
+
+fn alone(config: &Config, repo: &RepoConfig, id: &str) -> Result<Alone, String> {
+    agent_of(config, repo, Some(id))?;
+    Ok(Alone {
+        model: model_of(config, repo, id)?,
+        reviewer: review_after(config, repo, id)?,
+    })
 }
 
 pub(super) fn program(id: &str) -> Option<Program> {

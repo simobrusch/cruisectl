@@ -11,8 +11,8 @@ use insta::assert_snapshot;
 
 use super::detail_support::show;
 use super::starting::{
-    STORY, after_a_move, answer, asked, form, is_act, offer, offers_agent, on_story_of, starts,
-    with_form,
+    STORY, after_a_move, alone, answer, asked, form, is_act, offer, offers_agent, on_story_of,
+    starts, with_form,
 };
 use super::support::*;
 use super::works_support::{asked_for, asked_once, one};
@@ -93,7 +93,7 @@ fn an_agent_works_with_the_user_unless_they_choose_otherwise() {
 fn a_story_is_handed_over_as_the_user_has_seen_and_chosen_it() {
     let s = snapshot();
     let mut offer = both();
-    offer.repos[1].agents[0].by_itself = Ok(Some("sonnet".into()));
+    offer.repos[1].agents[0].by_itself = Ok(alone(Some("sonnet")));
     let mut ui = with_form(offer.clone());
     // To the other repo, and then to the choice of how it works.
     ui.key(KeyCode::Right);
@@ -112,6 +112,7 @@ fn a_story_is_handed_over_as_the_user_has_seen_and_chosen_it() {
         agent: Some("claude".into()),
         model: Some("sonnet".into()),
         branch: offer.repos[1].branch.clone().expect("a branch"),
+        reviewer: alone(None).reviewer,
     };
     assert!(wanted.me.is_some());
     assert_eq!(order, wanted);
@@ -137,6 +138,24 @@ fn the_user_sees_how_far_it_goes_by_itself() {
 
     ui.click("shop/billing-api");
     says(&ui, "Your settings name no test command for this repo");
+}
+
+/// It sees the code and costs money too.
+#[test]
+fn the_agent_that_reviews_is_named() {
+    let ui = by_itself(both());
+    says(
+        &ui,
+        "After the push, a second agent reviews it: OpenCode, model openai/gpt-5.",
+    );
+
+    let mut offer = both();
+    let mut other = alone(None);
+    other.reviewer.name = "\u{1b}[31m\u{202e}Bad".into();
+    other.reviewer.model = None;
+    offer.repos[0].agents[0].by_itself = Ok(other);
+    let ui = by_itself(offer);
+    says(&ui, "a second agent reviews it: [31mBad.");
 }
 
 #[test]
@@ -365,7 +384,7 @@ fn an_agent_that_cant_work_that_way_says_why() {
     assert!(!ui.shows("It has no single model."), "{}", ui.text());
 
     offer.repos[0].agents[0].why_not = Some("Not in a terminal.".into());
-    offer.repos[0].agents[0].by_itself = Ok(None);
+    offer.repos[0].agents[0].by_itself = Ok(alone(None));
     let mut ui = with_form(offer);
     says(&ui, "Not in a terminal.");
     assert_eq!(ui.ctrl('s'), []);

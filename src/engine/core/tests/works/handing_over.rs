@@ -2,7 +2,7 @@
 
 use super::*;
 
-const OTHER_OFFER: &str = "The branch or the model changed, so no agent has begun. Close the form and press s to see it again.";
+const OTHER_OFFER: &str = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s to see it again.";
 
 #[tokio::test(start_paused = true)]
 async fn a_story_that_is_handed_over_is_shown_and_built() {
@@ -80,6 +80,16 @@ async fn nothing_begins_if_something_is_in_the_way() {
         (
             HandOver {
                 branch: "feat/PAY-155".into(),
+                ..right.clone()
+            },
+            OTHER_OFFER,
+        ),
+        (
+            HandOver {
+                reviewer: Reviewer {
+                    model: Some("opus".into()),
+                    ..right.reviewer.clone()
+                },
                 ..right.clone()
             },
             OTHER_OFFER,

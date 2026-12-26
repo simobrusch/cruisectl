@@ -7,7 +7,7 @@ mod offers;
 mod questions;
 mod texts;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -190,6 +190,9 @@ impl App {
     }
 
     pub(super) fn on_form_key(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
+        let is_held = event.kind == KeyEventKind::Repeat;
+        // Some terminals also tell this, or that Num Lock is on. For a form, it is the same key.
+        let event = KeyEvent::new(event.code, event.modifiers);
         let Some(form) = self.form().filter(|form| form.shown.was_drawn()) else {
             return Vec::new();
         };
@@ -204,7 +207,7 @@ impl App {
             return self.sync();
         }
         // What it asks can have changed right before, so the key was meant for something else.
-        if event == SEND && !form.takes_answers(now) {
+        if event == SEND && (is_held || !form.takes_answers(now)) {
             return Vec::new();
         }
         let step = form.step(|form| form.on_key(event));

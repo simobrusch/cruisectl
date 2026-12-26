@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{Hold, LeftOver, Need, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
-use crate::domain::{JiraAccount, PrId, StoryKey};
+use crate::domain::{JiraAccount, PrId, Reviewer, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +167,7 @@ pub struct HandOver {
     /// As the user saw them. If one of them isn't so any more, nothing begins.
     pub model: Option<String>,
     pub branch: String,
+    pub reviewer: Reviewer,
 }
 
 /// What the user wants from a work. The engine adds what only it can know.

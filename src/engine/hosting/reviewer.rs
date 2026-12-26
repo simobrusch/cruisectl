@@ -1,9 +1,10 @@
 //! Which program reviews what an agent has built.
 
-use super::requests::{agent_of, model_of, repos_of};
+use super::requests::{agent_of, model_of, program_of, repos_of};
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
+use crate::domain::Reviewer;
 
 /// The program for the review of what `writer` has built, by its name in the settings. An
 /// error is for the user.
@@ -45,6 +46,20 @@ pub(super) fn reviewer_of(
         Some(other) => Ok(other.into()),
         None => agent_of(config, repo, Some(writer)),
     }
+}
+
+/// The same with its model, as the user agrees to it.
+pub(super) fn review_after(
+    config: &Config,
+    repo: &RepoConfig,
+    writer: &str,
+) -> Result<Reviewer, String> {
+    let id = reviewer_of(config, repo, writer)?;
+    Ok(Reviewer {
+        name: program_of(&id)?.name().into(),
+        model: model_of(config, repo, &id)?,
+        id,
+    })
 }
 
 #[cfg(test)]

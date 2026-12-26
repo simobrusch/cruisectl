@@ -1595,6 +1595,11 @@
               "me": "a1",
               "model": "opus",
               "repo": "shop/pay",
+              "reviewer": {
+                "id": "opencode",
+                "model": "openai/gpt-5",
+                "name": "OpenCode"
+              },
               "story": "PAY-2"
             }
           }
@@ -1611,6 +1616,11 @@
               "me": null,
               "model": null,
               "repo": "shop/pay",
+              "reviewer": {
+                "id": "opencode",
+                "model": null,
+                "name": "OpenCode"
+              },
               "story": "PAY-2"
             }
           }
@@ -11571,7 +11581,14 @@
                   "agents": [
                     {
                       "by_itself": {
-                        "Ok": "opus"
+                        "Ok": {
+                          "model": "opus",
+                          "reviewer": {
+                            "id": "opencode",
+                            "model": "openai/gpt-5",
+                            "name": "OpenCode"
+                          }
+                        }
                       },
                       "id": "claude",
                       "model": "opus",
@@ -11626,7 +11643,14 @@
                   "agents": [
                     {
                       "by_itself": {
-                        "Ok": "opus"
+                        "Ok": {
+                          "model": "opus",
+                          "reviewer": {
+                            "id": "opencode",
+                            "model": "openai/gpt-5",
+                            "name": "OpenCode"
+                          }
+                        }
                       },
                       "id": "claude",
                       "model": "opus",

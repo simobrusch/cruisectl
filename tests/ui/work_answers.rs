@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use cruisectl::domain::work::{
     Change, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage, WorkRequest,
     WorkView,
@@ -484,13 +484,27 @@ fn a_new_question_takes_no_answer_right_after_it_was_drawn() {
     ui.app.on_message(failed(number, MOVED_ON));
     ui.buffer();
     let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    let mut after = |milliseconds| {
+    let mut after = |milliseconds, event| {
         let time = now() + Duration::from_millis(milliseconds);
-        asked_for(&ui.app.on_key(ctrl_s, time))
+        asked_for(&ui.app.on_key(event, time))
     };
-    assert_eq!(after(150), []);
-    assert_eq!(after(399), []);
-    let sent = after(400);
+    assert_eq!(after(150, ctrl_s), []);
+    // Some terminals also tell these.
+    let held = KeyEvent {
+        kind: KeyEventKind::Repeat,
+        ..ctrl_s
+    };
+    assert_eq!(after(150, held), []);
+    for state in [KeyEventState::NUM_LOCK, KeyEventState::CAPS_LOCK] {
+        assert_eq!(after(150, KeyEvent { state, ..ctrl_s }), [], "{state:?}");
+    }
+    assert_eq!(after(399, ctrl_s), []);
+    assert_eq!(
+        after(5000, held),
+        [],
+        "it was pressed for the last question"
+    );
+    let sent = after(400, ctrl_s);
     let [(_, request)] = &sent[..] else {
         panic!("{sent:?}");
     };
