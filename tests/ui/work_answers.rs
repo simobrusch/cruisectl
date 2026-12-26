@@ -430,6 +430,29 @@ fn a_question_about_a_work_is_about_the_newest_state() {
     assert_eq!(request, told(1, 5, forget(None)));
 }
 
+/// The engine would take the old answer, but the user has read of another folder.
+#[test]
+fn a_question_about_a_work_asks_again_with_the_folder_that_is_there_now() {
+    let mut ui = open_work(over(None), red_page());
+    ui.size = (100, 40);
+    ui.keys("x");
+    let before = "The work folder stays: /home/alex/work/feat-PAY-155";
+    assert!(question(&ui).contains(before), "{}", ui.text());
+
+    let mut page = red_page();
+    page.folder = Some("/home/alex/other/feat-PAY-155".into());
+    tell_page_at(&mut ui, ago(-1), Ok(page));
+    show(&mut ui, over(None));
+
+    let now = "The work folder stays: /home/alex/other/feat-PAY-155";
+    assert!(question(&ui).contains(now), "{}", ui.text());
+    // A key that was meant for the old question.
+    let early = ui.key_after(100, KeyCode::Char('y'));
+    assert_eq!(asked_for(&early), []);
+    let (_, request) = asked_once(&ui.keys("y"));
+    assert_eq!(request, told(1, 9, forget(None)));
+}
+
 /// Scrolled to its end, the question stays as it is.
 #[test]
 fn a_question_about_a_work_stays_if_nothing_is_new() {

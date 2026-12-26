@@ -8,6 +8,7 @@ use cruisectl::domain::work::{
 use cruisectl::domain::{Content, Snapshot, Subject};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::detail_support::*;
@@ -115,7 +116,12 @@ pub fn notes(change: impl FnOnce(&mut RunNotes)) -> RunNotes {
 
 /// Answers the question about a work that the open view asks.
 pub fn tell_page(ui: &mut Ui, page: Result<WorkPage, &str>) {
-    let (ask, at) = ui.looks_for(now()).expect("a question about a work");
+    tell_page_at(ui, now(), page);
+}
+
+/// The same, for a page that is read at this time.
+pub fn tell_page_at(ui: &mut Ui, time: Timestamp, page: Result<WorkPage, &str>) {
+    let (ask, at) = ui.looks_for(time).expect("a question about a work");
     assert!(matches!(at, Subject::Work(_)), "{at:?}");
     let answer = page.map(|page| Box::new(Content::Work(Box::new(page))));
     let answer = answer.map_err(String::from);
