@@ -143,6 +143,8 @@ After the commit is pushed, a second agent reviews it. If your settings allow an
 
 The first agent has to fix the important findings, or say why one is wrong. Then the reviewer looks at that reason. If it doesn't agree, you decide: have it fixed, or leave it for a reason. That counts more than what any agent says about it. An agent can't settle a finding by itself.
 
+The same agent repairs checks that fail on GitHub, and it has to fix or reject open comments of AIs, such as Copilot. For that it gets the comments, the findings and parts of the logs, without the logins that cruisectl knows. Comments of colleagues are never given to it. What it rejects goes to the reviewer together with its reason. Less important findings go along if there is something else to do, but no agent starts for them alone, and none starts if everything is settled by then. If only the title or the description of the pull request is wrong, cruisectl asks you.
+
 Once a pull request is merged, or you drop a story, cruisectl forgets the agent's work on it after 30 days. The story in Jira, the branch, the pull request and the work folder stay as they are. The work stays on the list if something was only on your computer when it ended, such as files that nobody had committed, if you asked for something that no agent has done, or if cruisectl can't read all that it has saved about it. What you change in the folder by hand after the end doesn't count.
 
 Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
