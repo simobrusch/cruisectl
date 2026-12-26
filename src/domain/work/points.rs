@@ -52,7 +52,7 @@ fn flaws(e: &Evidence) -> Vec<Flaw> {
 
 /// The failed checks that a change of the code can turn green.
 pub(super) fn checks_to_fix(facts: &Facts) -> Vec<Check> {
-    let refusing = title::refusing(facts);
+    let refusing = title::refusing_title(facts);
     let mut checks = failed_checks(&facts.evidence);
     checks.retain(|check| !refusing.contains(check));
     checks

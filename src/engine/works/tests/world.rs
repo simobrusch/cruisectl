@@ -58,6 +58,16 @@ pub fn weak_change(id: &str) -> WeakChange {
     })
 }
 
+/// A check of titles, as its workflow is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TitleCheck {
+    pub name: &'static str,
+    /// What the title has to begin with.
+    pub wants: &'static str,
+    /// It also runs when somebody changes the title, not only after a push.
+    pub is_for_edits: bool,
+}
+
 /// What goes wrong, or is there from the beginning.
 #[expect(
     clippy::struct_excessive_bools,
@@ -147,6 +157,13 @@ pub struct Plan {
     pub has_editors: bool,
     /// The titles of the pull requests that were merged last.
     pub titles: Vec<String>,
+    pub title_check: Option<TitleCheck>,
+    /// The user has sent the pull request to the team.
+    pub is_sent: bool,
+    /// Why runs failed, by their ID. Nobody may read the others.
+    pub failures: BTreeMap<u64, WhyFailed>,
+    /// How the next looks at one of these end, the last one first.
+    pub bad_looks: Vec<PortError>,
 }
 
 #[derive(Default)]
@@ -156,6 +173,10 @@ pub struct Truth {
     pub remote: BTreeMap<String, Commit>,
     pub prs: Vec<FakePr>,
     pub attempts: BTreeMap<u64, u32>,
+    /// The title that each run of the check for titles has seen.
+    pub seen_titles: BTreeMap<u64, String>,
+    /// What was read of GitHub because it is too long for the facts.
+    pub looked: Vec<Subject>,
     /// What was sent to GitHub, in its order.
     pub deeds: Vec<String>,
     /// What each conversation has cost.

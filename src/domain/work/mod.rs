@@ -111,6 +111,7 @@ pub use step::{
     Before, Conversation, LimitKind, Merged, Spent, Step, StepEnd, StepRecord, Tree, Yield,
 };
 
+pub use title::refusing_title;
 pub use view::{HandOver, RunNotes, UserWish, WorkRequest, WorkView};
 
 /// One story in one repo.

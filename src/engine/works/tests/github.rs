@@ -49,8 +49,35 @@ impl GitHub for World {
         })
     }
 
-    async fn look(&self, _: &Subject) -> Result<Content, PortError> {
-        Err(PortError::Offline)
+    async fn pr_with_evidence(&self, id: &PrId) -> Result<Option<(Pr, Evidence)>, PortError> {
+        let pr = self.pr(id).await?;
+        let mut truth = self.truth();
+        Ok(pr.map(|pr| {
+            let evidence = truth.evidence(&pr.branch);
+            let pr = Pr {
+                title: truth.pr(id).title.clone(),
+                draft: !truth.plan.is_sent,
+                head: evidence.head.clone(),
+                checks: evidence.checks.clone(),
+                ..pr
+            };
+            (pr, evidence)
+        }))
+    }
+
+    async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        self.connected().await?;
+        let mut truth = self.truth();
+        truth.looked.push(at.clone());
+        if let Some(error) = truth.plan.bad_looks.pop() {
+            return Err(error);
+        }
+        let known = match at {
+            Subject::Failure { run, .. } => truth.plan.failures.get(run).cloned(),
+            other => panic!("{other:?} is nothing for a work"),
+        };
+        let known = known.map(Content::Failure);
+        known.ok_or_else(|| PortError::Refused("GitHub doesn't show it.".into()))
     }
 
     async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
@@ -154,6 +181,28 @@ impl Truth {
         prs.find(|pr| pr.id == *id).expect("a pull request")
     }
 
+    /// GitHub starts the check for titles.
+    fn check_title(&mut self, title: &str) {
+        if self.plan.title_check.is_some() {
+            let last = self.seen_titles.keys().next_back();
+            let run = last.map_or(20, |last| last + 1);
+            self.attempts.insert(run, 1);
+            self.seen_titles.insert(run, title.into());
+        }
+    }
+
+    /// Somebody gives the only pull request this title.
+    pub fn rename(&mut self, title: &str) {
+        self.prs[0].title = title.into();
+        if self
+            .plan
+            .title_check
+            .is_some_and(|check| check.is_for_edits)
+        {
+            self.check_title(title);
+        }
+    }
+
     fn make(&mut self, me: &str, deed: &LoopDeed) -> Made {
         let is_new = match deed {
             LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() != Some(part),
@@ -192,6 +241,7 @@ impl Truth {
                     asked: is_asked.then_some(head).into_iter().collect(),
                     is_edited: false,
                 });
+                self.check_title(title);
                 return Made::Opened(id);
             }
             LoopDeed::Describe { pr, part, was } => {
@@ -209,11 +259,14 @@ impl Truth {
                 let now = self.attempts.get_mut(run).expect("a run");
                 assert_eq!(now, attempt, "it is started twice");
                 *now += 1;
+                let title = self.prs[0].title.clone();
+                self.seen_titles
+                    .entry(*run)
+                    .and_modify(|seen| *seen = title);
             }
             LoopDeed::Retitle { pr, title, was } => {
-                let pr = self.pr(pr);
-                assert_eq!(pr.title, *was, "somebody else changed it");
-                pr.title.clone_from(title);
+                assert_eq!(self.pr(pr).title, *was, "somebody else changed it");
+                self.rename(title);
             }
             LoopDeed::Answer { .. } => panic!("GitHub gets an answer"),
         }
@@ -222,6 +275,10 @@ impl Truth {
 
     /// As the real one says it if our part isn't the one that we know.
     fn is_of_somebody(&mut self, deed: &LoopDeed) -> Option<&'static str> {
+        if let LoopDeed::Retitle { pr, was, title } = deed {
+            let now = &self.pr(pr).title;
+            return (now != was && now != title).then_some("Somebody changed the title.");
+        }
         let LoopDeed::Describe { pr, was, part } = deed else {
             return None;
         };
@@ -244,6 +301,12 @@ impl Truth {
             let now = self.pr(pr).part.clone();
             let hash = now.as_deref().map_or(PartHash(None), part_hash);
             if now.as_ref() != Some(part) && (hash != *was || is_edited) {
+                return Sought::Unclear;
+            }
+        }
+        if let LoopDeed::Retitle { pr, title, was } = deed {
+            let now = &self.pr(pr).title;
+            if now != title && now != was {
                 return Sought::Unclear;
             }
         }

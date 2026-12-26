@@ -49,13 +49,13 @@ const QUOTES: [(char, char); 7] = [
 /// request, its title doesn't change without the user.
 pub(super) fn may_repair(work: &Work, facts: &Facts) -> bool {
     let is_ours = matches!(work.phase, Phase::Checking | Phase::Clean);
-    is_ours && facts.can_retitle && !work.counts.is_retitled && !refusing(facts).is_empty()
+    is_ours && facts.can_retitle && !work.counts.is_retitled && !refusing_title(facts).is_empty()
 }
 
 /// The work once its only try is used up. It counts before anything is sent, so that there
 /// is no second one after a crash.
 pub(super) fn with_try(work: Work, facts: &Facts) -> Work {
-    let attempts = refusing(facts).into_iter().filter_map(attempt_of);
+    let attempts = refusing_title(facts).into_iter().filter_map(attempt_of);
     Work {
         refused: attempts.collect(),
         counts: Counts {
@@ -69,7 +69,7 @@ pub(super) fn with_try(work: Work, facts: &Facts) -> Work {
 /// The runs that have only seen the title before ours. GitHub doesn't start all of them
 /// again by itself when a title changes.
 pub(super) fn stale_runs(work: &Work, facts: &Facts) -> Vec<u64> {
-    let attempts = refusing(facts).into_iter().filter_map(attempt_of);
+    let attempts = refusing_title(facts).into_iter().filter_map(attempt_of);
     let stale = attempts.filter(|attempt| work.refused.contains(attempt));
     let mut runs: Vec<u64> = stale.map(|attempt| attempt.run).collect();
     runs.dedup();
@@ -84,7 +84,7 @@ fn attempt_of(check: Check) -> Option<Attempt> {
 }
 
 /// The failed checks that are about the title.
-pub(super) fn refusing(facts: &Facts) -> Vec<Check> {
+pub fn refusing_title(facts: &Facts) -> Vec<Check> {
     let mut checks = failed_checks(&facts.evidence);
     checks.retain(|check| {
         let names = [Some(&check.name), check.workflow.as_ref()];

@@ -267,19 +267,12 @@ impl Script for WithPr {
 
     async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
         match record.step {
-            Step::Open | Step::Describe => self.words.deed(saved, record).await,
-            _ => self.world.deed(saved, record).await,
+            Step::AskCopilot => self.world.deed(saved, record).await,
+            _ => self.words.deed(saved, record).await,
         }
     }
 
     async fn facts(&self, github: &dyn GitHub, saved: &SavedWork) -> Facts {
-        let ours = self.words.facts(github, saved).await;
-        Facts {
-            findings: ours.findings,
-            disputes: ours.disputes,
-            unjudged: ours.unjudged,
-            wants_review: ours.wants_review,
-            ..self.world.facts(github, saved).await
-        }
+        self.words.facts(github, saved).await
     }
 }

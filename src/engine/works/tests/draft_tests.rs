@@ -391,14 +391,19 @@ async fn nothing_is_pushed_under_another_login() {
 
 /// What the log says about the steps that changed the description.
 pub(super) fn told(stage: &Stage, id: WorkId) -> Vec<Yield> {
+    told_by(stage, id, Step::Describe)
+}
+
+/// The same for all steps of another kind.
+pub(super) fn told_by(stage: &Stage, id: WorkId, kind: Step) -> Vec<Yield> {
     let steps = stage.steps(id);
-    let describes = |step: Uuid| {
+    let is_one = |step: Uuid| {
         steps.iter().any(|line| {
             matches!(&line.part, StepPart::Began(record)
-                if record.id == step && record.step == Step::Describe)
+                if record.id == step && record.step == kind)
         })
     };
-    let ends = steps.iter().filter(|line| describes(line.step));
+    let ends = steps.iter().filter(|line| is_one(line.step));
     let ends = ends.filter_map(|line| match &line.part {
         StepPart::Ended { result, .. } => match result {
             StepResult::Said(StepEnd::Done(done)) | StepResult::Seen(done) => Some(done.clone()),
