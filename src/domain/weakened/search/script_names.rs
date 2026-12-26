@@ -33,19 +33,17 @@ fn of_other_files<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
         while scan.is_word(i) || matches!(scan.code(i), "{" | "}" | "," | "*") {
             i += 1;
         }
-        if scan.before(i) == "from" {
-            let is_library = is_library(scan.text(i));
-            // `import { bench as it } from 'vitest'`
-            let is_other = |i: usize| {
-                let first = scan.code(i.saturating_sub(2));
-                let is_test = Base::of(first).is_some() || SKIPS.contains(&first);
-                scan.before(i) == "as" && !is_test && first != "default"
-            };
-            let is_new = |i: &usize| {
-                matches!(scan.code(i + 1), "," | "}" | "from") && (!is_library || is_other(*i))
-            };
-            names.extend((start + 1..i - 1).filter(is_new).map(|i| scan.code(i)));
-        }
+        let is_library = is_library(scan.text(i));
+        // `import { bench as it } from 'vitest'`
+        let is_other = |i: usize| {
+            let first = scan.code(i.saturating_sub(2));
+            let is_test = Base::of(first).is_some() || SKIPS.contains(&first);
+            scan.before(i) == "as" && !is_test && first != "default"
+        };
+        let is_new = |i: &usize| {
+            matches!(scan.code(i + 1), "," | "}" | "from") && (!is_library || is_other(*i))
+        };
+        names.extend((start + 1..i - 1).filter(is_new).map(|i| scan.code(i)));
     }
     names
 }
