@@ -91,15 +91,21 @@ fn hash(data: &[u8]) -> String {
 }
 
 /// Files and other stories. A story without them has the same hash as before they counted.
+/// Their order says nothing, and nobody promises that Jira keeps it.
 fn add_around(data: &mut Vec<u8>, details: &StoryDetails) {
     let files = details.attachments.iter();
-    let files = files.map(|file| format!("{} {}", file.size, file.name));
+    let mut files: Vec<_> = files
+        .map(|file| format!("{} {}", file.size, file.name))
+        .collect();
+    files.sort_unstable();
     let stories = |all: &[Linked]| -> Vec<String> {
         let parts = |one: &Linked| [one.key.0.clone(), one.relation.clone(), one.status.clone()];
-        all.iter().flat_map(parts).collect()
+        let mut stories: Vec<_> = all.iter().map(parts).collect();
+        stories.sort_unstable();
+        stories.into_iter().flatten().collect()
     };
     for (name, texts) in [
-        ("files", files.collect()),
+        ("files", files),
         ("subtasks", stories(&details.subtasks)),
         ("links", stories(&details.links)),
     ] {

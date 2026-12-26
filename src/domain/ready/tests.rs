@@ -377,6 +377,40 @@ fn a_file_or_another_story_only_ends_the_answer_of_an_ai() {
     }
 }
 
+/// Nobody promises that Jira always keeps it.
+#[test]
+fn another_order_of_files_or_stories_is_no_change() {
+    let file = |name: &str, size| Attachment {
+        name: name.into(),
+        size,
+    };
+    let story = |key: &str, status: &str| Linked {
+        key: StoryKey(key.into()),
+        status: status.into(),
+        ..samples::details().links[0].clone()
+    };
+    let stories = vec![story("PAY-7", "Done"), story("PAY-8", "To Do")];
+    let first = StoryDetails {
+        attachments: vec![file("form.png", 2), file("flow.png", 1)],
+        subtasks: stories.clone(),
+        links: stories,
+        ..details()
+    };
+    let mut second = first.clone();
+    second.attachments.reverse();
+    second.subtasks.reverse();
+    second.links.reverse();
+    assert_eq!(print(&first), print(&second));
+
+    // What belongs to one of them still doesn't pass for a part of another.
+    let swapped = vec![story("PAY-7", "To Do"), story("PAY-8", "Done")];
+    second.links.clone_from(&swapped);
+    assert_ne!(print(&first), print(&second));
+    second.links.clone_from(&first.links);
+    second.subtasks = swapped;
+    assert_ne!(print(&first), print(&second));
+}
+
 /// An error must not hide what is known.
 #[test]
 fn an_answer_that_says_nothing_replaces_nothing() {
