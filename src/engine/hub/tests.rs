@@ -1,8 +1,8 @@
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
-    Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight,
-    RunState, ThreadHead,
+    Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, Remark, RemarkHead,
+    Repeat, RepoRight, RunState, SeenRemark, Talk, Thread, ThreadHead, ThreadKind, ThreadRights,
 };
 use crate::ports::GitHubItem;
 
@@ -127,6 +127,100 @@ fn the_plan_for_a_merge_knows_the_own_answers() {
     };
     let plan = plan_with(vec![edited], not_clean(&remark));
     assert_eq!(shown_plan(&hub, plan), not_clean(&remark));
+}
+
+/// The second of these remarks says what the first one has said, and it was the first one
+/// that the user has rejected.
+fn hub_with_repeat(old: &RemarkHead, new: &RemarkHead) -> Hub {
+    let mut hub = hub_with(vec![old.clone(), new.clone()]);
+    let known = &mut hub.data.prs[0];
+    known.clean = not_clean(new);
+    known.repeats = vec![Repeat {
+        remark: seen(new),
+        of: vec![seen(old)],
+    }];
+    let answer = OwnAnswer {
+        answer: Answered::Rejected("We need it.".into()),
+        at: Timestamp::UNIX_EPOCH,
+        edited: None,
+    };
+    hub.load_answers([(pr_id(1), old.id.clone(), answer)]);
+    hub
+}
+
+fn talk_of(head: &RemarkHead) -> Talk {
+    let remark = Remark {
+        id: head.id.clone(),
+        author: head.author.clone(),
+        from_ai: head.from_ai,
+        kind: head.kind,
+        at: head.at,
+        edited: head.edited,
+        text: "This can panic.".into(),
+        is_cut: false,
+        answer: None,
+        open: true,
+    };
+    let thread = Thread {
+        id: ThreadId("PRRT_1".into()),
+        kind: ThreadKind::Lines,
+        place: None,
+        lines: Vec::new(),
+        about: None,
+        is_resolved: false,
+        is_outdated: false,
+        can: ThreadRights {
+            reply: true,
+            resolve: true,
+            reopen: false,
+        },
+        remarks: vec![remark],
+    };
+    Talk {
+        threads: vec![thread],
+        has_pending_review: false,
+        is_cut: false,
+        is_refused: false,
+    }
+}
+
+fn seen(remark: &RemarkHead) -> SeenRemark {
+    SeenRemark {
+        id: remark.id.clone(),
+        edited: remark.edited,
+    }
+}
+
+#[test]
+fn a_repeated_comment_keeps_its_answer() {
+    let (old, new) = (of_ai(1), of_ai(2));
+    let hub = hub_with_repeat(&old, &new);
+    let clean = Cleanliness::Clean(pr(1).head);
+
+    let shown = hub.shown_prs().remove(0);
+    assert_eq!(shown.clean, clean);
+    let remarks = shown.remarks.expect("remarks");
+    assert!(remarks.iter().all(|remark| !remark.open), "{remarks:?}");
+    assert_eq!(shown.repeats, [], "no window needs them");
+
+    let plan = plan_with(vec![old.clone(), new.clone()], not_clean(&new));
+    assert_eq!(shown_plan(&hub, plan), clean);
+
+    let content = Content::Talk(talk_of(&new));
+    let Content::Talk(talk) = hub.with_answers(&Subject::Talk(pr_id(1)), content) else {
+        panic!("no talk");
+    };
+    let remark = &talk.threads[0].remarks[0];
+    let why = Answered::Rejected("We need it.".into());
+    assert_eq!((&remark.answer, remark.open), (&Some(why), false));
+
+    // It was changed since, and the list doesn't know that yet.
+    let edited = RemarkHead {
+        edited: Some(at(9)),
+        ..new.clone()
+    };
+    let plan = plan_with(vec![old, edited], not_clean(&new));
+    assert_eq!(shown_plan(&hub, plan), not_clean(&new));
 }
 
 /// GitHub leaves the thread resolved, and the list hasn't read the new remark yet.

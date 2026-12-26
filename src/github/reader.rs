@@ -142,12 +142,12 @@ impl<'a> Hands<'a> {
         method: Method,
         parts: &[&str],
         body: &Value,
-        or: (u16, fn(&Value) -> bool),
+        is_answer: fn(u16, &Value) -> bool,
         latest: Instant,
     ) -> Result<Answer, Failed> {
         let sending = self
             .client
-            .send_or(self.me, method, parts, body, or, latest);
+            .send_or(self.me, method, parts, body, is_answer, latest);
         sending.await
     }
 

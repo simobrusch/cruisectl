@@ -3,7 +3,7 @@
 use super::*;
 use crate::domain::fixtures::lena;
 use crate::domain::{
-    Answered, Flaw, RemarkHead, RemarkId, RemarkKind, SeenRemark, ThreadHead, ThreadId,
+    Answered, Flaw, RemarkHead, RemarkId, RemarkKind, Repeat, SeenRemark, ThreadHead, ThreadId,
 };
 use crate::ports::GitHubPart;
 
@@ -40,6 +40,10 @@ impl World {
 
     /// GitHub has these remarks of an AI now, all in one thread. Nobody has read them yet.
     pub(super) async fn tell_of_talk(&self, is_resolved: bool, names: &[&str]) {
+        self.tell_with_repeats(is_resolved, names, &[]).await;
+    }
+
+    async fn tell_with_repeats(&self, is_resolved: bool, names: &[&str], repeats: &[Repeat]) {
         let pr = self.pr().id;
         let head = |name: &&str| RemarkHead {
             id: id(name),
@@ -63,6 +67,7 @@ impl World {
                 pr.clean = crate::domain::Cleanliness::Clean(pr.head.clone());
                 pr.clean = pr.clean.with_open(&pr.head, &open);
                 pr.remarks = Some(heads.clone());
+                pr.repeats = repeats.to_vec();
             }
         })
         .await;
@@ -140,6 +145,56 @@ async fn a_thread_that_the_user_opens_again_is_open_whatever_they_said() {
 
     assert_eq!(w.open(), [id("1"), id("2")]);
     let w = w.after_a_crash().await;
+    assert_eq!(w.open(), [id("1"), id("2")]);
+}
+
+impl World {
+    /// GitHub has the remarks 1 and 2 of an AI, and the second says the same once more.
+    async fn tell_repeat(&self, is_resolved: bool) {
+        let repeat = Repeat {
+            remark: seen_remark("2"),
+            of: vec![seen_remark("1")],
+        };
+        self.tell_with_repeats(is_resolved, &["1", "2"], &[repeat])
+            .await;
+        self.t.engine.sync().await;
+        self.t.engine.saved().await;
+    }
+}
+
+/// The user sees one answer, wherever it was given.
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_repeated_remark_can_be_taken_back() {
+    let w = World::new().await;
+    w.tell_talk(false, &["1"]).await;
+    w.reject("1").await;
+    w.tell_repeat(false).await;
+    assert_eq!(w.open(), []);
+    let w = w.after_a_crash().await;
+    assert_eq!(w.open(), [], "it is still known after a restart");
+
+    let forget = Deed::ForgetAnswer {
+        pr: w.pr().id,
+        remark: id("2"),
+    };
+    assert_eq!(w.say(1, &forget, &YES).await, Done(String::new()));
+
+    assert_eq!(w.open(), [id("1"), id("2")]);
+    w.t.engine.saved().await;
+    let w = w.after_a_crash().await;
+    assert_eq!(w.open(), [id("1"), id("2")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_repeated_remark_is_open_once_its_thread_is_opened_again() {
+    let w = World::new().await;
+    w.tell_talk(false, &["1"]).await;
+    w.reject("1").await;
+    w.tell_repeat(true).await;
+
+    w.agree(1, &turn(&w.pr().id, false, &["2"])).await;
+    w.tell_repeat(false).await;
+
     assert_eq!(w.open(), [id("1"), id("2")]);
 }
 

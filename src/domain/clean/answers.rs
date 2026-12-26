@@ -20,7 +20,7 @@ pub struct OwnAnswer {
 }
 
 impl OwnAnswer {
-    fn about(&self, edited: Option<Timestamp>) -> Option<&Answered> {
+    pub(super) fn about(&self, edited: Option<Timestamp>) -> Option<&Answered> {
         (self.edited == edited).then_some(&self.answer)
     }
 }
