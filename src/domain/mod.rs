@@ -33,6 +33,7 @@ mod quote;
 mod ready;
 mod repo;
 pub mod review;
+pub mod review_column;
 mod rich;
 mod run;
 mod run_index;
