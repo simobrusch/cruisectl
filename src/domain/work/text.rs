@@ -73,13 +73,20 @@ impl fmt::Display for Need {
     }
 }
 
+fn failed(step: Step, why: &str) -> String {
+    if step == Step::Review {
+        format!(
+            "The review by a second agent failed: {why}. Fix the cause and go on. {OTHER_REVIEWER}"
+        )
+    } else {
+        format!("{} failed: {why}. Fix the cause and go on.", capital(step))
+    }
+}
+
 /// Every question has its own arm here, so that none can lack its words.
 fn question(need: &Need) -> String {
     match need {
-        Need::StepFailed { step, why } => {
-            let (step, why) = (capital(*step), quoted(why));
-            format!("{step} failed: {why}. Fix the cause and go on.")
-        }
+        Need::StepFailed { step, why } => failed(*step, &quoted(why)),
         Need::Stalled(step) => {
             let step = capital(*step);
             format!("{step} keeps stalling. Go on to try again, or take over.")
@@ -99,6 +106,13 @@ fn question(need: &Need) -> String {
             format!(
                 "The agent needs a login. Run {} and go on.",
                 quoted(command)
+            )
+        }
+        Need::ReviewerLogin(command) => {
+            let command = quoted(command);
+            format!(
+                "The second agent, which reviews the change, needs a login. Run {command} and \
+                 go on. {OTHER_REVIEWER}"
             )
         }
         Need::GaveUp(words) => {
@@ -126,6 +140,13 @@ fn question(need: &Need) -> String {
             "The change was reviewed {REVIEWS} times without an end. \
              Go on for more reviews, or take over."
         ),
+        Need::Disputed(open) => {
+            let points = count(open.len(), "point", "points");
+            format!(
+                "The agents can't settle {points} by themselves. Decide each one: have it \
+                 fixed, or leave it for a reason. You can also take over."
+            )
+        }
         Need::NotFinished { left, points } => {
             let rest = rest(left, points);
             format!(
@@ -159,6 +180,8 @@ fn question(need: &Need) -> String {
     }
 }
 
+const OTHER_REVIEWER: &str =
+    "You can also name another \"reviewer\" for this repo in your settings.";
 const USAGE_LIMIT: &str =
     "The usage limit of the agent is reached. Go on when you can use it again.";
 const NO_CHANGE: &str = "The agent changed nothing. Tell it what is missing, or drop the work.";

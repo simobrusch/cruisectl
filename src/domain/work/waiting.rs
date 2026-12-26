@@ -30,6 +30,14 @@ impl Turn<'_> {
             (Why::UsageLimit, _) if !self.is_ahead(wait.until) => self.wait_for_slot(work),
             (Why::Slot | Why::UsageLimit, _) => Next::rest(work),
             (_, Some(record)) => Self::look(work, record),
+            // The step looks itself, once it has a place again.
+            (Why::Unreachable, None) if matches!(work.phase, Phase::Doing(_)) => {
+                if self.is_look_due(&work, wait) {
+                    self.wait_for_slot(work)
+                } else {
+                    Next::rest(work)
+                }
+            }
             (_, None) if self.is_look_due(&work, wait) => Next {
                 work,
                 order: Some(Order::ReadFacts),

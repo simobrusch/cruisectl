@@ -202,9 +202,15 @@ pub fn saved_works() -> Vec<SavedWork> {
         Phase::Merged,
         Phase::Dropped,
     ];
-    let held = holds()
-        .into_iter()
-        .map(|hold| (Phase::Checking, Some(hold)));
+    // They came later, and the rows of a sample never change.
+    let is_new = |hold: &Hold| {
+        matches!(
+            hold,
+            Hold::Needs(Need::Disputed(_) | Need::ReviewerLogin(_))
+        )
+    };
+    let (new, old): (Vec<Hold>, Vec<Hold>) = holds().into_iter().partition(is_new);
+    let held = old.into_iter().map(|hold| (Phase::Checking, Some(hold)));
     let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
     let rest = rest.zip(3..).map(|((phase, hold), number)| Work {
         phase,
@@ -235,8 +241,16 @@ pub fn saved_works() -> Vec<SavedWork> {
             ..beside()
         },
     };
+    let new = new.into_iter().zip(101..).map(|(hold, number)| SavedWork {
+        work: Work {
+            phase: Phase::Checking,
+            hold: Some(hold),
+            ..queued(number)
+        },
+        beside: Beside::default(),
+    });
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks, read]).collect()
+    works.chain([with_checks, read]).chain(new).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -316,6 +330,7 @@ pub fn step_lines() -> Vec<StepLine> {
         (Step::Push, StepResult::ForeignCommit),
         (Step::Open, StepResult::ClosedPr(pr_id())),
         (Step::Test, StepResult::Unknown),
+        (Step::Review, StepResult::Said(StepEnd::Unreachable)),
     ];
     let lines = steps
         .into_iter()
@@ -436,7 +451,9 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let mut saved = saved_works().pop().expect("a work");
+    let mut works = saved_works().into_iter();
+    let has_all = |saved: &SavedWork| saved.beside.told.is_some() && saved.beside.me.is_some();
+    let mut saved = works.rfind(has_all).expect("a work");
     saved.beside.weakened = Some(weakened());
     saved.beside.earlier = vec!["b2".into()];
     let default = Beside::default();
@@ -756,6 +773,33 @@ fn notes_belong_to_one_work_and_one_kind() {
     assert_eq!(of(NoteKind::Proof, 1), notes[1..]);
     assert_eq!(of(NoteKind::Accepted, 1), notes[..1]);
     assert_eq!(of(NoteKind::Finding, 2), []);
+}
+
+#[test]
+fn a_note_that_can_not_be_read_is_still_named() {
+    let (_dir, mut store) = temp_store();
+    let kind = NoteKind::Finding;
+    store.save_notes(kind, work_id(1), &notes()).expect("save");
+    let id = notes()[0].id.clone();
+    let damage = "UPDATE findings SET json = 'x' WHERE id = ?1";
+    store.conn.execute(damage, [&id]).expect("damage");
+
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+
+    let unread = Note {
+        id,
+        version: 0,
+        json: json!(null),
+    };
+    assert_eq!(loaded.items, [unread, notes()[1].clone()]);
+    let problem = "Could not read 1 note about a work, so it was skipped.";
+    assert_eq!(loaded.problems, [problem]);
+
+    store
+        .save_notes(kind, work_id(1), &notes()[..1])
+        .expect("save again");
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+    assert_eq!((loaded.items, loaded.problems), (notes(), vec![]));
 }
 
 #[test]

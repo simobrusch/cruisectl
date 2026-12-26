@@ -21,12 +21,7 @@ pub(super) async fn weakened(
     command: &str,
 ) -> Result<Vec<WeakChange>, Failure> {
     let head = folders.newest(folder).await.map_err(failed)?.commit;
-    let changes = folders.changes(folder, main, &head).await;
-    let changes: Vec<_> = changes
-        .map_err(failed)?
-        .into_iter()
-        .filter_map(pair)
-        .collect();
+    let changes = changes(folders, folder, main, &head).await?;
     if changes.is_empty() {
         return Ok(Vec::new());
     }
@@ -54,6 +49,18 @@ pub(super) async fn weakened(
         again: true,
     })?;
     Ok(judged.changes())
+}
+
+/// What `head` has changed since it parted from `main`.
+pub(super) async fn changes(
+    folders: &WorkFolders,
+    folder: &WorkFolder,
+    main: &Commit,
+    head: &Commit,
+) -> Result<Vec<weakened::FilePair>, Failure> {
+    let changes = folders.changes(folder, main, head).await;
+    let changes = changes.map_err(failed)?.into_iter();
+    Ok(changes.filter_map(pair).collect())
 }
 
 /// In a large repo, it can take seconds.

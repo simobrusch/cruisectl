@@ -18,6 +18,8 @@
 //!   a gap in the evidence, and doesn't stay silent.
 //! - `NotDone` means that nothing of the step runs any more. If a program may
 //!   still run in the folder, the answer is `Unclear`.
+//! - If an agent can't begin because GitHub gives no answer, it ends with
+//!   `Unreachable`, and nothing of it has run.
 //! - After a step that was stopped, it gives `Ended` with `Stopped`, not with
 //!   `Failed`.
 //! - Only a step or a user who has taken over changes the folder. The user gets

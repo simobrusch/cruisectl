@@ -1,5 +1,9 @@
 //! Finds the answer in what the agent said last. `OpenCode` can't check its form, so we do.
 
+use std::collections::HashSet;
+use std::fmt;
+
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 
 use crate::agent::words::shown;
@@ -9,7 +13,8 @@ use crate::ai;
 ///
 /// An agent can also try out an answer first, or quote one, such as from a repo. So the
 /// object has to begin a line, nothing may come after it, and none before it may have the
-/// form.
+/// form. One that has the same name twice is no answer either: only the last of the two
+/// would be read, and nobody would hear of the other one.
 pub(super) fn find(text: &str, shape: &Value) -> Option<Value> {
     let text = text.trim_end();
     let text = text.strip_suffix("```").unwrap_or(text);
@@ -26,7 +31,65 @@ fn ends_with(text: &str, object: &Value) -> bool {
         let rest = &text[start..];
         start += line.len();
         serde_json::from_str::<Value>(rest).is_ok_and(|last| last == *object)
+            && serde_json::from_str::<Unambiguous>(rest).is_ok()
     })
+}
+
+/// Any JSON in which no object has the same name twice.
+struct Unambiguous;
+
+impl<'de> Deserialize<'de> for Unambiguous {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Self)
+    }
+}
+
+impl<'de> Visitor<'de> for Unambiguous {
+    type Value = Self;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JSON without a name that comes twice")
+    }
+
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self, A::Error> {
+        let mut names = HashSet::new();
+        while let Some(name) = fields.next_key::<String>()? {
+            if !names.insert(name) {
+                return Err(A::Error::custom("a name comes twice"));
+            }
+            fields.next_value::<Self>()?;
+        }
+        Ok(self)
+    }
 }
 
 /// Knows the words of a JSON Schema that our own ones have. What else is in there isn't
@@ -146,6 +209,26 @@ mod tests {
         ] {
             assert_eq!(find(&text, &shape()), None, "{text}");
         }
+    }
+
+    /// JSON itself allows it and keeps the last one.
+    #[test]
+    fn an_answer_with_a_name_twice_is_none() {
+        let shape = json!({
+            "type": "object",
+            "properties": { "steps": { "items": { "type": "object" } } },
+        });
+        for text in [
+            r#"{"steps": [{"now": "still_there"}], "steps": []}"#,
+            r#"{"steps": [], "steps": []}"#,
+            r#"{"steps": [{"now": "still_there", "now": "gone"}]}"#,
+            r#"{"steps": [], "more": {"a": [1, {"b": 1, "\u0062": 2}]}}"#,
+        ] {
+            assert_eq!(find(text, &shape), None, "{text}");
+        }
+        let text = r#"{"steps": [{"now": "a"}, {"now": "a"}],
+            "more": {"steps": [null, true, -1, 1, 1.5]}}"#;
+        assert!(find(text, &shape).is_some());
     }
 
     #[test]

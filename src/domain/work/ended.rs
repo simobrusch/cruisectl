@@ -28,6 +28,12 @@ impl Turn<'_> {
             return self.left(work, &record, end);
         }
         let step = record.step;
+        let work = match end {
+            StepEnd::Unreachable | StepEnd::Stopped => work,
+            // GitHub has answered, so the next outage is another one.
+            _ if step == Step::Review => over(work, WaitKind::Outage),
+            _ => work,
+        };
         let closed = |work: Work| Work { step: None, ..work };
         match end {
             StepEnd::Done(result) => self.done(work, &record, result),
@@ -55,7 +61,15 @@ impl Turn<'_> {
                     self.wait_for_usage(work, *until)
                 }
             }
-            StepEnd::Login(command) => self.ask(closed(work), Need::Login(command.clone())),
+            // Others can have its place among the agents meanwhile.
+            StepEnd::Unreachable => self.wait_on(closed(work), Why::Unreachable),
+            StepEnd::Login(command) => {
+                let need = match step {
+                    Step::Review => Need::ReviewerLogin,
+                    _ => Need::Login,
+                };
+                self.ask(closed(work), need(command.clone()))
+            }
             StepEnd::GaveUp(words) => self.ask(closed(work), Need::GaveUp(words.clone())),
         }
     }
@@ -351,7 +365,11 @@ fn stopped(work: Work) -> Work {
 
 /// It is clear now how the step ended, so the next doubt has all its time.
 fn without_doubt(work: Work) -> Work {
-    let waited = forget(work.waited, WaitKind::Step);
+    over(work, WaitKind::Step)
+}
+
+fn over(work: Work, kind: WaitKind) -> Work {
+    let waited = forget(work.waited, kind);
     Work { waited, ..work }
 }
 

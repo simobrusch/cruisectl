@@ -122,6 +122,14 @@ impl Crew {
         }
     }
 
+    /// Whether the last search was empty, see `Family::found_nobody`.
+    pub fn found_nobody(&self) -> bool {
+        match self {
+            Self::Sandbox { family, .. } => family.found_nobody(),
+            Self::Terminal { known, .. } => known.is_empty(),
+        }
+    }
+
     pub fn names_of_left(&self) -> Vec<Leftover> {
         let left = self.left().into_iter();
         let mut left: Vec<_> = left

@@ -3,8 +3,8 @@
 use jiff::Timestamp;
 
 use super::files::Seen;
-use super::judge::{fingerprints, is_running, points};
-use super::points::all_points;
+use super::judge::{disputes, fingerprints, is_running, points};
+use super::points::{all_points, each_once};
 use super::rules::WaitKind;
 use super::turn::{Turn, remember_round};
 use super::waiting::forget;
@@ -161,7 +161,12 @@ impl Turn<'_> {
         if matches!(judge(&seen, facts), Verdict::Wait(why) if !is_done(why)) {
             return Next::rest(work);
         }
-        let points = points(&work, all_points(facts));
+        // No reviewer looks at these any more, so what the agent has rejected by itself would
+        // be settled without a word.
+        let rejected = disputes(&work, facts).into_iter();
+        let rejected = rejected.chain(facts.unjudged.clone());
+        let points = points(&work, all_points(facts)).into_iter();
+        let points = each_once(points.chain(rejected));
         let is_new = |point: &&Open| !work.open.iter().any(|old| is_same(old, point));
         let new: Vec<Open> = points.iter().filter(is_new).cloned().collect();
         let is_order = |open: &&Open| open.order().is_some();
