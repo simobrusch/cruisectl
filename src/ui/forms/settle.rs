@@ -337,9 +337,11 @@ impl SettleForm {
         }
     }
 
+    /// Whoever hasn't read all of it can write too, but not send. If the field stayed closed,
+    /// the letters of who types on would be keys.
     fn begin_reason(&mut self) {
         self.problem = self.why_not_fine();
-        if self.problem.is_none() {
+        if !matches!(self.known(), Known::Lost) {
             self.stage = Stage::Reason;
         }
     }
@@ -575,10 +577,13 @@ impl Form for SettleForm {
         // The app lets no key through while an answer is on its way.
         self.sent = None;
         let is_editor = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('e');
-        let is_news = |problem: &&str| NEWS.contains(problem) && self.stage == Stage::Reason;
+        let is_news = |problem: &str| {
+            NEWS.contains(&problem) || self.why_not_fine().is_some_and(|why| why == problem)
+        };
+        let stays = |problem: &&str| self.stage == Stage::Reason && is_news(problem);
         self.problem = self
             .problem
-            .filter(|problem| self.is_over || is_news(problem));
+            .filter(|problem| self.is_over || stays(problem));
         match self.stage {
             Stage::Reason if is_editor => FormStep::Edit(self.reason.text().into()),
             _ if self.is_over && is_editor => FormStep::Edit(self.reason.text().into()),

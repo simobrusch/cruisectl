@@ -250,15 +250,48 @@ fn only_the_check_on_the_screen_is_accepted() {
 fn nobody_accepts_what_they_have_not_read_to_the_end() {
     let mut ui = weakened_page(vec![workflow(40)]);
     assert!(ui.shows("+   1     - run: step 1"), "{}", ui.text());
-    ui.keys("a");
+    ui.keys("aIt was old");
     assert!(ui.shows("Read it to the end first."), "{}", ui.text());
-    assert!(!ui.shows("Others can read"), "{}", ui.text());
-    for _ in 0..6 {
+    assert_eq!(asked_for(&ui.ctrl('s')), []);
+    assert!(ui.shows("Read it to the end first."), "{}", ui.text());
+    for _ in 0..8 {
         ui.key(DOWN);
+        ui.buffer();
     }
     assert!(ui.shows("step 40"), "{}", ui.text());
-    ui.keys("a");
-    assert!(ui.shows("Others can read"), "{}", ui.text());
+    assert!(!ui.shows("Read it to the end first."), "{}", ui.text());
+    assert_eq!(asked_for(&ui.ctrl('s')).len(), 1);
+}
+
+/// Who doesn't look up types on, and `x` and `y` are in many words.
+#[test]
+fn letters_after_an_early_a_are_never_keys() {
+    let slowly = |ui: &mut Ui| {
+        let mut time = now() + Duration::from_secs(60);
+        ui.buffer_at(time);
+        for letter in "aThrough the proxy now, by any way".chars() {
+            time += Duration::from_millis(500);
+            let effects = ui.app.on_key(KeyCode::Char(letter).into(), time);
+            assert_eq!(asked_for(&effects), [], "{letter}");
+            ui.buffer_at(time);
+        }
+    };
+    // Not read to its end, not here yet, and lost.
+    let mut unread = weakened_page(vec![workflow(40)]);
+    slowly(&mut unread);
+    assert!(unread.shows("Through the proxy now"), "{}", unread.text());
+    let mut late = settling(
+        asking(weakened(&["w1"])),
+        changes(12, vec![check("w1", "it_pays")]),
+    );
+    slowly(&mut late);
+    assert!(late.shows("Through the proxy now"), "{}", late.text());
+    let gone = AskedChange {
+        id: weak("w1"),
+        change: None,
+    };
+    let lost = page(9, Unsettled::Weakened(vec![gone]));
+    slowly(&mut settling(asking(weakened(&["w1"])), lost));
 }
 
 /// What comes next has another end.
@@ -336,11 +369,12 @@ fn before_the_page_is_there_nothing_can_be_answered() {
     let mut ui = open_work(s(), changes(9, vec![check("w1", "it_pays")]));
     ui.size = (80, 24);
     ui.keys("a");
-    for key in ["a", "x"] {
-        ui.keys(key);
-        assert!(ui.shows("Wait until all of it is here."), "{}", ui.text());
-        assert_eq!(asked_for(&ui.keys("y")), []);
-    }
+    ui.keys("x");
+    assert!(ui.shows("Wait until all of it is here."), "{}", ui.text());
+    assert_eq!(asked_for(&ui.keys("y")), []);
+    ui.keys("aIt was old");
+    assert!(ui.shows("Wait until all of it is here."), "{}", ui.text());
+    assert_eq!(asked_for(&ui.ctrl('s')), []);
     tell_page(&mut ui, Err("The disk is full."));
     assert!(ui.shows("The disk is full."), "{}", ui.text());
     ui.keys("a");
@@ -1234,7 +1268,6 @@ fn after_an_answer_the_next_check_starts_empty_and_at_its_top() {
     for _ in 0..6 {
         ui.key(DOWN);
     }
-    ui.keys("a");
     assert!(!ui.shows("It was old"), "{}", ui.text());
     ui.key(ESC);
 
@@ -1350,11 +1383,13 @@ fn a_reason_isnt_sent_right_after_the_question_changed() {
     let mut ui = weakened_page(both());
     ui.key(NEXT);
     ui.keys("aIt was old");
-    show(&mut ui, asking(weakened(&["w2"])));
     ui.buffer();
+    show(&mut ui, asking(weakened(&["w2"])));
+    // The page has been on the screen for long by then.
+    ui.buffer_at(now() + Duration::from_secs(5));
     let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
     let mut after = |milliseconds: u64| {
-        let time = now() + Duration::from_millis(milliseconds);
+        let time = now() + Duration::from_millis(5000 + milliseconds);
         asked_for(&ui.app.on_key(ctrl_s, time)).len()
     };
     assert_eq!(after(399), 0);
@@ -1491,4 +1526,17 @@ fn a_reason_isnt_sent_right_after_the_text_changed() {
     };
     assert_eq!(after(399), 0);
     assert_eq!(after(400), 1);
+}
+
+/// It says why another change is fine.
+#[test]
+fn a_reason_that_waits_is_not_sent_for_another_check() {
+    let mut ui = weakened_page(both());
+    ui.keys("aIt was old");
+    ui.key(ESC);
+    show(&mut ui, asking(weakened(&["w2"])));
+    ui.key(DOWN);
+    ui.keys("a");
+    assert_eq!(asked_for(&ui.ctrl('s')), []);
+    assert_eq!(ui.ctrl('e'), [Effect::EditText("It was old".into())]);
 }
