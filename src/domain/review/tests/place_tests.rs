@@ -53,6 +53,8 @@ fn a_file_that_nobody_could_read_is_not_called_wrong() {
         changes: vec![
             file("big.json", Some(Text::TooLarge("1a2b".into()))),
             file("logo.png", Some(Text::NotText("3c4d".into()))),
+            file("latest", Some(Text::Link("../releases/2".into()))),
+            file("vendor", Some(Text::Submodule("5e6f".into()))),
             file("gone.rs", None),
         ],
         ..Case::new()
@@ -60,6 +62,8 @@ fn a_file_that_nobody_could_read_is_not_called_wrong() {
     let cases = [
         ("big.json", Some(7), Found::Unread),
         ("logo.png", Some(1), Found::Unread),
+        ("latest", Some(1), Found::Unread),
+        ("vendor", Some(1), Found::Unread),
         ("big.json", None, Found::Yes),
         // A deleted file has no lines any more.
         ("gone.rs", Some(1), Found::NoLine),

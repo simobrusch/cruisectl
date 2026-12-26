@@ -68,9 +68,9 @@ impl<'a> Files<'a> {
                 found: Found::NoFile,
             });
         };
-        let found = match (line, file.now) {
+        let found = match (line, file.unread()) {
             (None, _) => Found::Yes,
-            (Some(_), Some(Text::TooLarge(_) | Text::NotText(_))) => Found::Unread,
+            (Some(_), Some(_)) => Found::Unread,
             (Some(_), _) if number.is_some_and(|it| file.line(it).is_some()) => Found::Yes,
             (Some(_), _) => Found::NoLine,
         };
@@ -84,13 +84,12 @@ impl<'a> Files<'a> {
     /// What the ID of a finding knows about its line.
     fn line_for_id(&mut self, place: &Place) -> Vec<String> {
         let number = place.line.map(|line| line.to_string()).unwrap_or_default();
-        let by_number = |hash: &str| vec!["number".into(), number.clone(), hash.into()];
+        let by_number = |content: &str| vec!["number".into(), number.clone(), content.into()];
         let Some(file) = self.by_path.get_mut(place.path.as_str()) else {
             return by_number("");
         };
-        if let (Some(Text::TooLarge(hash) | Text::NotText(hash)), Some(_)) = (file.now, place.line)
-        {
-            return by_number(hash);
+        if let Some(content) = file.unread() {
+            return by_number(content);
         }
         let Some((line, code)) = place.line.and_then(|line| Some((line, file.code(line)?))) else {
             return by_number("");
@@ -106,6 +105,20 @@ impl<'a> Files<'a> {
 }
 
 impl<'a> File<'a> {
+    /// What stands for the content if it has no lines that we could look at. Name
+    /// each kind, or an answer about a new one would cover every later content.
+    fn unread(&self) -> Option<&'a str> {
+        match self.now {
+            None | Some(Text::Whole(_)) => None,
+            Some(
+                Text::TooLarge(content)
+                | Text::NotText(content)
+                | Text::Link(content)
+                | Text::Submodule(content),
+            ) => Some(content),
+        }
+    }
+
     fn lines(&mut self) -> Option<&Lines<'a>> {
         let Some(Text::Whole(text)) = self.now else {
             return None;

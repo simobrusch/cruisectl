@@ -154,7 +154,8 @@ pub enum Found {
     NoFile,
     /// The file has no such line.
     NoLine,
-    /// The file is too large to look, or no text.
+    /// It has no lines that we could look at: it is too large, no text, a link or
+    /// another repo.
     Unread,
 }
 
