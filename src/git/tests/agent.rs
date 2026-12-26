@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -449,6 +450,24 @@ async fn assert_stash_is_named(story: &Story) {
     let (folder, old) = (story.folder.path().into(), old[0].path.clone());
     assert_eq!(error, GitError::Stash { folder, old });
     story.tree().await;
+}
+
+/// A fast disk moves several within a millisecond, which is the time in their names.
+#[tokio::test]
+async fn folders_that_are_put_aside_right_after_each_other_all_stay() {
+    let world = World::new().await;
+    let git = world.folders.agent_of(BRANCH);
+    for number in 0..100 {
+        fs::create_dir_all(&git).expect("folder");
+        fs::write(git.join("number"), number.to_string()).expect("write");
+        world.folders.put_agent_aside(BRANCH).await.expect("aside");
+    }
+
+    let old = world.folders.old_agents().await.expect("list");
+    let number = |path: &Path| fs::read_to_string(path.join("number")).expect("read");
+    let numbers: Vec<_> = old.iter().map(|old| number(&old.path)).collect();
+    let newest_first: Vec<_> = (0..100).rev().map(|number| number.to_string()).collect();
+    assert_eq!(numbers, newest_first);
 }
 
 /// The next one can be an agent that the user talks to.
