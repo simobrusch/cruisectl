@@ -147,6 +147,17 @@ fn a_text_during_the_check_does_not_end_it() {
     assert_eq!(next.work.open, [order(1, "Only Visa")]);
 }
 
+#[test]
+fn a_text_before_the_check_does_not_leave_it_out() {
+    let folder = until(queued(), Step::Folder);
+    let waiting = send(&folder, &well(&folder)).work;
+    let paused = wish(&waiting, Wish::Pause).work;
+
+    let next = wish(&paused, Wish::SendBack("Only Visa".into()));
+
+    assert_eq!(phase(&next), Phase::Doing(Step::Readiness));
+}
+
 /// What the story says to one of them stays there.
 #[test]
 fn whoever_builds_never_gets_the_conversation_of_the_check() {

@@ -345,6 +345,35 @@ async fn go_on_anyway_counts_until_the_story_changes() {
     assert_eq!(asked(&stage), (2, 2));
 }
 
+/// Our rules would say the same again.
+#[tokio::test(start_paused = true)]
+async fn go_on_anyway_is_stronger_than_our_rules() {
+    let (stage, first) = office([], 2).await;
+    team(&stage).change_story(|story| story.criteria = Vec::new());
+    stage.until_held(first).await;
+    stage.wish(first, Wish::Go).await;
+    assert_eq!(stage.until_held(first).await, planned());
+
+    let second = once_more(&stage, first, 2).await;
+
+    assert_eq!(stage.until_held(second).await, planned());
+    assert_eq!(asked(&stage), (0, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_user_says_during_the_check_counts() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+    keep(&stage, |story| {
+        ReadyRecord::by_me(story, Readiness::Ready, fixtures::at(1))
+    });
+
+    assert_eq!(stage.until_held(id).await, planned());
+
+    assert_eq!(records(&stage)[0].by, ReadyBy::Me);
+}
+
 /// They have said nothing about the story then.
 #[tokio::test(start_paused = true)]
 async fn other_words_of_the_user_make_no_story_ready() {
@@ -578,6 +607,23 @@ async fn a_pause_during_the_check_begins_nothing() {
     assert_eq!(asked(&stage), (1, 1));
 }
 
+/// Whatever the agent says while the engine closes, it isn't its fault.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_ends_with_the_engine_is_no_failed_try() {
+    let why = "it was killed".into();
+    let killed = Turn::ends(StepEnd::Failed { why, again: true });
+    let (mut stage, id) = office([killed], 1).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+
+    stage.works.close().await;
+
+    let work = stage.saved(id).work;
+    assert_eq!((work.counts.failed, work.hold), (0, None));
+    stage.restart().await;
+    assert_eq!(stage.until_held(id).await, planned());
+}
+
 /// The check can't be left out for this: nobody else may read the story either.
 #[tokio::test(start_paused = true)]
 async fn an_agent_that_is_not_allowed_never_sees_the_story() {
@@ -622,7 +668,16 @@ async fn what_the_check_costs_counts_for_the_story() {
 
     stage.until_held(id).await;
 
-    let spent = stage.work(id).spent;
+    let SavedWork { work, beside } = stage.saved(id);
+    let run = beside.last_run.expect("a run");
+    let is_check = |line: &StepLine| match &line.part {
+        StepPart::Began(record) => record.id == run.step && record.step == Step::Readiness,
+        StepPart::Ended { .. } => false,
+    };
+    assert!(stage.steps(id).iter().any(is_check));
+    let prices: Vec<_> = beside.prices.iter().map(|(_, price)| *price).collect();
+    assert_eq!(prices, [crate::agent::PriceBefore::Known(700)]);
+    let spent = work.spent;
     assert_eq!(spent.micro_dollars, Some(700));
     assert!(spent.seconds >= LONG.as_secs());
 }
