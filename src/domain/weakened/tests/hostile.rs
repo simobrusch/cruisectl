@@ -229,7 +229,7 @@ fn grows_with(files: impl Fn(usize) -> Vec<FilePair>, size: usize) -> Result<(),
         .ok_or_else(|| format!("{one} steps, then {two}"))
 }
 
-/// The same with short texts, which take a third of the time. The factor is as
+/// The same with short texts, which take a fifth of the time. The factor is as
 /// strict for what grows with the square. But a limit can still be filling up in
 /// a short text, so long ones have the last word.
 fn grows_with_short(files: impl Fn(usize) -> Vec<FilePair>) -> Result<(), String> {
@@ -243,8 +243,8 @@ fn grows_with_short(files: impl Fn(usize) -> Vec<FilePair>) -> Result<(), String
 #[test]
 fn work_grows_with_the_size_and_not_faster() {
     let mut wrong = Vec::new();
-    for piece in PIECES {
-        for path in PATHS {
+    for (turn, piece) in PIECES.iter().enumerate() {
+        for (place, path) in PATHS.into_iter().enumerate() {
             let files = |size: usize| {
                 let now = piece.repeat(size / piece.len());
                 let line = piece.repeat(size / 2 / piece.len()).replace('\n', " ");
@@ -255,7 +255,13 @@ fn work_grows_with_the_size_and_not_faster() {
                 }
                 files
             };
-            if let Err(steps) = grows_with_short(files) {
+            // Something could grow only in long texts, so each piece has one.
+            let grown = if place == turn % PATHS.len() {
+                grows_with(files, 8_000)
+            } else {
+                grows_with_short(files)
+            };
+            if let Err(steps) = grown {
                 wrong.push(format!("{path} {piece:?}: {steps}"));
             }
         }
