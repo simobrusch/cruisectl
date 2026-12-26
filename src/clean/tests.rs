@@ -125,5 +125,5 @@ fn the_start_is_the_one_of_the_whole_text() {
         assert_eq!(clean_start(text, usize::MAX), whole);
     }
     assert_eq!(clean_start(&"a".repeat(1000), 10), "a".repeat(10));
-    assert_eq!(clean_start(&format!("  {}", "a b".repeat(99)), 4), "  a ba");
+    assert_eq!(clean_start(&format!("  {}", "1 2".repeat(99)), 4), "  1 21");
 }
