@@ -3,6 +3,7 @@
 use jiff::Timestamp;
 
 use super::Host;
+use super::reviewer::reviewer_of;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
@@ -58,6 +59,9 @@ impl Engine {
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
         model_of(&config, repo, &agent)?;
+        // It comes only after the push, which is too late to hear that it can't work.
+        let reviewer = reviewer_of(&config, repo, &agent)?;
+        model_of(&config, repo, &reviewer)?;
         let story = self.story_for(&order)?;
         let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
         let new = NewWork {
