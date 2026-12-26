@@ -188,7 +188,9 @@ async fn the_texts_of_a_page_are_safe_to_show() {
     stage.until_held(id).await;
     stage.damage(
         r"INSERT INTO work_steps (work, step, part, json)
-          SELECT work, step, part, replace(json, 'Add a form', 'Add\u001b[2J')
+          SELECT work, '00000001-0000-4000-8000-000000000000', part,
+              json_set(replace(json, 'Add a form', 'Add\u001b[2J'),
+                  '$.step', '00000001-0000-4000-8000-000000000000')
           FROM work_steps WHERE json LIKE '%Add a form%'",
     );
 
