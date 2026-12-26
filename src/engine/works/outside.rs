@@ -306,6 +306,9 @@ pub trait Book: Send + Sync {
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
 
+    /// Deletes a work that nobody needs any more.
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError>;
+
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError>;
 }
 

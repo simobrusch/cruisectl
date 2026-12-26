@@ -27,6 +27,8 @@ pub enum NoteKind {
 }
 
 impl NoteKind {
+    const ALL: [Self; 3] = [Self::Finding, Self::Proof, Self::Accepted];
+
     fn table(self) -> &'static str {
         match self {
             Self::Finding => "findings",
@@ -97,6 +99,14 @@ impl Store {
         let problems = problems(unread, NAMES);
         Ok(Loaded { items, problems })
     }
+}
+
+pub(super) fn delete_all(tx: &Transaction<'_>, work: &str) -> Result<(), StoreError> {
+    for kind in NoteKind::ALL {
+        let sql = format!("DELETE FROM {} WHERE work = ?1", kind.table());
+        tx.execute(&sql, [work])?;
+    }
+    Ok(())
 }
 
 pub(super) fn put(

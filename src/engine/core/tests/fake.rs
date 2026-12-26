@@ -14,7 +14,7 @@ use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
     Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
-    OpenStory, PostKind, PrId, SavedChange, Session, SprintContents, SprintFacts, SprintItem,
+    OpenStory, PostKind, Pr, PrId, SavedChange, Session, SprintContents, SprintFacts, SprintItem,
     Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
@@ -980,6 +980,10 @@ impl GitHub for Fake {
             None => self.world.github.fetch(ask).await?,
         };
         answer(&self.github, fetched).await
+    }
+
+    async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError> {
+        self.world.github.pr(id).await
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {

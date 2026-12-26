@@ -1,6 +1,6 @@
 //! What can happen to a work, and what it orders.
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -89,6 +89,14 @@ pub enum Wish {
     /// Go on, whatever the question was. It is also the yes to a push. It does nothing if
     /// the question needs more than a yes.
     Go,
+    /// The same for a step on GitHub that failed, but from now on as another login.
+    GoAs {
+        /// The ID of the person who is logged in.
+        me: String,
+        /// [`Work::since`] as the user saw it, since this must not answer a question that
+        /// came later.
+        seen: Timestamp,
+    },
     TakeOver,
     /// The user is done in the folder, and nothing runs there any more. These
     /// are the files that it has now.

@@ -24,6 +24,7 @@ mod logs;
 mod memory;
 mod mentions;
 mod merge_plan;
+mod now;
 mod one;
 mod pages;
 mod patch;

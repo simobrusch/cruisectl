@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::carry_out::{Task, carry_out};
-use super::entries::{accepted, agreed, learned, lines};
+use super::entries::{accepted, agreed, learned, lines, with_login};
 use super::look_up::look_up;
 use super::outside::Page;
 use super::shelf::Hub;
@@ -256,7 +256,8 @@ impl Driver {
             // It ends even if this can't be saved: that does no harm.
             self.stop_step();
         }
-        let mut beside = learned(&before.beside, outcome);
+        let beside = learned(&before.beside, outcome);
+        let mut beside = with_login(beside, &before.work, event);
         let mut price = self.price;
         let mut work = work;
         if let Some(Order::Do(record)) = &order {

@@ -18,6 +18,8 @@ impl Turn<'_> {
             _ if !work.has_place() && !matches!(wish, Wish::Pause | Wish::Drop) => Next::rest(work),
             Wish::Pause => self.pause(work),
             Wish::Go => self.go_on(work),
+            Wish::GoAs { seen, .. } if work.may_change_login(*seen) => self.go_on(work),
+            Wish::GoAs { .. } => Next::rest(work),
             Wish::TakeOver => self.take_over(work),
             Wish::HandBack(tree) => self.take_back(work, tree),
             Wish::Accept(ids) => self.accept(work, ids),

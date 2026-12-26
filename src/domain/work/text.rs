@@ -222,7 +222,9 @@ fn rest(left: &LeftOver, points: &[Open]) -> String {
         Change::Yes | Change::No => None,
     };
     let unseen = unseen.map(str::to_owned);
-    let all: Vec<String> = [todo, local, unseen].into_iter().flatten().collect();
+    let more = "perhaps more than cruisectl knows, since a part of what it saved can't be read";
+    let more = left.is_incomplete.then(|| more.to_owned());
+    let all: Vec<String> = [todo, local, unseen, more].into_iter().flatten().collect();
     if all.is_empty() {
         "a change isn't pushed".into()
     } else {

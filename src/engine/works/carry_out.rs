@@ -121,11 +121,7 @@ impl Task {
     }
 
     async fn on_this_computer_or_github(&self, extra: &mut Extra) -> Ending {
-        let on_github = matches!(
-            self.record.step,
-            Step::Open | Step::AskCopilot | Step::Describe | Step::Rerun { .. }
-        );
-        if on_github {
+        if self.record.step.needs_login() {
             return self.on_github().await;
         }
         let place = self.place();

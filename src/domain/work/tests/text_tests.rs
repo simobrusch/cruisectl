@@ -173,6 +173,7 @@ fn what_is_left_over_has_a_name() {
         done: vec![wish("add y")],
         commit: Some(Sha("a1".into())),
         change: Change::Yes,
+        is_incomplete: false,
     };
     assert_eq!(
         named(left.clone(), vec![open_check("lint")]),
@@ -208,6 +209,16 @@ fn what_is_left_over_has_a_name() {
     assert_eq!(
         named(change(Change::Theirs), Vec::new()),
         "you still had the folder"
+    );
+    let incomplete = LeftOver {
+        commit: Some(Sha("a1".into())),
+        is_incomplete: true,
+        ..LeftOver::default()
+    };
+    assert_eq!(
+        incomplete.to_string(),
+        "Left behind: the commit \"a1\" isn't pushed, and perhaps more than cruisectl \
+         knows, since a part of what it saved can't be read."
     );
     let undone = LeftOver {
         done: vec![Open::Undo {
