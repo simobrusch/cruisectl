@@ -230,8 +230,8 @@ async fn who_wrote_over_somebody_else_hears_of_it() {
     let outcome = w.agree(1, &deed).await;
 
     let text = format!(
-        "Changed the description of {}. It was also changed elsewhere just then, and that can \
-         be gone. Look at \"edited\" above it on GitHub.",
+        "Changed the description of {}. Somebody may have changed it just then too, and that \
+         would be gone. Look at \"edited\" above it on GitHub.",
         w.pr().id
     );
     let expected = ActionOutcome::Made {

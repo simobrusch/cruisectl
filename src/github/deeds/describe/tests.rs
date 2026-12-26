@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 use crate::domain::pr_text::{PartMissing, add_part, own_part, part_hash, replace_part};
 use crate::domain::{Deed, Made, PartHash};
 use crate::github::client::Client;
-use crate::github::deeds::fixture::{about, changes, found, github, pr, send};
+use crate::github::deeds::fixture::{about, changes, found, found_without_time, github, pr, send};
 use crate::github::error::Failed;
 use crate::github::fake::{Data, Fake, Reply};
 use crate::ports::Found;
 
-use super::{CHANGED, UNKNOWN};
+use super::{CHANGED, EMPTY, UNKNOWN};
 
 const OLD: &str = "Written by an agent.\n\nIt retries webhooks.";
 const NEW: &str = "Written by an agent.\n\nIt retries webhooks, and stops after a day.";
@@ -391,5 +391,129 @@ async fn a_change_around_a_lost_one_is_told() {
         let there = There::new(&whole(NEW)).edited(edits);
         let found = found(there.data(), &describe(Some(OLD)), None).await;
         assert_eq!(found, Found::Made(expected));
+    }
+}
+
+/// Ours arrived, its answer got lost, and somebody took it out again before the look.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_somebody_took_out_does_not_come_back() {
+    let there = There::new("They got lost.");
+    let deed = describe(None);
+    let (_fake, client) = there.github().await;
+    assert_eq!(send(&client, &deed).await, Ok(Made::Done));
+    there.lock().take("They got lost.");
+
+    let there = there.edited(&[LATER, SINCE, BEFORE]);
+
+    let found = found(there.data(), &deed, None).await;
+    assert_eq!(found, Found::Unclear);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_change_was_only_not_made_if_nobody_can_have_undone_it() {
+    let (not, unclear) = (Found::NotMade(None), Found::Unclear);
+    let hidden =
+        json!({"totalCount": 3, "nodes": [null, {"editedAt": SINCE}, {"editedAt": BEFORE}]});
+    let first = || There::new("They got lost.");
+    let later = || There::new(&whole(OLD));
+    for (there, was, with_time, without_time) in [
+        (first(), None, &not, &not),
+        (first().edited(&[BEFORE, BEFORE]), None, &not, &not),
+        (first().edited(&[SINCE, BEFORE]), None, &not, &not),
+        (first().edited(&[LATER, SINCE]), None, &unclear, &not),
+        // Without the time, any two of them can be ours and its end.
+        (first().edited(&[BEFORE; 3]), None, &not, &unclear),
+        (
+            first().edited(&[LATER, SINCE, BEFORE]),
+            None,
+            &unclear,
+            &unclear,
+        ),
+        // More of them than GitHub shows, or none that it shows.
+        (
+            first().with("userContentEdits", hidden.clone()),
+            None,
+            &unclear,
+            &unclear,
+        ),
+        (
+            first().with("userContentEdits", Value::Null),
+            None,
+            &unclear,
+            &unclear,
+        ),
+        // An older text of our own can be put back. Whoever does that wants no other end.
+        (later().edited(&[SINCE, BEFORE]), Some(OLD), &not, &not),
+        (later().edited(&[BEFORE; 5]), Some(OLD), &not, &not),
+        (
+            later().edited(&[LATER, SINCE, BEFORE]),
+            Some(OLD),
+            &unclear,
+            &not,
+        ),
+        (
+            later().with("userContentEdits", hidden),
+            Some(OLD),
+            &unclear,
+            &not,
+        ),
+    ] {
+        let edits = there.lock().pr["userContentEdits"].clone();
+        let deed = describe(was);
+        let found = found(there.data(), &deed, None).await;
+        assert_eq!(found, *with_time, "{was:?} {edits}");
+        let found = found_without_time(there.data(), &deed).await;
+        assert_eq!(found, *without_time, "{was:?} {edits}");
+    }
+}
+
+/// GitHub's schema allows that. Nobody can tell then whether somebody else was faster.
+#[tokio::test(start_paused = true)]
+async fn without_the_number_of_versions_a_change_still_arrives() {
+    let some = |count: u32| json!({"totalCount": count});
+    for (before, after, expected) in [
+        // One of these two was there from the start.
+        (Value::Null, some(2), Made::Done),
+        (Value::Null, some(3), Made::DoneOver),
+        (
+            json!({"totalCount": 0, "nodes": []}),
+            Value::Null,
+            Made::DoneOver,
+        ),
+    ] {
+        let read = There::new(&whole(OLD)).with("userContentEdits", before.clone());
+        let read = about(&read.lock().pr);
+        let changed = json!({"body": whole(NEW), "userContentEdits": after});
+        let changed = Reply::graph(&json!({"updatePullRequest": {"pullRequest": changed}}), &[]);
+        let data = Data::default().query("Description", read);
+        let (_fake, client) = github(data.query("Describe", changed)).await;
+
+        let made = send(&client, &describe(Some(OLD))).await;
+
+        assert_eq!(made, Ok(expected), "{before} {after}");
+    }
+    let there = There::new(&whole(NEW)).with("userContentEdits", Value::Null);
+    let deed = describe(Some(OLD));
+    let with_time = found(there.data(), &deed, None).await;
+    assert_eq!(with_time, Found::Made(Made::DoneOver));
+    let without_time = found_without_time(there.data(), &deed).await;
+    assert_eq!(without_time, Found::Made(Made::Done));
+}
+
+/// The log forgets the text, and such a deed must not empty our part.
+#[tokio::test(start_paused = true)]
+async fn an_empty_part_is_never_sent() {
+    for (body, was) in [
+        (whole(OLD), Some(OLD)),
+        (whole(""), Some("")),
+        (String::new(), None),
+    ] {
+        let there = There::new(&body);
+        let (fake, client) = there.github().await;
+
+        let made = send(&client, &describe(was).without_text()).await;
+
+        assert_eq!(made, Err(Failed::Refused(EMPTY.into())));
+        assert!(fake.seen().iter().all(|seen| seen.url.path() != "/graphql"));
     }
 }

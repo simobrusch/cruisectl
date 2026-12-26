@@ -73,6 +73,11 @@ pub(super) async fn found(data: Data, deed: &Deed, id: Option<&str>) -> Found {
     found_since(data, deed, id, since).await
 }
 
+/// The same if nobody knows when the deed was sent.
+pub(super) async fn found_without_time(data: Data, deed: &Deed) -> Found {
+    look(data, deed, &Sent::default()).await
+}
+
 /// The same for a deed that was sent then.
 pub(super) async fn found_since(
     data: Data,
@@ -80,12 +85,16 @@ pub(super) async fn found_since(
     id: Option<&str>,
     since: Timestamp,
 ) -> Found {
-    let (fake, client) = github(data).await;
     let sent = Sent {
         since: Some(since),
         id: id.map(Into::into),
     };
-    let found = super::find(&Reader::new(client.for_user()), deed, &sent).await;
+    look(data, deed, &sent).await
+}
+
+async fn look(data: Data, deed: &Deed, sent: &Sent) -> Found {
+    let (fake, client) = github(data).await;
+    let found = super::find(&Reader::new(client.for_user()), deed, sent).await;
     assert!(changes(&fake).is_empty(), "{:?}", changes(&fake));
     found.expect("an answer")
 }
