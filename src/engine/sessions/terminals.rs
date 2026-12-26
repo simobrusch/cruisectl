@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::begin::{CRASHED, Place, Start, begin};
@@ -49,6 +50,7 @@ pub struct Shared {
     /// How many sessions are starting right now or running.
     pub count: watch::Sender<Count>,
     pub busy: Busy,
+    given_up: CancellationToken,
     #[cfg(test)]
     pub steps: Steps,
 }
@@ -86,6 +88,7 @@ impl Default for Shared {
             budget: watch::Sender::new(HISTORY),
             count: watch::Sender::new(Count::default()),
             busy: Busy::default(),
+            given_up: CancellationToken::new(),
             #[cfg(test)]
             steps: Steps::default(),
         }
@@ -305,7 +308,7 @@ impl Terminals {
     /// Does one search after the other, and those from now on only after the sender
     /// is gone. For this, no session may have started yet.
     #[cfg(test)]
-    pub fn hold_searches(&self) -> impl Fn() -> std::sync::mpsc::Sender<()> {
+    pub fn hold_searches(&self) -> impl Fn() -> std::sync::mpsc::Sender<()> + use<> {
         use crate::family::fake::{hold_searches, slow_runtime};
         let thread = OwnThread::with("terminals", slow_runtime()).expect("a thread");
         let handle = thread.handle().clone();
@@ -366,6 +369,15 @@ impl Terminals {
         let ending = count.wait_for(|count| count.running <= most);
         let _ = timeout(Duration::from_millis(500), ending).await;
         left
+    }
+
+    /// Nobody waits any more for the end of what `end_all` has left.
+    pub fn give_up(&self) {
+        self.0.given_up.cancel();
+    }
+
+    pub fn given_up(&self) -> &CancellationToken {
+        &self.0.given_up
     }
 
     /// Ends the thread of all sessions, which kills what `end_all` has left. Without this

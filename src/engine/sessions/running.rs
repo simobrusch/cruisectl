@@ -271,6 +271,7 @@ impl Engine {
             .map(|(id, processes)| (*id, left_note(processes)));
         let notes: Vec<_> = notes.collect();
         self.change(|state| state.end_sessions(&notes));
+        self.terminals().give_up();
         self.terminals().end_thread(LAST_KILL).await;
     }
 }

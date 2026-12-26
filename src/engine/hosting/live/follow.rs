@@ -1,5 +1,6 @@
 //! Looks after an agent in a terminal until its work is put away.
 
+use std::future::pending;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,8 +49,9 @@ impl Engine {
         self.say(&about, Vec::new());
         let over = CancellationToken::new();
         let ended = async {
-            self.until_ended(session).await;
+            let has_ended = self.until_ended(session).await;
             over.cancel();
+            has_ended
         };
         let watch_login = async {
             if let Some(why) = login.watch(&over).await {
@@ -63,7 +65,12 @@ impl Engine {
                     .await;
             }
         };
-        tokio::join!(ended, watch_login, watch_folder);
+        let (has_ended, (), ()) = tokio::join!(ended, watch_login, watch_folder);
+        if !has_ended {
+            // It can still renew its login and commit something. The next engine puts
+            // its work away, as after a crash of this one.
+            return;
+        }
 
         self.say(&about, vec![PUTTING_AWAY.into()]);
         // Before anything else: other agents need a login that was renewed.
@@ -115,11 +122,25 @@ impl Engine {
         self.change_if(|state| state.remark(about.session, all));
     }
 
-    async fn until_ended(&self, session: Uuid) {
+    /// Says whether it has ended. If not, the engine ends and nobody waits for it any
+    /// more.
+    pub(super) async fn until_ended(&self, session: Uuid) -> bool {
         let news = self.lock().own.news_of(session);
-        if let Some(mut news) = news {
-            // An error means the same.
-            let _ = news.wait_for(|told| told.state.is_over()).await;
+        let given_up = self.terminals().given_up();
+        let Some(mut news) = news else {
+            // It has told its end already, or was given up.
+            return !given_up.is_cancelled();
+        };
+        let told = async {
+            // An error is no end: whoever would have told it is gone.
+            if news.wait_for(|told| told.state.is_over()).await.is_err() {
+                pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = told => true,
+            () = given_up.cancelled() => false,
         }
     }
 }
