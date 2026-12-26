@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::time::Duration;
 
 use uuid::Uuid;
 
@@ -38,6 +39,28 @@ pub fn replace(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes what [`replace`] left behind for this file when the program ended
+/// halfway. A younger one can be from another window that is writing right now.
+pub fn remove_leftovers(file: &Path, age: Duration) {
+    let (Some(folder), Some(name)) = (file.parent(), file.file_stem()) else {
+        return;
+    };
+    let is_ours = |other: &str| {
+        let id = name.to_str().and_then(|name| other.strip_prefix(name));
+        let id = id.and_then(|id| id.strip_prefix('.')?.strip_suffix(".new"));
+        id.is_some_and(|id| Uuid::try_parse(id).is_ok())
+    };
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let changed = entry.metadata().and_then(|metadata| metadata.modified());
+        // One from the future has no age, so it stays.
+        let is_old = changed.is_ok_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= age));
+        if is_old && entry.file_name().to_str().is_some_and(is_ours) {
+            // The next start tries again.
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn write(mut file: File, text: &[u8]) -> io::Result<()> {
     // The umask may have taken away the owner's rights too.
     file.set_permissions(Permissions::from_mode(0o600))?;
@@ -56,6 +79,8 @@ fn save_folder(file: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use tempfile::TempDir;
 
     use super::*;
@@ -79,5 +104,40 @@ mod tests {
         replaced.expect("should replace");
         assert_eq!(fs::read_to_string(&file).expect("read"), "two");
         assert_eq!(fs::read_dir(folder.path()).expect("list").count(), 1);
+    }
+
+    #[test]
+    fn only_old_leftovers_of_the_same_file_are_removed() {
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        let folder = TempDir::new().expect("temp dir");
+        let make = |name: &str, age: Duration| {
+            let file = File::create(folder.path().join(name)).expect("create");
+            file.set_modified(SystemTime::now() - age).expect("age");
+        };
+        let id = Uuid::new_v4();
+        let stay = [
+            "panes.json".to_string(),
+            "panes.new".to_string(),
+            "panes.mine.new".to_string(),
+            format!("panes.{id}.json"),
+            format!("others.{id}.new"),
+        ];
+        for name in &stay {
+            make(name, 3 * HOUR);
+        }
+        make(&format!("panes.{id}.new"), 3 * HOUR);
+        let young = format!("panes.{}.new", Uuid::new_v4());
+        make(&young, HOUR);
+
+        remove_leftovers(&folder.path().join("panes.json"), 2 * HOUR);
+
+        let left = fs::read_dir(folder.path()).expect("list").flatten();
+        let name = |entry: fs::DirEntry| entry.file_name().into_string().expect("text");
+        let mut left: Vec<_> = left.map(name).collect();
+        left.sort();
+        let mut expected = stay.to_vec();
+        expected.push(young);
+        expected.sort();
+        assert_eq!(left, expected);
     }
 }

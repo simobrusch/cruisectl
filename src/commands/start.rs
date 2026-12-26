@@ -91,6 +91,7 @@ fn close(keeper: Keeper, output: &mut dyn Write) {
     let mut said = false;
     let kept = keeper.close(|| {
         said = true;
+        terminal::end_on_ctrl_c();
         say(output, "Saving your panes and tabs...");
     });
     if said {
@@ -208,7 +209,7 @@ mod tests {
     #[test]
     fn a_slow_end_says_what_it_waits_for() {
         let (sender, _inputs) = channel();
-        let write = |_| {
+        let write = |_: &str| {
             thread::sleep(Duration::from_millis(1100));
             Ok(())
         };
@@ -220,6 +221,7 @@ mod tests {
 
         let expected = format!("Saving your panes and tabs...\r{ERASE_LINE}");
         assert_eq!(String::from_utf8(output).expect("text"), expected);
+        assert!(terminal::ends_on_ctrl_c(), "nobody has to wait");
     }
 
     #[test]

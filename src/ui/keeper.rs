@@ -15,8 +15,11 @@ use crate::files;
 /// When the user hears that closing takes longer.
 const NOTICEABLE: Duration = Duration::from_secs(1);
 /// How long the last arrangement may take when the UI closes. After that the user
-/// gets the shell back, even if the disk never answers.
+/// gets the shell back, unless the disk doesn't answer at all: the system ends no
+/// program before that.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Half a file that is older is not being written any more.
+const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 const TOO_SLOW: &str = "the disk takes too long";
 /// Far more than all the panes that there can be.
 const MOST: u64 = 1024 * 1024;
@@ -48,38 +51,59 @@ pub struct Keeper {
     texts: mpsc::Sender<String>,
     /// Gets how the last write went, once all are done.
     ended: mpsc::Receiver<Result<(), String>>,
+    noticeable: Duration,
     patience: Duration,
 }
 
 impl Keeper {
     /// `inputs` hears of the first failure.
     pub fn start(file: PathBuf, inputs: Sender) -> Self {
-        Self::with(move |text| files::replace(&file, text), inputs)
+        let leftovers = file.clone();
+        Self::begin(
+            move || files::remove_leftovers(&leftovers, ABANDONED),
+            move |text| files::replace(&file, text),
+            inputs,
+        )
     }
 
     /// Writes in another way than to a file.
+    #[cfg(test)]
     pub(crate) fn with(
-        mut write: impl FnMut(String) -> io::Result<()> + Send + 'static,
+        write: impl FnMut(&str) -> io::Result<()> + Send + 'static,
+        inputs: Sender,
+    ) -> Self {
+        Self::begin(|| (), write, inputs)
+    }
+
+    fn begin(
+        prepare: impl FnOnce() + Send + 'static,
+        mut write: impl FnMut(&str) -> io::Result<()> + Send + 'static,
         inputs: Sender,
     ) -> Self {
         let (texts, to_keep) = mpsc::channel::<String>();
         let (end, ended) = mpsc::channel();
         thread::spawn(move || {
-            let mut last = Ok(());
+            let mut write = |text: &str| write(text).map_err(|error| error.kind().to_string());
+            prepare();
+            let mut not_kept = None;
             while let Ok(text) = to_keep.recv() {
                 let text = to_keep.try_iter().last().unwrap_or(text);
-                let written = write(text).map_err(|error| error.kind().to_string());
-                if let (Ok(()), Err(why)) = (&last, &written) {
+                let Err(why) = write(&text) else {
+                    not_kept = None;
+                    continue;
+                };
+                if not_kept.replace(text).is_none() {
                     // If the UI has closed, nobody needs to know.
-                    let _ = inputs.send(Input::NotKept(why.clone()));
+                    let _ = inputs.send(Input::NotKept(why));
                 }
-                last = written;
             }
-            let _ = end.send(last);
+            // The disk may be fine again.
+            let _ = end.send(not_kept.map_or(Ok(()), |text| write(&text)));
         });
         Self {
             texts,
             ended,
+            noticeable: NOTICEABLE,
             patience: PATIENCE,
         }
     }
@@ -94,11 +118,11 @@ impl Keeper {
     /// `on_wait` is called if that takes long.
     pub fn close(self, on_wait: impl FnOnce()) -> Result<(), String> {
         drop(self.texts);
-        let soon = self.ended.recv_timeout(NOTICEABLE.min(self.patience));
+        let soon = self.ended.recv_timeout(self.noticeable.min(self.patience));
         let kept = soon.or_else(|_| {
             on_wait();
             self.ended
-                .recv_timeout(self.patience.saturating_sub(NOTICEABLE))
+                .recv_timeout(self.patience.saturating_sub(self.noticeable))
         });
         kept.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
     }
@@ -147,6 +171,33 @@ mod tests {
     }
 
     #[test]
+    fn what_failed_is_tried_once_more_when_closing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let place = folder.path().join("later");
+        let file = file_in(&place);
+        let (sender, inputs) = channel();
+        let keeper = patient(file.clone(), sender);
+        keeper.keep("one".into());
+        inputs.recv_timeout(SOON).expect("a failure");
+        std::fs::create_dir(&place).expect("a folder");
+        assert_eq!(keeper.close(|| {}), Ok(()));
+        assert_eq!(read(&file).as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn what_an_earlier_end_left_behind_is_removed() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let half = format!("panes.{}.new", uuid::Uuid::new_v4());
+        let half = File::create(folder.path().join(half)).expect("create");
+        let old = std::time::SystemTime::now() - 2 * ABANDONED;
+        half.set_modified(old).expect("age");
+        let (sender, _inputs) = channel();
+        let keeper = patient(file_in(folder.path()), sender);
+        assert_eq!(keeper.close(|| {}), Ok(()));
+        assert_eq!(std::fs::read_dir(folder.path()).expect("list").count(), 0);
+    }
+
+    #[test]
     fn a_failure_is_over_once_a_later_arrangement_is_kept() {
         let folder = tempfile::tempdir().expect("a folder");
         let place = folder.path().join("later");
@@ -164,7 +215,7 @@ mod tests {
     /// Writes nothing before the other end sends something or is gone.
     fn stuck() -> (Keeper, mpsc::Sender<()>) {
         let (go_on, wait) = mpsc::channel();
-        let write = move |_| {
+        let write = move |_: &str| {
             let _ = wait.recv();
             Ok(())
         };
@@ -182,7 +233,22 @@ mod tests {
     }
 
     #[test]
-    fn a_disk_that_never_answers_does_not_keep_the_window_open() {
+    fn a_quick_end_says_nothing() {
+        let write = |_: &str| {
+            thread::sleep(Duration::from_millis(30));
+            Ok(())
+        };
+        let (sender, _inputs) = channel();
+        let mut keeper = Keeper::with(write, sender);
+        // For a busy computer.
+        keeper.noticeable *= 60;
+        keeper.patience *= 60;
+        keeper.keep("one".into());
+        assert_eq!(keeper.close(|| panic!("nobody has to wait")), Ok(()));
+    }
+
+    #[test]
+    fn closing_waits_only_so_long_for_the_disk() {
         let (mut keeper, _go_on) = stuck();
         keeper.patience = Duration::from_millis(50);
         let begin = Instant::now();
