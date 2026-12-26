@@ -131,9 +131,6 @@ fn words(name: &str) -> Vec<String> {
 /// one. Such words can be in the output of any test.
 fn quotes_title(error: &FirstError, title: &str) -> bool {
     let title = one_line(title);
-    if title.is_empty() {
-        return false;
-    }
     let lines: Vec<String> = error.text.lines().map(one_line).collect();
     let is_quoted = lines.iter().any(|line| {
         let mut places = line.match_indices(&title);

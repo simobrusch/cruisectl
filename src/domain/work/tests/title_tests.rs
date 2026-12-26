@@ -91,6 +91,35 @@ fn a_run_that_only_saw_the_old_title_starts_again() {
     assert_eq!(need(&asks), &Need::CheckNeedsYou("PR title".into()));
 }
 
+/// Then the user hears which check it is, and not that a run was started too often.
+#[test]
+fn a_run_that_was_started_too_often_does_not_hold_up_the_others() {
+    let work = retitled();
+    let refused_by = |last: u64| {
+        let checks = [7, 8].into_iter().filter(|run| *run <= last);
+        let checks = checks.map(|run| Check {
+            workflow_id: Some(run),
+            ..of_run("PR title", run, 1)
+        });
+        with_checks(&work, checks.collect())
+    };
+    let used_up = Reruns {
+        run: 7,
+        times: RERUNS,
+        attempt: 0,
+    };
+    let refused = [7, 8].map(|run| Attempt { run, attempt: 1 });
+    let work = Work {
+        reruns: vec![used_up],
+        refused: refused.into(),
+        ..work.clone()
+    };
+    let again = Verdict::Rerun { run: 8, attempt: 1 };
+    assert_eq!(judge(&work, &refused_by(8)), again);
+    let asks = Verdict::Ask(Need::CheckNeedsYou("PR title".into()));
+    assert_eq!(judge(&work, &refused_by(7)), asks);
+}
+
 #[test]
 fn an_agent_never_hears_of_a_refused_title() {
     let work = checking(queued());
@@ -214,7 +243,9 @@ fn a_check_is_about_the_title_if_its_first_error_quotes_all_of_it() {
             "No release type found in the title \"Pay by cards\"",
         ),
         ("Pay by card", "The title \"No Pay by card\" is refused"),
-        ("", "The title is refused"),
+        ("", "The title is refused\n\nLook at \"\""),
+        // The word is only in our own title.
+        ("Fix the title", "expected \"Fix the title\" on the page"),
     ] {
         assert!(!is_about(title, error), "{title}: {error}");
     }

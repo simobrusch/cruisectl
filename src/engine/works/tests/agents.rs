@@ -257,6 +257,8 @@ impl Truth {
         };
         let e2e = state(is_cancelled, CheckState::Cancelled);
         let mut checks = vec![check("build", 1, 1, build), check("e2e", 7, attempt, e2e)];
+        let others = (100..).take(self.plan.others_fail);
+        checks.extend(others.map(|run| check("other", run, 1, CheckState::Failed)));
         // Of several runs of one workflow, only the newest counts.
         let newest = self.seen_titles.iter().next_back();
         if let (Some(title), Some((run, seen))) = (self.plan.title_check, newest) {

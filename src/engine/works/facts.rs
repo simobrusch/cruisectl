@@ -76,7 +76,7 @@ impl Words {
             StepPart::Began(_) => None,
         });
         let passed = ends.max().map(|at| self.clock.now().duration_since(at));
-        passed.unwrap_or_default().max(SignedDuration::ZERO)
+        passed.unwrap_or_default()
     }
 
     /// The first errors of the failed checks. They say whether a round has changed anything,

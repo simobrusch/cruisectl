@@ -227,11 +227,8 @@ impl Words {
         let key = facts.tells_story().then_some(saved.work.story.0.as_str());
         let title = stricter(&was, key, &facts.means.kind);
         // The repo can have been a private one when the first title was written.
-        let title = title.filter(|title| {
-            facts.with_private(|private| {
-                private.count_in(title) == 0 && !private.is_title_of_story(title)
-            })
-        });
+        let title =
+            title.filter(|title| facts.with_private(|private| !private.is_title_of_story(title)));
         Ok(title.map(|title| Retitled { title, was }))
     }
 

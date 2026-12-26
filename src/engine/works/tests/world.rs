@@ -151,6 +151,8 @@ pub struct Plan {
     pub loses_repo: bool,
     /// The first check hasn't ended yet.
     pub still_runs: bool,
+    /// So many other checks have failed, each in a run of its own.
+    pub others_fail: usize,
     /// GitHub doesn't say what time it is.
     pub has_no_time: bool,
     /// GitHub gives no answer about the repo.

@@ -146,6 +146,20 @@ async fn first_errors_are_only_read_when_somebody_needs_them() {
     assert_eq!(stage.world.truth().looked.len(), 1);
 }
 
+/// Each one takes several requests, and this is asked again and again.
+#[tokio::test(start_paused = true)]
+async fn only_a_few_first_errors_are_read_at_once() {
+    let (stage, id) = clean().await;
+    stage.world.truth().plan.others_fail = 9;
+    let mut saved = stage.saved(id);
+    saved.work.phase = Phase::Checking;
+
+    let known = facts(&stage, &saved).await;
+
+    assert_eq!(known.evidence.checks.len(), 11, "all of them are known");
+    assert_eq!(stage.world.truth().looked.len(), 5);
+}
+
 /// It would be a question at once, though GitHub only had no answer for a moment.
 #[tokio::test(start_paused = true)]
 async fn a_new_title_that_nobody_can_write_yet_is_a_gap() {
