@@ -188,14 +188,15 @@ fn a_click_on_a_long_message_opens_nothing_that_lies_behind_it() {
     // It says that there is room for only one of them.
     split.ui.app.on_message(failed(2, "No."));
     split.mouse(LEFT, (30, 22));
-    let text = split.ui.text();
+    let before = split.ui.buffer();
     let (_, row) = split.ui.place_of("/work/flint");
-    assert!((12..23).contains(&row), "{text}");
+    assert!((12..23).contains(&row), "{}", split.ui.text());
 
     split.ui.app.on_message(failed(1, &"word ".repeat(1_000)));
     assert!(split.ui.lines()[usize::from(row)].contains("word word"));
     split.mouse(LEFT, (30, row));
-    assert_eq!(split.ui.text(), text);
+    // The selection is only a color.
+    assert_eq!(split.ui.buffer(), before);
 }
 
 /// It can stay for hours.
