@@ -354,6 +354,11 @@ fn joined(text: &str) -> String {
     words(text).into_iter().map(|word| word.letters).collect()
 }
 
+/// Such as "Log in" or "Unit tests". Many people use the same ones.
+pub fn is_two_short_words(text: &str) -> bool {
+    words(text).len() == 2 && joined(text).chars().count() < LONG
+}
+
 /// Something private that is looked for as a whole.
 struct Name {
     letters: String,
@@ -364,11 +369,10 @@ struct Name {
 
 impl Name {
     fn of(text: impl AsRef<str>) -> Self {
-        let words = words(text.as_ref());
-        let letters: String = words.iter().map(|word| &*word.letters).collect();
+        let text = text.as_ref();
         Self {
-            is_usual_together: words.len() == 2 && letters.chars().count() < LONG,
-            letters,
+            is_usual_together: is_two_short_words(text),
+            letters: joined(text),
         }
     }
 }

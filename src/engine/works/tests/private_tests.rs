@@ -284,3 +284,27 @@ async fn texts_from_before_a_change_stay_private_too() {
     let body = stage.world.truth().prs[0].body.clone();
     assert!(body.contains("Now the story."), "{body}");
 }
+
+/// Most stories have such a subtask, and many criteria begin with a number.
+#[tokio::test(start_paused = true)]
+async fn usual_words_beside_a_story_stay_in_a_public_text() {
+    for (title, words) in [
+        ("Add a form with unit tests", "Unit tests cover the form."),
+        ("Say which card is shown", "A message is shown."),
+    ] {
+        let said = json!({ "title": title, "summary": words, "sections": [] });
+        let plan = Plan {
+            is_public: true,
+            ..with_message(title)
+        };
+        let pr = opened(plan, says(&said), |team| {
+            team.change_story(|now| {
+                now.criteria = vec!["404 is shown".into()];
+                now.subtasks[0].title = "Unit tests".into();
+            });
+        })
+        .await;
+        assert_eq!(pr.title, title);
+        assert!(pr.body.contains(words), "{}", pr.body);
+    }
+}
