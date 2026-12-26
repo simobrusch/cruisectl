@@ -143,12 +143,12 @@ impl Works {
                 owner.story.0, owner.branch
             ));
         }
-        if self.hub.is_lost(&work.place()) {
+        if let Some(branch) = self.hub.lost_branch(&work.place()) {
             return Err(format!(
                 "An earlier work on the branch {} of {} can't be read, so nobody knows how far \
-                 it came. Look at that branch. If you want to begin anew, set another \"branch\" \
-                 for this repo in your settings.",
-                clean(&work.branch),
+                 it came. Look at that branch. If you want to begin anew, put something new before \
+                 the key in \"branch\" for this repo in your settings.",
+                clean(&branch),
                 clean(&work.repo)
             ));
         }

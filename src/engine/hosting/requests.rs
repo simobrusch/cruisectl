@@ -68,6 +68,8 @@ impl Engine {
             },
         };
         let text = format!("{} is handed to {agent}.", new.story);
+        // Until the work is there. From then on, a start in a terminal finds the work itself.
+        let _claim = host.claim(&new.repo, &new.branch, &new.story)?;
         host.works.add(new).await?;
         Ok(text)
     }

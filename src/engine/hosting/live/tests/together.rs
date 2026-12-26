@@ -78,14 +78,7 @@ async fn beside_a_work(settings: &str) {
     *stage.settings.lock().expect("no panic") = of_repo(settings);
     stage.run().await;
     let seen = stage.seen().await;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
-    let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
+    let outcome = stage.hand_over().await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
 
     let answer = stage.begin_with(seen).await;
@@ -93,6 +86,61 @@ async fn beside_a_work(settings: &str) {
     assert!(is_busy(&answer), "{answer:?}");
     assert_eq!(stage.fake.did(), [""; 0]);
     stage.stop().await;
+}
+
+/// The branches have the same name only where the repo isn't public.
+#[tokio::test]
+async fn a_story_is_not_handed_over_beside_an_agent_in_a_terminal() {
+    for settings in ["public_story = true", ""] {
+        let mut stage = Stage::new().await;
+        *stage.settings.lock().expect("no panic") = of_repo(settings);
+        stage.run().await;
+        let id = started(&stage.begin_with(stage.seen().await).await);
+        assert!(is_taken(&stage.hand_over().await), "{settings}");
+
+        stage.fake.now().is_slow = true;
+        stage.engine.terminals().stop(id).expect("runs");
+        stage.until_session(id, |x| x.state.is_over()).await;
+        assert!(is_taken(&stage.hand_over().await), "it is put away");
+
+        stage.fake.go_on.notify_one();
+        stage.until_put_away(id).await;
+        // The note comes a moment before the end.
+        let mut outcome = stage.hand_over().await;
+        while is_taken(&outcome) {
+            outcome = stage.hand_over().await;
+        }
+        assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+        stage.stop().await;
+    }
+}
+
+/// Two windows ask for the same story at the same moment.
+#[tokio::test]
+async fn a_story_goes_to_one_agent_even_at_the_same_moment() {
+    for is_first in [true, false] {
+        let mut stage = Stage::new().await;
+        *stage.settings.lock().expect("no panic") = of_repo("");
+        stage.run().await;
+        let seen = stage.seen().await;
+        let (answer, outcome) = if is_first {
+            tokio::join!(stage.begin_with(seen), stage.hand_over())
+        } else {
+            let (outcome, answer) = tokio::join!(stage.hand_over(), stage.begin_with(seen));
+            (answer, outcome)
+        };
+        let begins = matches!(answer, AgentAnswer::Started(_));
+        let is_handed = matches!(outcome, ActionOutcome::Done(_));
+        assert_ne!(begins, is_handed, "{answer:?} and {outcome:?}");
+        assert!(begins || is_busy(&answer), "{answer:?}");
+        assert!(is_handed || is_taken(&outcome), "{outcome:?}");
+        stage.stop().await;
+    }
+}
+
+fn is_taken(outcome: &ActionOutcome) -> bool {
+    let busy = "Another agent still works on PAY-155 or on the branch feat/PAY-155";
+    matches!(outcome, ActionOutcome::Failed(why) if why.starts_with(busy))
 }
 
 /// Its commits and its login would be left behind.
@@ -113,6 +161,18 @@ async fn the_engine_ends_only_after_the_work_is_put_away() {
 }
 
 impl Stage {
+    /// Gives the story to an agent that works by itself.
+    async fn hand_over(&self) -> ActionOutcome {
+        let order = HandOver {
+            story: key(STORY),
+            account: self.account(),
+            me: Some("github-alex".into()),
+            repo: REPO.into(),
+            agent: None,
+        };
+        self.engine.work(WorkRequest::Start(order)).await
+    }
+
     /// An engine that was killed while these agents ran, the oldest first.
     async fn lost(&mut self, stories: &[(&str, SessionState)]) -> Vec<Uuid> {
         let save = |(story, state): &(&str, SessionState)| {
@@ -181,14 +241,7 @@ async fn what_an_agent_left_is_not_touched_beside_another_work() {
     *stage.settings.lock().expect("no panic") = of_repo("public_story = true");
     stage.run().await;
     let branch = stage.seen().await.branch;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
-    let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
+    let outcome = stage.hand_over().await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
     stage.fake.now().before = Ok(Some(branch));
     stage.lost(&[(STORY, SessionState::Working)]).await;

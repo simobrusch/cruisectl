@@ -76,6 +76,7 @@ pub struct Beside {
 /// The place of a work of which nobody knows how far it came, or if it is over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LostWork {
+    pub story: StoryKey,
     pub repo: String,
     pub branch: String,
 }
@@ -269,8 +270,11 @@ impl Store {
         let mut lost = Vec::new();
         while let Some(row) = rows.next()? {
             if place(row)?.is_none() {
-                let (repo, branch) = (text(row, 2)?, text(row, 3)?);
-                lost.push(LostWork { repo, branch });
+                lost.push(LostWork {
+                    story: StoryKey(text(row, 1)?),
+                    repo: text(row, 2)?,
+                    branch: text(row, 3)?,
+                });
             }
         }
         Ok(lost)
