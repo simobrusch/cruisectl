@@ -28,7 +28,7 @@ const NOT_YET: &str = "This version of cruisectl can't do that yet";
 /// How long nothing may move before an agent counts as stalled.
 const QUIET: Duration = Duration::from_secs(10 * 60);
 /// How long a push waits for the story.
-const LOOK: Duration = Duration::from_secs(30);
+pub(super) const LOOK: Duration = Duration::from_secs(30);
 /// In bytes, of each file of the guide. An agent hardly keeps more in mind, and it can
 /// read the rest in its folder.
 const MOST_GUIDE: usize = 64 * 1024;
@@ -271,7 +271,7 @@ impl Words {
     }
 }
 
-fn unread(error: &StoreError) -> Failure {
+pub(super) fn unread(error: &StoreError) -> Failure {
     Failure {
         why: error.to_string().trim_end_matches('.').into(),
         again: true,
@@ -280,7 +280,7 @@ fn unread(error: &StoreError) -> Failure {
 
 /// Of the work, for one step: never more than what is left for all of them. It is an error
 /// if that is nothing, since an agent could take a zero for no limit.
-fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
+pub(super) fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
     let (work, rules) = (&saved.work, &means.rules);
     let nothing = |what: &str| Failure {
         why: format!("The settings leave no {what} for this work. Allow it more there"),

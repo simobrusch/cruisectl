@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::ai::Program;
-use crate::domain::samples;
 use crate::domain::weakened::{ControlFile, Controls};
 
 /// The message of a commit for the story of the tests.
@@ -288,12 +287,12 @@ async fn an_agent_gets_only_the_money_that_is_left() {
 #[tokio::test(start_paused = true)]
 async fn an_agent_gets_only_the_time_that_is_left() {
     let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
-    change_rules(&stage, |rules| rules.seconds = LONG.as_secs() + 50);
+    change_rules(&stage, |rules| rules.seconds = 2 * LONG.as_secs() + 50);
     until_pushed(&stage, id).await;
 
     let limits: Vec<_> = jobs(&stage).into_iter().map(|job| job.limits).collect();
     let left = Duration::from_secs(50);
-    // Making the folder has taken a moment too.
+    // The check was the first of three. Making the folder has taken a moment too.
     assert!(limits[0].time > LONG && limits[0].time <= LONG + left);
     assert!(!limits[1].time.is_zero() && limits[1].time <= left);
     assert_eq!(limits[1].quiet, limits[1].time);
@@ -499,7 +498,7 @@ async fn a_change_during_the_last_build_is_noticed_before_the_push() {
         let told = stage.saved(id).beside.told.expect("told");
         assert_eq!(told.changed.is_some(), !is_silent);
         // The agent has read only the old one, and the next one has to hear of it.
-        let old = crate::domain::Fingerprint::of_details(&samples::details());
+        let old = crate::domain::Fingerprint::of_details(&story());
         assert!(told.print.has_same_text(&old));
     }
 }
@@ -694,8 +693,15 @@ async fn without_the_story_or_the_settings_no_agent_begins() {
         why: "Your settings don't allow claude in shop/pay".into(),
         again: false,
     };
-    for is_story in [true, false] {
+    let steps = [Step::Readiness, Step::Plan];
+    for (step, is_story) in steps
+        .into_iter()
+        .flat_map(|step| [(step, true), (step, false)])
+    {
         let (stage, id) = office(plan(), []).await;
+        if step == Step::Plan {
+            during_the_check(&stage, id).await;
+        }
         if is_story {
             *team(&stage).story.lock().expect("a story") = Err(failure.clone());
         } else {
@@ -705,13 +711,7 @@ async fn without_the_story_or_the_settings_no_agent_begins() {
         let hold = stage.until_held(id).await;
 
         let why = failure.why.clone();
-        assert_eq!(
-            hold,
-            Hold::Needs(Need::StepFailed {
-                step: Step::Plan,
-                why
-            })
-        );
+        assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
         assert_eq!(jobs(&stage).len(), 0);
         assert_eq!(stage.world.truth().places, 0);
     }
@@ -720,15 +720,27 @@ async fn without_the_story_or_the_settings_no_agent_begins() {
 /// Jira can be away for minutes, and the user can want the folder.
 #[tokio::test(start_paused = true)]
 async fn a_work_that_waits_for_its_story_can_be_stopped() {
-    let (stage, id) = office(plan(), []).await;
-    team(&stage).is_silent.store(true, Ordering::Relaxed);
-    stage.until_step(id, Step::Plan).await;
-    sleep(Duration::from_secs(5)).await;
+    for step in [Step::Readiness, Step::Plan] {
+        let (stage, id) = office(plan(), []).await;
+        if step == Step::Plan {
+            during_the_check(&stage, id).await;
+        }
+        team(&stage).is_silent.store(true, Ordering::Relaxed);
+        stage.until_step(id, step).await;
+        sleep(Duration::from_secs(5)).await;
 
-    stage.wish(id, Wish::Pause).await;
-    stage.until(id, "quiet", |state| !state.is_busy).await;
+        stage.wish(id, Wish::Pause).await;
+        stage.until(id, "quiet", |state| !state.is_busy).await;
 
-    assert_eq!(stage.work(id).counts.failed, 0);
+        let work = stage.work(id);
+        assert_eq!((work.phase, work.counts.failed), (Phase::Doing(step), 0));
+    }
+}
+
+/// The agent that checks the story has read it by then.
+async fn during_the_check(stage: &Stage, id: WorkId) {
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
 }
 
 /// Never change this text: rows like it are in the databases of users.

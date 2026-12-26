@@ -7,7 +7,7 @@ use crate::domain::weakened::{
     Agreed, ChangedLine, ControlFile, Controls, LinePart, WeakChange, WeakKind, Weakened,
 };
 use crate::domain::work::*;
-use crate::domain::{Fingerprint as StoryPrint, Readiness, Sha, StoryKey};
+use crate::domain::{Fingerprint as StoryPrint, Readiness, ReadyAnswer, Sha, StoryKey};
 use crate::store::Copies;
 use crate::store::tests::temp_store;
 
@@ -202,9 +202,18 @@ pub fn saved_works() -> Vec<SavedWork> {
         Phase::Merged,
         Phase::Dropped,
     ];
-    let held = holds()
-        .into_iter()
-        .map(|hold| (Phase::Checking, Some(hold)));
+    // They came later, and the rows of a sample never change.
+    let is_new = |hold: &Hold| matches!(hold, Hold::Needs(Need::NotReady(_) | Need::NotChecked(_)));
+    let (new, old): (Vec<Hold>, Vec<Hold>) = holds().into_iter().partition(is_new);
+    let held = old.into_iter().map(|hold| (Phase::Checking, Some(hold)));
+    let new = new.into_iter().zip(201..).map(|(hold, number)| SavedWork {
+        work: Work {
+            phase: Phase::Doing(Step::Readiness),
+            hold: Some(hold),
+            ..queued(number)
+        },
+        beside: Beside::default(),
+    });
     let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
     let rest = rest.zip(3..).map(|((phase, hold), number)| Work {
         phase,
@@ -236,7 +245,7 @@ pub fn saved_works() -> Vec<SavedWork> {
         },
     };
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks, read]).collect()
+    works.chain([with_checks, read]).chain(new).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -316,6 +325,13 @@ pub fn step_lines() -> Vec<StepLine> {
         (Step::Push, StepResult::ForeignCommit),
         (Step::Open, StepResult::ClosedPr(pr_id())),
         (Step::Test, StepResult::Unknown),
+        done(
+            Step::Readiness,
+            Yield::Judged(ReadyAnswer {
+                readiness: Readiness::Unclear("Nobody says who pays.".into()),
+                questions: vec!["Who pays?".into()],
+            }),
+        ),
     ];
     let lines = steps
         .into_iter()
@@ -436,7 +452,9 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let mut saved = saved_works().pop().expect("a work");
+    let mut works = saved_works().into_iter();
+    let has_all = |saved: &SavedWork| saved.beside.told.is_some() && saved.beside.me.is_some();
+    let mut saved = works.rfind(has_all).expect("a work");
     saved.beside.weakened = Some(weakened());
     saved.beside.earlier = vec!["b2".into()];
     let default = Beside::default();
@@ -756,6 +774,31 @@ fn notes_belong_to_one_work_and_one_kind() {
     assert_eq!(of(NoteKind::Proof, 1), notes[1..]);
     assert_eq!(of(NoteKind::Accepted, 1), notes[..1]);
     assert_eq!(of(NoteKind::Finding, 2), []);
+}
+
+#[test]
+fn the_ready_record_of_one_story_is_found() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_ready();
+    for ready in &saved {
+        store.save_ready(ready).expect("save");
+    }
+    let find = |store: &Store, site: &str, story: &StoryKey| {
+        let found = store.ready_record(site, story);
+        found.expect("load")
+    };
+
+    for ready in &saved {
+        let site = ready.site.to_uppercase();
+        let found = find(&store, &site, &ready.story);
+        assert_eq!(found, Some(ready.record.clone()));
+    }
+    let story = &saved[0].story;
+    assert_eq!(find(&store, "other.example", story), None);
+    // It is checked anew then, and never taken for ready.
+    let damage = "UPDATE ready SET json = 'x'";
+    store.conn.execute(damage, []).expect("damage");
+    assert_eq!(find(&store, &saved[0].site, story), None);
 }
 
 #[test]

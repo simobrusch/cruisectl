@@ -312,6 +312,20 @@ impl Store {
         Ok(())
     }
 
+    /// What is saved about this story. An entry that can't be read counts as none, so that
+    /// the story is checked anew.
+    pub fn ready_record(
+        &self,
+        site: &str,
+        story: &StoryKey,
+    ) -> Result<Option<ReadyRecord>, StoreError> {
+        let sql = "SELECT json FROM ready WHERE site = ?1 AND story = ?2";
+        let mut query = self.conn.prepare(sql)?;
+        let rows = query.query((site.to_ascii_lowercase(), &story.0))?;
+        let found: Loaded<SavedReady> = Loaded::from_rows(rows, READY)?;
+        Ok(found.items.into_iter().next().map(|saved| saved.record))
+    }
+
     /// Of all sites.
     pub fn ready_records(&self) -> Result<Loaded<SavedReady>, StoreError> {
         let sql = "SELECT json FROM ready ORDER BY rowid";

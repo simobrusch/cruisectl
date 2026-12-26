@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::{StoryDetails, samples};
+use crate::domain::{Block, RichComment, Span, StoryDetails, samples};
 
 /// What an agent does in one step.
 pub struct Turn {
@@ -40,6 +40,16 @@ impl Turn {
         }))
     }
 
+    /// Whether the story is ready.
+    pub fn judges(readiness: &str, reason: &str, questions: &[&str]) -> Self {
+        Self::answers(json!({
+            "readiness": readiness,
+            "reason": reason,
+            "parts": [],
+            "questions": questions,
+        }))
+    }
+
     pub fn builds(adds: &'static str) -> Self {
         Self {
             adds,
@@ -58,10 +68,37 @@ impl Turn {
     }
 }
 
+/// One that no rule of ours stops, and that can be read as a whole.
+pub fn story() -> StoryDetails {
+    let text = |text: &str| {
+        vec![Block::Paragraph(vec![Span {
+            text: text.into(),
+            ..Span::default()
+        }])]
+    };
+    let sample = samples::details();
+    let comment = RichComment {
+        text: text("Only Visa"),
+        ..sample.comments[0].clone()
+    };
+    StoryDetails {
+        description: text("Buyers can pay by card."),
+        comments: vec![comment],
+        older_comments: 0,
+        comment_total: 1,
+        comments_problem: None,
+        ..sample
+    }
+}
+
 /// Does one turn after the other, and keeps what it was told.
 pub struct Team {
     turns: Mutex<VecDeque<Turn>>,
     jobs: Mutex<Vec<StepJob>>,
+    /// What those do who check the story. After the last one, it is ready.
+    pub checks: Mutex<VecDeque<Turn>>,
+    /// What they were told.
+    check_jobs: Mutex<Vec<StepJob>>,
     pub story: Mutex<Result<StoryDetails, Failure>>,
     pub means: Mutex<Result<Means, Failure>>,
     /// Jira gives no answer.
@@ -79,7 +116,9 @@ impl Team {
         Arc::new(Self {
             turns: Mutex::new(turns.into_iter().collect()),
             jobs: Mutex::default(),
-            story: Mutex::new(Ok(samples::details())),
+            checks: Mutex::default(),
+            check_jobs: Mutex::default(),
+            story: Mutex::new(Ok(story())),
             means: Mutex::new(Ok(means)),
             is_silent: AtomicBool::new(false),
         })
@@ -87,6 +126,10 @@ impl Team {
 
     pub fn jobs(&self) -> Vec<StepJob> {
         self.jobs.lock().expect("jobs").clone()
+    }
+
+    pub fn check_jobs(&self) -> Vec<StepJob> {
+        self.check_jobs.lock().expect("jobs").clone()
     }
 
     /// With these agents and the real words.
@@ -141,10 +184,22 @@ impl StepRunner for Crew {
         job: StepJob,
         _: CancellationToken,
     ) -> AgentEnd {
-        let turn = self.team.turns.lock().expect("turns").pop_front();
-        let turn = turn.expect("nobody should ask an agent any more");
+        let team = &self.team;
+        let is_check = job.instructions.starts_with("Decide whether");
+        let turn = if is_check {
+            let turn = team.checks.lock().expect("checks").pop_front();
+            turn.unwrap_or_else(|| Turn::judges("ready", "", &[]))
+        } else {
+            let turn = team.turns.lock().expect("turns").pop_front();
+            turn.expect("nobody should ask an agent any more")
+        };
         assert!(turn.adds.is_empty() || job.rights == Rights::Write);
-        self.team.jobs.lock().expect("jobs").push(job);
+        let jobs = if is_check {
+            &team.check_jobs
+        } else {
+            &team.jobs
+        };
+        jobs.lock().expect("jobs").push(job);
         let branch = place.folder.to_str().expect("a branch");
         let _user = self.world.enter(branch);
         sleep(LONG).await;

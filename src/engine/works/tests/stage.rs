@@ -58,6 +58,22 @@ impl Book for Fused {
         self.book.accepted(work).await
     }
 
+    async fn ready(
+        &self,
+        site: String,
+        story: StoryKey,
+    ) -> Result<Option<ReadyRecord>, StoreError> {
+        self.book.ready(site, story).await
+    }
+
+    async fn save_ready(&self, ready: SavedReady) -> Result<(), StoreError> {
+        self.world.point().await;
+        self.has_space()?;
+        self.book.save_ready(ready).await?;
+        self.world.point().await;
+        Ok(())
+    }
+
     async fn save(&self, page: Page) -> Result<(), StoreError> {
         self.world.point().await;
         if self.is_slow.load(Ordering::Relaxed) {

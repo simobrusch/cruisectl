@@ -86,6 +86,29 @@ impl Truth {
     }
 }
 
+/// A story is ready here. Its check is an agent like any other.
+#[async_trait]
+impl Judge for World {
+    async fn check(&self, saved: &SavedWork, record: &StepRecord) -> Result<FirstLook, Failure> {
+        let Assignment { job, .. } = self.job(saved, record).await?;
+        Ok(FirstLook::Ask(Box::new(Asked {
+            job,
+            story: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
+            left_out: Vec::new(),
+        })))
+    }
+
+    async fn judged(
+        &self,
+        _: &SavedWork,
+        _: &Asked,
+        _: &AgentEnd,
+        _: &CancellationToken,
+    ) -> Result<ReadyAnswer, Failure> {
+        Ok(Readiness::Ready.into())
+    }
+}
+
 #[async_trait]
 impl Script for World {
     async fn look_again(&self, _: &SavedWork) -> Option<crate::store::ToldStory> {

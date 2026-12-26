@@ -16,6 +16,7 @@ mod look_up;
 mod old;
 mod outside;
 mod plan;
+mod readiness;
 mod shelf;
 mod test_run;
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub use self::outside::{
     Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
     RealClock, Script, Settings, Start, TestRun, Tested,
 };
+use self::readiness::Anyway;
+pub use self::readiness::{Asked, FirstLook, Judge};
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
 pub use self::words::{Means, Sources, Words};
@@ -216,7 +219,12 @@ impl Works {
     /// Tells a work what the user wants. It counts once this returns without an
     /// error, which is for the user.
     pub async fn wish(&self, id: WorkId, wish: Wish) -> Result<(), String> {
-        self.send(id, wish, None).await
+        let anyway = Anyway::of(&self.hub, id, &wish);
+        self.send(id, wish, None).await?;
+        if let Some(anyway) = anyway {
+            anyway.remember(&self.hub).await;
+        }
+        Ok(())
     }
 
     /// Lets these weakened checks pass. The reason is saved with them, and others read it

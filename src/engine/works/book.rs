@@ -11,7 +11,10 @@ use super::entries::ACCEPTED;
 use super::outside::{Book, Page};
 use crate::domain::weakened::Agreed;
 use crate::domain::work::{WeakId, WorkId};
-use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, Store, StoreError};
+use crate::domain::{ReadyRecord, StoryKey};
+use crate::store::{
+    Loaded, LostWork, Note, NoteKind, SavedReady, SavedWork, StepLine, Store, StoreError,
+};
 
 /// How long to try while another program has locked the database.
 const LOCKED_LIMIT: Duration = Duration::from_secs(5);
@@ -80,6 +83,19 @@ impl Book for StoreBook {
             Some((WeakId(note.id), agreed))
         });
         Ok(agreed.collect())
+    }
+
+    async fn ready(
+        &self,
+        site: String,
+        story: StoryKey,
+    ) -> Result<Option<ReadyRecord>, StoreError> {
+        self.call(move |store| store.ready_record(&site, &story))
+            .await
+    }
+
+    async fn save_ready(&self, ready: SavedReady) -> Result<(), StoreError> {
+        self.call(move |store| store.save_ready(&ready)).await
     }
 
     async fn save(&self, page: Page) -> Result<(), StoreError> {

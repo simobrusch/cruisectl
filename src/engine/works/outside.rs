@@ -7,14 +7,17 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
+use super::readiness::Judge;
 use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner, TestEnd, TestStop};
-use crate::domain::Sha;
 use crate::domain::weakened::{Agreed, WeakChange};
 use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, WorkId, WorkPlace,
 };
+use crate::domain::{ReadyRecord, Sha, StoryKey};
 use crate::ports::{GitHub, LoopDeed, LoopHands};
-use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, StoreError, ToldStory};
+use crate::store::{
+    Loaded, LostWork, Note, NoteKind, SavedReady, SavedWork, StepLine, StoreError, ToldStory,
+};
 
 /// All that acts for the works. An agent gets none of it: only its own folder,
 /// through the runner.
@@ -223,7 +226,7 @@ pub struct Assignment {
 /// The words of the loop: what agents and GitHub get to read, and what the
 /// answers mean. It changes nothing.
 #[async_trait]
-pub trait Script: Send + Sync {
+pub trait Script: Judge {
     /// The program that does this step.
     fn program(&self, saved: &SavedWork, step: Step) -> String;
 
@@ -265,6 +268,12 @@ pub trait Book: Send + Sync {
 
     /// The weakened checks of a work that the user has accepted, with their reasons.
     async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError>;
+
+    /// Whether this story is ready, as far as anybody has said it.
+    async fn ready(&self, site: String, story: StoryKey)
+    -> Result<Option<ReadyRecord>, StoreError>;
+
+    async fn save_ready(&self, ready: SavedReady) -> Result<(), StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
 
