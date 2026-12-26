@@ -6,7 +6,9 @@
 //! is in the work itself.
 //!
 //! A comment of another AI that the writer has rejected is treated like a finding: our
-//! reviewer has to agree, or the user decides.
+//! reviewer has to agree, or the user decides. One that the writer calls fixed goes to our
+//! reviewer too. Its answer is kept, but as long as nobody has rejected the comment, GitHub
+//! says whether it is open.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,7 +39,8 @@ const IS_ANSWERED: &str = "This is decided already, so nothing was changed. If y
 const IS_GONE: &str = "The reviewer doesn't see this any more, so nothing was changed. If it is \
      still wrong, write what, and send the work back.";
 
-/// A comment on the pull request that another AI wrote and the writer has rejected.
+/// A comment on the pull request that another AI wrote and the writer has said something
+/// about.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Comment {
     pub id: RemarkId,
@@ -69,6 +72,8 @@ pub(super) struct Findings {
     unseen: Vec<RemarkId>,
     /// Comments that the user wants to be fixed.
     wanted: Vec<RemarkId>,
+    /// What the user leaves as it is.
+    left: Vec<FindingId>,
     /// `None` if there are none, or if nobody can read them. Then the next reviewer hears that
     /// the findings are open, and looks at them all the same.
     claims: Option<Claims>,
@@ -98,6 +103,7 @@ impl Findings {
             answered: Vec::new(),
             unseen: Vec::new(),
             wanted: Vec::new(),
+            left: Vec::new(),
             claims: None,
             is_complete: notes.problems.is_empty(),
         };
@@ -123,6 +129,8 @@ impl Findings {
         };
         let answered = decisions.iter().map(|(id, _)| FindingId((*id).into()));
         found.answered = answered.collect();
+        let left = decisions.iter().filter(|(_, it)| *it != Decision::Wants);
+        found.left = left.map(|(id, _)| FindingId((*id).into())).collect();
         let wanted = decisions.iter().filter(|(_, it)| *it == Decision::Wants);
         let wanted = wanted.map(|(id, _)| point_of(&FindingId((*id).into())));
         found.wanted = wanted
@@ -166,9 +174,31 @@ impl Findings {
         found
     }
 
-    /// The comments whose words the next review needs.
-    pub fn unseen(&self) -> &[RemarkId] {
-        &self.unseen
+    /// The comments whose words a review of `head` needs.
+    pub fn for_review(&self, work: &Work, head: &Sha) -> Vec<RemarkId> {
+        let unseen = self.unseen.iter().cloned();
+        unseen.chain(self.called_fixed(work, head)).collect()
+    }
+
+    /// The comments that the writer calls fixed since the newest review. What the user has
+    /// left meanwhile is settled, and what was rejected is a question of its own.
+    fn called_fixed(&self, work: &Work, head: &Sha) -> Vec<RemarkId> {
+        let is_newer = |claims: &&Claims| {
+            let review = self.review.as_ref();
+            // In the commit that it was told about, nothing is fixed.
+            claims.at != *head && review.is_none_or(|review| review.commit == claims.at)
+        };
+        let claims = self.claims.iter().filter(is_newer);
+        let points = claims.flat_map(|claims| &claims.points);
+        let is_open = |point: &&Open| {
+            let is_left = id_of(point).is_some_and(|id| self.left.contains(&id));
+            !is_left && !work.rejected.iter().any(|old| old.point == **point)
+        };
+        let remarks = points.filter(is_open).filter_map(|point| match point {
+            Open::Remark(remark) => Some(remark.clone()),
+            _ => None,
+        });
+        remarks.collect()
     }
 
     /// The newest review, with what was decided and rejected since.
@@ -218,11 +248,22 @@ impl Findings {
     /// All that the next review has to say something about.
     pub fn earlier(&self, work: &Work, head: &Sha, comments: Vec<Comment>) -> Vec<AiFinding> {
         let known = self.with_claims(head).into_iter();
+        let fixed = self.called_fixed(work, head);
         // The user can have left one of them since its words were read.
-        let unseen = |comment: &Comment| self.unseen.contains(&comment.id);
-        let new = comments.into_iter().filter(unseen).filter_map(|comment| {
-            let point = Open::Remark(comment.id);
-            let rejection = work.rejected.iter().find(|old| old.point == point)?;
+        let new = comments.into_iter().filter_map(|comment| {
+            let point = Open::Remark(comment.id.clone());
+            let state = if self.unseen.contains(&comment.id) {
+                let rejection = work.rejected.iter().find(|old| old.point == point)?;
+                FindingState::Rejected {
+                    reason: Said::of(&rejection.reason)?,
+                    reply: Reply::NotYet,
+                }
+            } else if fixed.contains(&comment.id) {
+                FindingState::Fixed(head.clone())
+            } else {
+                return None;
+            };
+            let is_wanted = self.wanted.contains(&comment.id);
             Some(AiFinding {
                 id: id_of(&point)?,
                 about: About::Code,
@@ -230,11 +271,8 @@ impl Findings {
                 place: comment.place,
                 words: comment.words,
                 weight: Weight::High,
-                state: FindingState::Rejected {
-                    reason: Said::of(&rejection.reason)?,
-                    reply: Reply::NotYet,
-                },
-                decision: None,
+                state,
+                decision: is_wanted.then_some(Decision::Wants),
                 seen: head.clone(),
                 more: None,
             })
@@ -626,7 +664,7 @@ mod tests {
         let work = work(&[(comment("r1"), WHY)]);
         let notes = loaded(vec![review(Vec::new())]);
         let known = Findings::of(&notes, &work);
-        assert_eq!(known.unseen(), [RemarkId("r1".into())]);
+        assert_eq!(known.for_review(&work, &sha()), [RemarkId("r1".into())]);
         assert!(known.standing(&sha()).wants_review);
         let words = Comment {
             id: RemarkId("r1".into()),
@@ -652,7 +690,8 @@ mod tests {
             };
             let notes = vec![review(vec![answered.clone()])];
             assert_eq!(standing(notes.clone(), &work), expected, "{reply:?}");
-            assert_eq!(Findings::of(&loaded(notes), &work).unseen(), []);
+            let known = Findings::of(&loaded(notes), &work);
+            assert_eq!(known.for_review(&work, &sha()), []);
 
             // The user wants it fixed. As long as the writer still says no, it is asked again.
             let wants = decision_note(&asked.id, &Decision::Wants);

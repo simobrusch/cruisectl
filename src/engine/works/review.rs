@@ -119,7 +119,7 @@ impl Words {
             .await
             .map_err(|error| no_job(&error))?;
         let comments = self
-            .comments(pr, self.findings(work).await?.unseen())
+            .comments(pr, &self.findings(work).await?.for_review(work, &commit))
             .await?;
         let story = self.sources.story(saved).await?;
         let guide = self.folders.guide(&place).await?;
@@ -199,14 +199,14 @@ impl Words {
         Ok(Findings::of(&notes.map_err(|error| unread(&error))?, work))
     }
 
-    /// The words of rejected comments of other AIs. Without them nobody can judge the
-    /// rejection.
-    async fn comments(&self, pr: &PrId, unseen: &[RemarkId]) -> Result<Vec<Comment>, NoJob> {
-        if unseen.is_empty() {
+    /// The words of these comments of other AIs. Without them nobody can judge what the
+    /// writer says about them.
+    async fn comments(&self, pr: &PrId, ids: &[RemarkId]) -> Result<Vec<Comment>, NoJob> {
+        if ids.is_empty() {
             return Ok(Vec::new());
         }
         let talk = self.talk(pr).await.map_err(|error| no_job(&error))?;
-        let comments = unseen.iter().map(|id| {
+        let comments = ids.iter().map(|id| {
             let mut threads = talk.threads.iter();
             let found = threads.find_map(|thread| {
                 let mut remarks = thread.remarks.iter();
