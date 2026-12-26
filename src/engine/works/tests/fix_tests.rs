@@ -279,6 +279,23 @@ async fn what_is_settled_by_then_is_kept_as_not_told() {
     assert_eq!(end, Some(vec![comment()]));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_program_that_is_forbidden_while_a_fix_is_prepared_never_starts() {
+    let (stage, id) = office_in(red(), [finds_nothing()]).await;
+    until_fix_waits(&stage, id).await;
+    let why = "Your settings don't allow it any more";
+    let team = stage.team.as_ref().expect("a team");
+    *team.means.lock().expect("means") = Err(Failure {
+        why: why.into(),
+        again: false,
+    });
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(self::why(&hold), why);
+    assert_eq!(jobs(&stage).len(), 3);
+}
+
 /// Its own old answer would be about other files.
 #[tokio::test(start_paused = true)]
 async fn an_order_is_never_about_a_commit_of_somebody_else() {
@@ -365,12 +382,26 @@ fn read_logs(stage: &Stage) -> usize {
 async fn after_a_log_that_never_comes_no_other_is_asked_for() {
     let turns = [finds_nothing(), Turn::fixes("+fix"), finds_nothing()];
     let plan = Plan {
-        is_log_silent: true,
+        bad_logs: vec![PortError::NoAnswer("It takes too long.".into())],
         ..many_jobs()
     };
     let (stage, id) = office_in(plan, turns).await;
     stage.until_phase(id, Phase::Clean).await;
     assert_eq!(read_logs(&stage), 1);
+}
+
+/// Then nothing else of GitHub arrives either.
+#[tokio::test(start_paused = true)]
+async fn a_fix_waits_for_a_log_if_there_is_no_connection() {
+    let turns = [finds_nothing(), Turn::fixes("+fix"), finds_nothing()];
+    let plan = Plan {
+        bad_logs: vec![PortError::Offline],
+        ..red()
+    };
+    let (stage, id) = office_in(plan, turns).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let log = fix(&stage).data["failed_checks"][0]["jobs"][0]["log"].to_string();
+    assert!(log.contains("line 80"), "{log}");
 }
 
 /// The same limit as for the logs in one order.
@@ -403,6 +434,29 @@ async fn a_rejected_comment_of_another_ai_reaches_the_reviewer() {
     assert_eq!(earlier["state"], "rejected by the writer");
     assert_eq!(earlier["reason"], WHY);
     assert_eq!(hold, Hold::Needs(Need::Disputed(vec![comment()])));
+}
+
+/// Its line is one of older files then.
+#[tokio::test(start_paused = true)]
+async fn an_outdated_comment_reaches_the_reviewer_without_its_line() {
+    let turns = [finds_nothing(), rejects(WHY), says("still_there")];
+    let mut plan = remarked("Rounds down.");
+    let thread = &mut plan.talk.as_mut().expect("a talk").threads[0];
+    thread.is_outdated = true;
+    let place = thread.place.as_mut().expect("a place");
+    place.path = format!("src/{TOKEN}/pay\u{202e}.rs");
+    let first = [Turn::plans(), Turn::builds("+form")];
+    let team = Team::with_pr(first.into_iter().chain(turns));
+    team.hidden.add(vec![Secret::new(TOKEN)]);
+    let stage = Stage::with_team(plan, settings(), Some(team));
+    stage.start().await;
+    let id = stage.works.add(new_work(1)).await.expect("add");
+    stage.until_held(id).await;
+
+    let earlier = &jobs(&stage)[4].data["earlier"][0];
+
+    assert_eq!(earlier["path"], "src/***/pay.rs");
+    assert_eq!(earlier["line"], Value::Null);
 }
 
 #[tokio::test(start_paused = true)]

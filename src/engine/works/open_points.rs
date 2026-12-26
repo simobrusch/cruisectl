@@ -240,3 +240,97 @@ fn with_log(found: &OnGitHub) -> Vec<(u64, u64, Option<u32>)> {
     all.truncate(MOST_JOBS);
     all
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{FailedJob, FailedStep, Need};
+
+    fn point(run: u64, job: Option<u64>) -> Open {
+        Open::Check {
+            name: "ci".into(),
+            run: Some(run),
+            job,
+        }
+    }
+
+    fn failed(run: u64, job: u64) -> Check {
+        Check {
+            name: "ci".into(),
+            workflow: None,
+            workflow_id: None,
+            event: None,
+            pr: None,
+            app: None,
+            run: Some(run),
+            attempt: Some(1),
+            state: CheckState::Failed,
+            need: Need::Optional,
+            job: Some(job),
+            url: None,
+            at: None,
+        }
+    }
+
+    /// Two workflows can have jobs with the same name.
+    #[test]
+    fn of_checks_with_one_name_the_agent_hears_of_the_one_that_is_open() {
+        let all = [failed(1, 11), failed(1, 12), failed(2, 21), failed(2, 22)];
+        let now = |run, job| failed_now(&all, "ci", Some(run), Some(job));
+        assert_eq!(now(1, 12), [point(1, Some(12))]);
+        // It ran again, so its job has another ID.
+        assert_eq!(now(2, 9), [point(2, Some(21)), point(2, Some(22))]);
+        // A new run has taken its place.
+        assert_eq!(now(9, 9).len(), 4);
+        assert_eq!(failed_now(&all, "other", Some(1), Some(11)), []);
+    }
+
+    #[test]
+    fn the_log_of_each_failed_job_is_read_once() {
+        let job = |id| FailedJob {
+            id,
+            name: "ci".into(),
+            step: (id == 12).then(|| FailedStep {
+                number: 4,
+                name: "Test".into(),
+            }),
+            finding: None,
+            lacks_notes: false,
+            log: Log::default(),
+        };
+        let why = |jobs: &[u64]| WhyFailed {
+            jobs: jobs.iter().copied().map(job).collect(),
+            is_workflow_broken: false,
+            is_running: false,
+            missing: None,
+        };
+        let open = |point: Open| (point.clone(), vec![point]);
+        let found = OnGitHub {
+            checks: vec![
+                open(point(1, Some(12))),
+                open(point(2, None)),
+                open(point(1, Some(12))),
+            ],
+            failures: vec![(1, why(&[11, 12])), (2, why(&[21, 22]))],
+            ..OnGitHub::default()
+        };
+        let logs = [(1, 12, Some(4)), (2, 21, None), (2, 22, None)];
+        assert_eq!(with_log(&found), logs);
+    }
+
+    #[test]
+    fn a_check_was_told_if_one_of_its_new_ones_was() {
+        let old = point(1, Some(1));
+        let new = [point(2, Some(1)), point(2, Some(2))];
+        let found = OnGitHub {
+            checks: vec![(old.clone(), new.to_vec())],
+            ..OnGitHub::default()
+        };
+        let conflict = Open::Conflict(Vec::new());
+        let told = [old.clone(), conflict.clone()];
+        assert_eq!(found.not_told(&told, &new[..1]), []);
+        assert_eq!(found.not_told(&told, &new), [old]);
+        let both = [conflict.clone()];
+        assert_eq!(found.not_told(&told, &both), [conflict]);
+    }
+}
