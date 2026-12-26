@@ -98,7 +98,7 @@ fn about_template(template: &Filling) -> Option<String> {
             false,
         ),
         Filling::Empty { has_boxes } => (
-            "Nobody has filled in the template above yet.".into(),
+            "Nobody has filled in the template of this repository yet.".into(),
             *has_boxes,
         ),
         Filling::Filled { empty, has_boxes } => (filled(empty), *has_boxes),
@@ -118,7 +118,7 @@ fn filled(empty: &[String]) -> String {
         Some((last, [])) => format!(", except for {last}"),
         Some((last, names)) => format!(", except for {} and {last}", names.join(", ")),
     };
-    format!("The agent has filled in the template above{except}.")
+    format!("The agent has filled in the template of this repository{except}.")
 }
 
 #[cfg(test)]

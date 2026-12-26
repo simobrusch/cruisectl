@@ -52,7 +52,8 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
         TestsRun::Unknown => "cruisectl doesn't know whether the tests passed.",
     };
     let mut points = vec![tests.into(), reviewed(facts.review)];
-    if facts.is_clean {
+    // Small points don't hold it up, so they can be open in a clean one.
+    if facts.is_clean && open(facts.review) == 0 {
         points.push("cruisectl found nothing that is left to do.".into());
     }
     let points: String = points.iter().map(|point| format!("* {point}\n")).collect();
@@ -62,6 +63,18 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
             "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"
         ),
         None => text,
+    }
+}
+
+/// How many points of the review nobody has fixed or rejected.
+fn open(review: SecondReview) -> usize {
+    match review {
+        SecondReview::Done {
+            found,
+            fixed,
+            rejected,
+        } => found.saturating_sub(fixed + rejected),
+        SecondReview::NotYet | SecondReview::Unknown => 0,
     }
 }
 
@@ -82,7 +95,7 @@ fn reviewed(review: SecondReview) -> String {
     };
     let were = |count: usize| if count == 1 { "was" } else { "were" };
     let are = |count: usize| if count == 1 { "is" } else { "are" };
-    let open = found.saturating_sub(fixed + rejected);
+    let open = open(review);
     let ends = [
         (fixed, format!("{fixed} {} fixed", were(fixed))),
         (
@@ -134,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_one_says_what_was_done() {
+    fn what_was_done_is_told() {
         let review = SecondReview::Done {
             found: 4,
             fixed: 2,
@@ -146,7 +159,6 @@ mod tests {
 * cruisectl ran no tests, because it knows no command for them.
 * Another agent has reviewed it and found 4 points: 2 were fixed, 1 was rejected by the \
 agent that wrote the change, and 1 is open.
-* cruisectl found nothing that is left to do.
 
 ### What the agent says
 
@@ -161,6 +173,28 @@ Cards are checked by `@anna`.
             facts.said = Some("Cards are **checked** by @anna.");
         });
         assert_eq!(text, expected);
+    }
+
+    /// Small points can stay open in a clean one.
+    #[test]
+    fn nothing_is_left_only_if_no_point_is_open() {
+        for (found, fixed, rejected, is_told) in [
+            (0, 0, 0, true),
+            (3, 2, 1, true),
+            (3, 2, 0, false),
+            (3, 0, 0, false),
+        ] {
+            let text = with(|facts| {
+                facts.is_clean = true;
+                facts.review = SecondReview::Done {
+                    found,
+                    fixed,
+                    rejected,
+                };
+            });
+            let nothing = "\n* cruisectl found nothing that is left to do.\n";
+            assert_eq!(text.contains(nothing), is_told, "{text}");
+        }
     }
 
     #[test]

@@ -105,19 +105,19 @@ fn what_is_left_of_the_template_is_told() {
         (Filling::NoTemplate, ""),
         (
             filling(&[], false),
-            "The agent has filled in the template above.",
+            "The agent has filled in the template of this repository.",
         ),
         (
             filling(&["A", "@b"], true),
-            "The agent has filled in the template above, except for `A` and `@b`. The boxes are for a person to tick.",
+            "The agent has filled in the template of this repository, except for `A` and `@b`. The boxes are for a person to tick.",
         ),
         (
             filling(&["A", "B", "C"], false),
-            "The agent has filled in the template above, except for `A`, `B` and `C`.",
+            "The agent has filled in the template of this repository, except for `A`, `B` and `C`.",
         ),
         (
             Filling::Empty { has_boxes: true },
-            "Nobody has filled in the template above yet. The boxes are for a person to tick.",
+            "Nobody has filled in the template of this repository yet. The boxes are for a person to tick.",
         ),
         (
             Filling::Several,
