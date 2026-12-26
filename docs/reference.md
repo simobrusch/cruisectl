@@ -127,6 +127,8 @@ ask_before_push = true # look at the commits before anything is pushed
 test = "npm ci && npm test" # what has to pass before anything is committed
 copilot_review = "lite" # or "balanced"; each review costs money, so it is off unless you set it
 pr_title = "{type}: {title} ({key})" # without it, titles look like the ones that the repo has
+pr_template = "docs/pr.md" # only if the repo has several templates or keeps it in an unusual place
+public_story = true # tell about the story even if everybody can see the repo; see below
 review_column = "In Review" # where stories wait for the team
 ```
 
@@ -137,6 +139,16 @@ After that, cruisectl runs your `test` command in a copy of the files. The copy 
 Tests don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can't run, and there is no setting for that yet. One for the whole system can.
 
 If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Once you have installed or allowed what is missing, go on: the tests run again before another agent gets to work. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. If it leaves something in a Git stash, cruisectl asks you once. Go on without it, or get it first: in the work folder of the story, run `git fetch <folder> refs/stash` and then `git stash apply FETCH_HEAD`, where `<folder>` is the newest one for this story in `git/old` of your data folder. Run no other Git command there: the agent could write the settings of that folder, and Git starts programs that they name. Without a `test` command, nobody tests the files, and the story goes on without it.
+
+Then cruisectl pushes the branch and opens a pull request, always as a draft and without asking anybody for a review:
+
+- It never pushes to the main branch, never with force and never over a commit of somebody else. It also stops if you are logged in to GitHub as somebody else than when the story began. Git has a login of its own, which cruisectl can't compare. Without the right `workflow`, Git can't push changes of workflows, and cruisectl shows the command that adds it.
+- If the branch has an open pull request already, cruisectl takes that one and only adds its own part below your words. If it was closed, cruisectl asks. If the repo allows no drafts, cruisectl opens none and asks.
+- The title is the one of the story in the form that you set or that the repo uses. The commits have the same.
+- The template of the repo comes first. The agent writes something below its headings, but ticks no boxes. Below it is the part of cruisectl: who wrote the change, whether the tests passed, which weakened checks you have accepted and why, and what the agent says about it. Secrets that cruisectl knows, your home folder and the work folder are taken out.
+- cruisectl only updates its own part, between two marks that you see when you edit the description. If somebody changes that part or deletes it, it stays as it is.
+
+If everybody can see the repo, or GitHub doesn't say, the story stays private: its title and its address are in no title, text, commit or name of a branch. The title is one of the agent then, and only the key of the story is in the name of the branch and in the part of cruisectl. If you want it otherwise, set `public_story` in all folders of the repo.
 
 Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
 
