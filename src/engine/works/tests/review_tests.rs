@@ -9,7 +9,7 @@ use crate::engine::works::review::MOST_OF_DESCRIPTION;
 
 pub const WHY: &str = "Nobody pays in yen";
 
-fn plan() -> Plan {
+pub fn plan() -> Plan {
     Plan {
         message: Some("PAY-1 Pay by card".into()),
         ..Plan::default()
@@ -62,9 +62,15 @@ pub fn says(now: &str) -> Turn {
     review("met", &json!([]), &earlier)
 }
 
-/// The writer changes nothing.
+/// The writer changes nothing, and says so of the first comment.
 pub fn rejects(why: &str) -> Turn {
-    Turn::answers(json!({ "cannot": null, "against": why }))
+    rejects_all(why, 1)
+}
+
+pub fn rejects_all(why: &str, count: u8) -> Turn {
+    let against = |number| json!({ "number": number, "how": "rejected", "reason": why });
+    let answers: Vec<Value> = (1..=count).map(against).collect();
+    Turn::answers(json!({ "cannot": null, "answers": answers }))
 }
 
 pub async fn office(turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
@@ -72,7 +78,7 @@ pub async fn office(turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
 }
 
 /// The story is built, and these are the turns after that.
-async fn office_in(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
+pub async fn office_in(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
     let first = [Turn::plans(), Turn::builds("+form")];
     let turns = first.into_iter().chain(turns);
     let stage = Stage::with_team(plan, settings(), Some(Team::with_pr(turns)));
@@ -202,7 +208,7 @@ async fn the_reviewer_hears_that_a_long_description_goes_on() {
 /// Only fresh eyes see what the writer has overlooked.
 #[tokio::test(start_paused = true)]
 async fn the_writers_conversation_is_never_used() {
-    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("gone")]).await;
+    let (stage, id) = office([finds_one(), Turn::fixes("+yen"), says("gone")]).await;
     stage.until_phase(id, Phase::Clean).await;
 
     let jobs = jobs(&stage);
@@ -287,7 +293,7 @@ async fn a_review_that_is_not_whole_is_asked_for_once_more_and_then_the_user() {
 
 #[tokio::test(start_paused = true)]
 async fn a_finding_is_fixed_and_the_next_reviewer_looks_whether_it_is_gone() {
-    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("gone")]).await;
+    let (stage, id) = office([finds_one(), Turn::fixes("+yen"), says("gone")]).await;
     stage.until_phase(id, Phase::Clean).await;
 
     let earlier = &jobs(&stage)[4].data["earlier"];
@@ -300,17 +306,16 @@ async fn a_finding_is_fixed_and_the_next_reviewer_looks_whether_it_is_gone() {
         "line": 2,
         "words": "It forgets yen",
         "weight": "high",
-        "state": "open",
+        "state": "the writer says that it is fixed",
     }]);
     assert_eq!(*earlier, expected);
     let kept = kept(&stage, id);
     assert_eq!(kept.commit, Sha("commit of start+form+yen".into()));
-    assert_eq!(
-        only_finding(&stage, id).state,
-        FindingState::Gone { fixed: None }
-    );
+    let fixed = Some(kept.commit.clone());
+    let state = only_finding(&stage, id).state;
+    assert_eq!(state, FindingState::Gone { fixed });
     assert_eq!(kept.checked[0].as_str(), "The form");
-    assert_eq!(notes(&stage, id).len(), 1);
+    assert_eq!(notes(&stage, id).len(), 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -350,7 +355,7 @@ async fn the_next_reviewer_hears_what_is_settled() {
         review("met", &two, &json!([])),
         rejects(WHY),
         review("met", &json!([finding("It pays twice", "high")]), &answers),
-        Turn::builds("+once"),
+        Turn::fixes("+once"),
         Turn::answers(json!(null)),
         Turn::answers(json!(null)),
     ];
@@ -398,7 +403,7 @@ async fn a_dispute_is_for_the_user_who_can_have_it_fixed() {
         finds_one(),
         rejects(WHY),
         says("still_there"),
-        Turn::builds("+yen"),
+        Turn::fixes("+yen"),
         says("gone"),
     ];
     let (stage, id) = office(turns).await;
@@ -416,7 +421,7 @@ async fn a_dispute_is_for_the_user_who_can_have_it_fixed() {
     });
     assert_eq!(fixes.next_back(), Some(&vec![point]));
     let earlier = &jobs(&stage)[6].data["earlier"][0];
-    assert_eq!(earlier["state"], "open");
+    assert_eq!(earlier["state"], "the writer says that it is fixed");
     assert_eq!(earlier["user"], "wants it to be fixed");
     assert_eq!(earlier.get("reason"), None);
 }
@@ -622,7 +627,7 @@ async fn what_the_user_forbids_while_the_story_is_read_never_starts() {
 /// The same for a word about a finding.
 #[tokio::test(start_paused = true)]
 async fn a_reviewer_hears_what_the_user_has_decided_while_the_story_was_read() {
-    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("still_there")]).await;
+    let (stage, id) = office([finds_one(), Turn::fixes("+yen"), says("still_there")]).await;
     stage.until_step(id, Step::Fix).await;
     let point = point(&stage, id);
     let team = stage.team.as_ref().expect("a team");
@@ -690,7 +695,7 @@ async fn a_review_that_was_cut_off_begins_anew() {
 /// The reviewer isn't the one who has to follow the new story.
 #[tokio::test(start_paused = true)]
 async fn the_writer_hears_of_a_change_that_the_reviewer_has_read() {
-    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("gone")]).await;
+    let (stage, id) = office([finds_one(), Turn::fixes("+yen"), says("gone")]).await;
     stage.until_step(id, Step::Review).await;
     stage.world.truth().plan.message = Some("PAY-1 Pay by card or yen".into());
     let team = stage.team.as_ref().expect("a team");
@@ -699,26 +704,6 @@ async fn the_writer_hears_of_a_change_that_the_reviewer_has_read() {
     let fix = &jobs(&stage)[3];
     assert_eq!(fix.data["story"]["title"], "Pay by card or yen");
     assert!(fix.instructions.contains("The story has changed"));
-}
-
-/// The words of such comments aren't read from GitHub yet.
-#[tokio::test(start_paused = true)]
-async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
-    let (stage, id) = office([finds_nothing()]).await;
-    stage.until_phase(id, Phase::Clean).await;
-    let mut saved = stage.saved(id);
-    saved.work.rejected = vec![Rejection {
-        point: Open::Remark(RemarkId("r1".into())),
-        reason: WHY.into(),
-    }];
-    let record = last_review(&stage, id);
-    let words = stage.words();
-
-    let job = words.job(&saved, &record).await;
-
-    let why = "This version of cruisectl can't do that yet".into();
-    let failure = Failure { why, again: false };
-    assert_eq!(job.err(), Some(failure.into()));
 }
 
 /// Or it would take what is missing for something that never was.

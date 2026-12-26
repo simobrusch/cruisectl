@@ -6,6 +6,7 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Number, Value, json};
 
+use super::is_small;
 use crate::domain::Sha;
 use crate::domain::review::{AiFinding, Decision, FindingState, Reply, Said};
 use crate::domain::work::{Answer, Open, Rejection, Settled};
@@ -184,7 +185,7 @@ pub fn settle_findings(
     fix: Option<&Sha>,
 ) -> Vec<AiFinding> {
     let state = |finding: &AiFinding| {
-        if !finding.starts_round() {
+        if !finding.starts_round() && !is_small(finding) {
             return None;
         }
         let is_it = |point: &Open| matches!(point, Open::Finding(id) if *id == finding.id);

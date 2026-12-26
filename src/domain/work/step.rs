@@ -120,6 +120,17 @@ pub enum Yield {
     Files {
         tree: Tree,
         answers: Vec<Answer>,
+        /// The points that it was not told about after all, for example since they were
+        /// settled meanwhile. They stay open, and nobody expects a change for them.
+        #[serde(default)]
+        not_told: Vec<Open>,
+    },
+    /// No agent began, since these points are all that is left, and they are about the title
+    /// or the description of the pull request. No change of the files helps there.
+    OnlyWords {
+        /// The files that the folder has.
+        tree: Tree,
+        points: Vec<Open>,
     },
     Tested {
         /// The files as the tests have left them.
@@ -198,6 +209,16 @@ impl Default for Spent {
 }
 
 impl Spent {
+    /// Of a step of an agent in which none began. No agent that did has exactly this: it
+    /// takes time.
+    pub const NO_AGENT: Self = Self {
+        seconds: 0,
+        turns: None,
+        tokens: None,
+        micro_dollars: Some(0),
+        is_price_complete: true,
+    };
+
     /// Both together. If one is unknown, the known one counts, so the sum may
     /// be too low.
     #[must_use]

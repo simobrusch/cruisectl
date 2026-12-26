@@ -86,7 +86,7 @@ pub fn run_engine(
     clear_leftovers();
     let ports = ports(&hidden);
     let result = run_holding(lock, BLOCKING_LIMIT, async |lock| {
-        serve(paths, lock, ports, demo).await
+        serve(paths, lock, (ports, hidden), demo).await
     });
     match &result {
         Ok(()) => tracing::info!("engine stopped"),
@@ -121,7 +121,12 @@ fn run_holding(
     result
 }
 
-async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(), EngineError> {
+async fn serve(
+    paths: &Paths,
+    lock: &Lock,
+    (ports, hidden): (Ports, Hidden),
+    demo: bool,
+) -> Result<(), EngineError> {
     let end_signal = end_signal().map_err(EngineError::Runtime)?;
     if demo {
         delete_database(&paths.database)?;
@@ -144,7 +149,7 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     let server = Server::new(engine.clone());
     let mut socket = Socket::open(paths, lock).map_err(file_error(&paths.runtime_dir))?;
     if !demo {
-        engine.set_host(WorkHost::of_computer(&engine, paths));
+        engine.set_host(WorkHost::of_computer(&engine, paths, hidden));
         let engine = engine.clone();
         // It ends with the works when the server closes.
         tokio::spawn(async move { engine.run_works().await });

@@ -35,6 +35,7 @@ fn answered(work: &Work, points: &[Open], reason: &str) -> Work {
     let files = Yield::Files {
         tree: last_files(work),
         answers: points.iter().map(answer).collect(),
+        not_told: Vec::new(),
     };
     send(work, &ends(work, StepEnd::Done(files))).work
 }
@@ -101,6 +102,7 @@ fn a_claim_that_all_is_fixed_changes_nothing() {
     let files = Yield::Files {
         tree: last_files(&work),
         answers: points().map(fixed).to_vec(),
+        not_told: Vec::new(),
     };
     let stopped = send(&work, &ends(&work, StepEnd::Done(files))).work;
     assert!(matches!(need(&stopped), Need::NoProgress { .. }));
@@ -116,6 +118,183 @@ fn a_wish_beside_rejected_comments_stays_open() {
     };
     let work = until(told(&work, comments(&work)).work, Step::Fix);
     assert_eq!(answered(&work, &points(), REASON).open, [wished]);
+}
+
+/// The fix leaves these files. It has told the agent all but these points.
+fn left_out(work: &Work, tree: Tree, points: &[Open]) -> Work {
+    let files = Yield::Files {
+        tree,
+        answers: Vec::new(),
+        not_told: points.to_vec(),
+    };
+    send(work, &ends(work, StepEnd::Done(files))).work
+}
+
+/// The check has passed meanwhile, for example.
+#[test]
+fn an_agent_that_was_told_nothing_did_not_stand_still() {
+    let work = commented();
+    let work = left_out(&work, last_files(&work), &points());
+    assert_eq!((work.phase, &work.hold), (Phase::Doing(Step::Test), &None));
+    assert_eq!(work.open, points());
+
+    // GitHub knows how it stands now.
+    let work = commits_nothing(work);
+    assert_eq!((work.phase, &work.hold), (Phase::Checking, &None));
+    let clean = told(&work, facts(&work)).work;
+    assert_eq!(clean.phase, Phase::Doing(Step::Describe));
+}
+
+/// Nothing in the folder can settle such a point.
+#[test]
+fn a_question_about_the_description_keeps_the_orders() {
+    let work = commented();
+    let wished = order(1, "Use the old form");
+    let words = points()[1].clone();
+    let work = Work {
+        open: vec![points()[0].clone(), wished.clone()],
+        ..work
+    };
+    let result = Yield::OnlyWords {
+        tree: last_files(&work),
+        points: vec![words.clone()],
+    };
+    let asked = send(&work, &ends(&work, StepEnd::Done(result))).work;
+    assert_eq!(asked.phase, Phase::Checking);
+    assert_eq!(asked.open, [wished, words]);
+}
+
+/// Whoever answers has read it, so what comes up next gets all rounds again.
+#[test]
+fn an_answer_about_the_description_begins_new_rounds() {
+    let work = Work {
+        round: ROUNDS,
+        ..commented()
+    };
+    let words = points()[1].clone();
+    let result = Yield::OnlyWords {
+        tree: last_files(&work),
+        points: vec![words.clone()],
+    };
+    let asked = send(&work, &ends(&work, StepEnd::Done(result))).work;
+    let decided = |is_wanted| {
+        let point = words.clone();
+        wish(&asked, Wish::Decide { point, is_wanted }).work
+    };
+
+    let corrected = wish(&asked, Wish::Go).work;
+    assert_eq!((corrected.round, corrected.reviewed), (0, None));
+    let left = decided(false);
+    assert_eq!((left.round, &left.hold), (0, &None));
+    assert_eq!(left.reviewed, asked.reviewed);
+    // No agent can do that, so it is still a question.
+    assert_eq!(decided(true), asked);
+}
+
+/// A new review of the same commit would find the same.
+#[test]
+fn after_another_question_about_a_fix_the_fix_goes_on() {
+    let work = commented();
+    let failed = StepEnd::Failed {
+        why: "The program is missing".into(),
+        again: false,
+    };
+    let asked = send(&work, &ends(&work, failed)).work;
+    let work = until(wish(&asked, Wish::Go).work, Step::Fix);
+    assert_eq!(work.reviewed, asked.reviewed);
+    assert_eq!(work.counts.reviews, 0);
+}
+
+/// The agent may have thrown away what came after them.
+#[test]
+fn older_files_are_a_question_also_if_the_agent_was_told_nothing() {
+    let work = commented();
+    let (now, older) = (last_files(&work), Tree("older".into()));
+    let trees = vec![now.clone(), older.clone(), Tree("newer".into())];
+    let files = Files {
+        trees,
+        ..work.files.clone()
+    };
+    let work = Work { files, ..work };
+    let asked = left_out(&work, older, &points());
+    let (sign, open) = (Standstill::OldTree, Vec::new());
+    assert_eq!(need(&asked), &Need::NoProgress { sign, open });
+
+    // Nobody remembers all files that were there.
+    let files = Files {
+        has_gap: true,
+        ..work.files.clone()
+    };
+    let forgotten = Work {
+        files,
+        ..work.clone()
+    };
+    let asked = left_out(&forgotten, Tree("other".into()), &points());
+    let (sign, open) = (Standstill::MaybeOldTree, Vec::new());
+    assert_eq!(need(&asked), &Need::NoProgress { sign, open });
+
+    // Those of the newest commit are the ones that GitHub has.
+    let back = left_out(&work, now, &points());
+    assert_eq!((back.phase, back.hold), (Phase::Doing(Step::Test), None));
+}
+
+#[test]
+fn points_that_an_agent_was_never_told_about_do_not_end_forever() {
+    let mut work = checking(queued());
+    for _ in 0..10 {
+        work = told(&work, comments(&work)).work;
+        if work.hold.is_some() {
+            break;
+        }
+        let fix = until(work, Step::Fix);
+        work = commits_nothing(left_out(&fix, last_files(&fix), &points()));
+    }
+    assert_eq!(need(&work), &Need::RoundsUsed(points().to_vec()));
+}
+
+#[test]
+fn what_an_agent_was_not_told_stays_open_beside_a_fix() {
+    let [told, other] = points();
+    let work = left_out(
+        &commented(),
+        Tree("fixed".into()),
+        std::slice::from_ref(&other),
+    );
+    assert_eq!((work.hold, work.open), (None, vec![other]));
+
+    let work = commented();
+    let still = left_out(&work, last_files(&work), &points()[1..]);
+    let sign = Standstill::NothingChanged;
+    let open = vec![told];
+    assert_eq!(need(&still), &Need::NoProgress { sign, open });
+}
+
+/// Otherwise its old reason would be shown and judged although nobody says it any more.
+#[test]
+fn a_comment_that_is_fixed_after_all_is_not_rejected_any_more() {
+    let [comment, finding] = points();
+    let work = commented();
+    let old = |point: &Open| Rejection {
+        point: point.clone(),
+        reason: REASON.into(),
+    };
+    let other = Open::Remark(remark("other").id);
+    let rejected = vec![old(&comment), old(&finding), old(&other)];
+    let work = Work { rejected, ..work };
+    let fixed = |point: Open| Answer {
+        point,
+        how: Settled::Fixed,
+    };
+    let files = Yield::Files {
+        tree: Tree("fixed".into()),
+        answers: vec![fixed(comment), fixed(other.clone())],
+        not_told: Vec::new(),
+    };
+
+    let work = send(&work, &ends(&work, StepEnd::Done(files))).work;
+
+    let left: Vec<Open> = work.rejected.into_iter().map(|old| old.point).collect();
+    assert_eq!(left, [finding, other], "it wasn't told about the last one");
 }
 
 /// A late weakened check that the agent has to undo, after a round.

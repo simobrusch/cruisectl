@@ -128,6 +128,17 @@ impl Turn<'_> {
                     Next::rest(Work { hold, ..work })
                 }
             }
+            (Some(_), _) if !is_wanted && work.asks_for_words() => {
+                let left = work.open.iter().filter(|other| *other != point);
+                let open: Vec<Open> = left.cloned().collect();
+                let is_settled = open.is_empty();
+                let work = Work { open, ..work };
+                if is_settled {
+                    self.look_anew(new_rounds(start_afresh(work)))
+                } else {
+                    Next::rest(work)
+                }
+            }
             (None, Phase::Checking | Phase::Clean) => {
                 let described = None;
                 self.look_anew(Work { described, ..work })
@@ -182,9 +193,23 @@ impl Turn<'_> {
                 let round = u8::from(record.step == Step::Fix);
                 Self::look(Work { round, ..work }, record)
             }
-            _ if work.pushed.is_some() => self.start_round(work),
+            _ if work.pushed.is_some() => self.carry_out_orders(work),
             _ => self.repair(work),
         }
+    }
+
+    /// A round for what the user wants. A conflict that GitHub sees has to be in the folder
+    /// first, or no agent can solve it.
+    pub(super) fn carry_out_orders(self, work: Work) -> Next {
+        let is_unmerged = |open: &Open| matches!(open, Open::Conflict(files) if files.is_empty());
+        if !work.open.iter().any(is_unmerged) {
+            return self.start_round(work);
+        }
+        let counts = Counts {
+            merges: work.counts.merges.saturating_add(1),
+            ..work.counts
+        };
+        self.go_to(Work { counts, ..work }, Step::MergeMain)
     }
 
     fn go_on(self, work: Work) -> Next {
@@ -199,6 +224,12 @@ impl Turn<'_> {
             Hold::AskPush if needs_a_word(&work) => self.ask_to_finish(work),
             Hold::AskPush => self.go_at_once(start_afresh(work), Step::Push),
             Hold::Paused => self.resume(Work { hold: None, ..work }),
+            // The commit is the same, so only another review can tell whether the words are
+            // right now.
+            Hold::Needs(_) if work.asks_for_words() => self.check(Work {
+                reviewed: None,
+                ..new_rounds(start_afresh(work))
+            }),
             Hold::Needs(need) => self.answer(start_afresh(work), &need),
         }
     }
@@ -259,6 +290,24 @@ impl Turn<'_> {
             }
             _ => self.proceed(work),
         }
+    }
+}
+
+impl Work {
+    /// Whether it asks the user to correct the title or the description. Any other question
+    /// about a fix comes while the work is still in that step.
+    fn asks_for_words(&self) -> bool {
+        let is_about_fix = |need: &Need| {
+            matches!(
+                need,
+                Need::StepFailed {
+                    step: Step::Fix,
+                    ..
+                }
+            )
+        };
+        matches!(&self.hold, Some(Hold::Needs(need)) if is_about_fix(need))
+            && self.phase == Phase::Checking
     }
 }
 

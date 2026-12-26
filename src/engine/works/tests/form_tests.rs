@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use crate::agent::opencode_answer;
 use crate::domain::Sha;
 use crate::domain::review::{Asked, read_review, shape as review_shape};
+use crate::domain::work::{FindingId, Open, read_answers};
 use crate::engine::works::outside::Reading;
-use crate::engine::works::{build, plan};
+use crate::engine::works::{build, fix, plan};
 
 fn find(answer: &Value, shape: &Value) -> Option<Value> {
     opencode_answer(&format!("Done.\n```json\n{answer:#}\n```"), shape)
@@ -51,6 +52,36 @@ fn what_opencode_says_after_building_is_read() {
         json!({}),
         json!({"cannot": 1}),
         json!({"cannot": null, "steps": []}),
+    ] {
+        assert_eq!(find(&bad, &shape), None, "{bad}");
+    }
+}
+
+#[test]
+fn what_opencode_says_after_a_fix_is_read() {
+    let shape = fix::shape();
+    let answer = |number: Value, how: &str, reason: Value| {
+        let one = json!({ "number": number, "how": how, "reason": reason });
+        json!({ "answers": [one], "cannot": null })
+    };
+    let asked = [Open::Finding(FindingId("f".into()))];
+    let settled = |answer: &Value| read_answers(answer, &asked, &[]).map(|_| ());
+    let fixed = answer(json!(1), "fixed", Value::Null);
+    let rejected = answer(json!(1), "rejected", json!("Nobody pays in yen."));
+    let nothing = json!({ "answers": [], "cannot": null });
+    let stuck = json!({ "answers": [], "cannot": "Which yen?" });
+    for answer in [&fixed, &rejected, &nothing, &stuck] {
+        assert_eq!(find(answer, &shape).as_ref(), Some(answer));
+        assert_eq!(settled(answer), Ok(()));
+    }
+
+    for bad in [
+        json!({ "cannot": null }),
+        json!({ "answers": [] }),
+        json!({ "answers": {}, "cannot": null }),
+        answer(json!("1"), "fixed", Value::Null),
+        answer(json!(1), "ignored", Value::Null),
+        json!({ "answers": [{ "number": 1, "how": "fixed" }], "cannot": null }),
     ] {
         assert_eq!(find(&bad, &shape), None, "{bad}");
     }

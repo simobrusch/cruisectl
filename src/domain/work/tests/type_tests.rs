@@ -41,6 +41,11 @@ fn ends_of_steps_are_kept() {
                 point: Open::Finding(FindingId("f".into())),
                 how: Settled::Rejected("It is meant so".into()),
             }],
+            not_told: vec![Open::Conflict(Vec::new())],
+        },
+        Yield::OnlyWords {
+            tree: tree(),
+            points: vec![Open::Finding(FindingId("f".into()))],
         },
         Yield::Tested {
             tree: tree(),

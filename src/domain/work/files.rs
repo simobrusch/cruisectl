@@ -108,7 +108,7 @@ impl Files {
     }
 
     /// Whether the newest files that are known are only in the folder.
-    pub(super) fn is_uncommitted(&self) -> bool {
+    pub fn is_uncommitted(&self) -> bool {
         !self.trees.is_empty() && self.trees.last() != self.committed.as_ref()
     }
 
@@ -300,7 +300,7 @@ pub(super) fn with_all_open(work: Work) -> Work {
 pub(super) fn see_result(work: Work, result: &Yield) -> (Work, Seen) {
     let files = work.files.clone();
     let files = match result {
-        Yield::Files { tree, .. } => {
+        Yield::Files { tree, .. } | Yield::OnlyWords { tree, .. } => {
             let seen = match compare(&work, tree) {
                 // The user has answered for the files that the agent began with.
                 Seen::MaybeOld if files.has_answer() => Seen::New,

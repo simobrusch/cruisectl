@@ -1,7 +1,7 @@
 //! The steps that others can see on GitHub: what is sent, and what the answer
 //! means.
 
-use super::outside::Failure;
+use super::outside::{Failure, NoJob};
 use super::shelf::Hub;
 use crate::clean::clean;
 use crate::domain::Made;
@@ -113,6 +113,19 @@ pub(super) fn no_look(error: &PortError) -> Found {
     };
     let why = reason(error);
     Found::Failed { why, again }
+}
+
+/// Why an agent can't be told what it needs from GitHub.
+pub(super) fn no_job(error: &PortError) -> NoJob {
+    let failed = |again| {
+        let why = reason(error);
+        NoJob::Failed(Failure { why, again })
+    };
+    match (error, no_look(error)) {
+        (PortError::Refused(_), _) => failed(true),
+        (_, Found::Failed { again: false, .. }) => failed(false),
+        _ => NoJob::Unreachable,
+    }
 }
 
 /// As a part of a longer text, and safe to show.
@@ -237,6 +250,30 @@ mod tests {
             PortError::NoAnswer(text()),
         ] {
             assert_eq!(no_look(&error), Found::Unclear, "{error:?}");
+        }
+    }
+
+    /// GitHub also refuses if it is in trouble, so the user isn't asked at the first one.
+    #[test]
+    fn an_agent_waits_for_github_or_the_step_is_tried_again() {
+        let text = || "It says no.".to_string();
+        let login = PortError::Login {
+            problem: LoginProblem::Rejected,
+            text: text(),
+        };
+        for (error, expected) in [
+            (PortError::Refused(text()), Some(true)),
+            (login, Some(false)),
+            (PortError::Offline, None),
+            (PortError::NoAnswer(text()), None),
+            (PortError::NotSent(text()), None),
+        ] {
+            let again = match no_job(&error) {
+                NoJob::Failed(failure) => Some(failure.again),
+                NoJob::Unreachable => None,
+                _ => panic!("{error:?}"),
+            };
+            assert_eq!(again, expected, "{error:?}");
         }
     }
 

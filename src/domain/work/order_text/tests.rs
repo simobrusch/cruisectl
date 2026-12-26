@@ -30,6 +30,7 @@ struct Case {
     are_logs_read: bool,
     talk: Option<Talk>,
     review: Option<ReviewAnswer>,
+    wanted: Vec<RemarkId>,
     criteria: Vec<String>,
 }
 
@@ -41,6 +42,7 @@ impl Case {
             are_logs_read: true,
             talk: Some(talk(vec![thread(vec![remark("r", "Rounds down.")])])),
             review: Some(review(vec![finding("f", "Logs the card number.")])),
+            wanted: Vec::new(),
             criteria: vec!["Visa works".into(), "Amex is refused".into()],
         }
     }
@@ -91,6 +93,7 @@ impl Case {
             logs: &logs,
             talk: self.talk.as_ref(),
             review: self.review.as_ref(),
+            wanted: &self.wanted,
             criteria: &self.criteria,
             hide: &|text| text.replace(TOKEN, "***"),
         };
@@ -419,6 +422,7 @@ fn with_everywhere(text: &str) -> Case {
         are_logs_read: true,
         talk: Some(talk(vec![thread])),
         review: Some(review(vec![finding])),
+        wanted: Vec::new(),
         criteria: vec![text.into()],
     }
 }

@@ -2,11 +2,11 @@
 
 use serde_json::{Value, json};
 
-use super::{NotTold, PointFacts, Texts, needs_code};
+use super::{NotTold, PointFacts, Texts, is_small, needs_code};
 use crate::domain::RemarkId;
 use crate::domain::proof::CriterionId;
-use crate::domain::review::{AiFinding, Decision, Found};
-use crate::domain::work::FindingId;
+use crate::domain::review::{AiFinding, Decision, Found, ReviewAnswer};
+use crate::domain::work::{FindingId, Open};
 
 /// In characters. A longer one is hardly about one thing.
 const LONGEST: usize = 4_000;
@@ -19,6 +19,8 @@ pub(super) enum Rank {
     /// Of our own reviewer, which knows the story.
     Finding,
     Remark,
+    /// A finding for which nobody would start an agent.
+    Small,
 }
 
 pub(super) struct Comment {
@@ -28,6 +30,15 @@ pub(super) struct Comment {
 }
 
 impl Comment {
+    fn new(rank: Rank, mut data: Value) -> Self {
+        match rank {
+            Rank::Wanted => data["user_wants"] = true.into(),
+            Rank::Small => data["small"] = true.into(),
+            Rank::Finding | Rank::Remark => {}
+        }
+        Self { rank, data }
+    }
+
     /// In bytes, about as it is sent.
     pub fn size(&self) -> usize {
         self.data.to_string().len()
@@ -55,16 +66,42 @@ pub(super) fn finding(
     if !needs_code(finding) {
         return Err(NotTold::Description);
     }
-    let is_wanted = finding.decision == Some(Decision::Wants);
+    let rank = if finding.decision == Some(Decision::Wants) {
+        Rank::Wanted
+    } else {
+        Rank::Finding
+    };
+    let data = of_finding(finding, review, known, texts);
+    Ok(Comment::new(rank, data))
+}
+
+/// The small findings of the newest review that a change of the files can settle.
+pub(super) fn small(known: &PointFacts, texts: &Texts) -> Vec<(Open, Comment)> {
+    let review = known.review.filter(|review| review.commit == *known.head);
+    let Some(review) = review else {
+        return Vec::new();
+    };
+    let small = (review.findings.iter()).filter(|one| is_small(one) && needs_code(one));
+    let told = small.map(|one| {
+        let data = of_finding(one, review, known, texts);
+        let comment = Comment::new(Rank::Small, data);
+        (Open::Finding(one.id.clone()), comment)
+    });
+    told.collect()
+}
+
+fn of_finding(
+    finding: &AiFinding,
+    review: &ReviewAnswer,
+    known: &PointFacts,
+    texts: &Texts,
+) -> Value {
     let mut data = json!({ "text": texts.line(finding.words.as_str()) });
     if let Some(more) = &finding.more {
         data["added"] = texts.line(more.as_str()).into();
     }
     if let Some(criterion) = criterion(finding, known.criteria) {
         data["criterion"] = texts.start_of_line(criterion, LONGEST).into();
-    }
-    if is_wanted {
-        data["user_wants"] = true.into();
     }
     if let Some(place) = &finding.place {
         add_place(&mut data, &place.path, place.line, texts);
@@ -84,12 +121,7 @@ pub(super) fn finding(
             data["note"] = notes.join(". ").into();
         }
     }
-    let rank = if is_wanted {
-        Rank::Wanted
-    } else {
-        Rank::Finding
-    };
-    Ok(Comment { rank, data })
+    data
 }
 
 /// The words of the criterion that isn't met because of it.
@@ -124,8 +156,12 @@ pub(super) fn remark(id: &RemarkId, known: &PointFacts, texts: &Texts) -> Result
             data["note"] = OLD_PLACE.into();
         }
     }
-    let rank = Rank::Remark;
-    Ok(Comment { rank, data })
+    let rank = if known.wanted.contains(id) {
+        Rank::Wanted
+    } else {
+        Rank::Remark
+    };
+    Ok(Comment::new(rank, data))
 }
 
 fn add_place(data: &mut Value, path: &str, line: Option<u32>, texts: &Texts) {

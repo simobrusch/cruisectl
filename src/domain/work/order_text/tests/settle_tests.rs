@@ -42,6 +42,17 @@ fn a_fix_is_a_claim_about_its_commit() {
     assert!(after.starts_round());
 }
 
+/// It went along with others.
+#[test]
+fn a_small_finding_can_be_fixed_too() {
+    let before = AiFinding {
+        weight: Weight::Low,
+        ..finding("f", "Name it better.")
+    };
+    let after = after(&before, &says("f", Settled::Fixed), Some(&next_commit()));
+    assert_eq!(after.state, FindingState::Fixed(next_commit()));
+}
+
 #[test]
 fn fixed_without_a_change_is_not_fixed() {
     let before = finding("f", "Leaks.");
