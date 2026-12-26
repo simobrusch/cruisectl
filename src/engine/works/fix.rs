@@ -31,7 +31,7 @@ pub struct Given {
 }
 
 pub(super) struct Order {
-    pub order: FixOrder,
+    pub text: FixOrder,
     pub given: Given,
     /// It is only about files that a try before has left half done.
     pub is_left_over: bool,
@@ -98,7 +98,7 @@ impl Words {
             not_told,
         };
         Ok(Order {
-            order,
+            text: order,
             given,
             is_left_over: !has_task,
         })
@@ -155,10 +155,10 @@ pub(super) fn task(order: &Order, undo: &Undo) -> String {
     let undo = undo.words();
     let task = if order.is_left_over {
         format!("{LEFT_OVER}\n\n{NO_ANSWERS}")
-    } else if order.order.task.is_empty() {
+    } else if order.text.task.is_empty() {
         format!("{TASK}\n\n{NO_ANSWERS}")
     } else {
-        order.order.task.clone()
+        order.text.task.clone()
     };
     format!("{task}\n\n{RULES}\n\n{CANNOT}{undo}")
 }

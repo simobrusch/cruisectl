@@ -381,7 +381,7 @@ impl Script for Words {
             _ if step == Step::Plan => (plan::task(), plan::shape()),
             None => (build::task(&wanted.undo), build::shape()),
             Some(fix) => {
-                briefing.add_order(&fix.order);
+                briefing.add_order(&fix.text);
                 (fix::task(fix, &wanted.undo), fix::shape())
             }
         };
