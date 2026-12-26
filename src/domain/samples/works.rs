@@ -17,6 +17,7 @@ const _: fn(WorkRequest, UserWish) = |request, wish| {
         | UserWish::TakeOver
         | UserWish::HandBack
         | UserWish::Accept { .. }
+        | UserWish::Decide { .. }
         | UserWish::Undo
         | UserWish::SendBack(_)
         | UserWish::Drop => {}
@@ -107,6 +108,7 @@ pub fn holds() -> Vec<Hold> {
         Need::RerunsUsed { run: 5 },
         Need::MergesUsed,
         Need::ReviewsUsed,
+        Need::Disputed(points()),
         Need::NotFinished {
             left,
             points: points(),
@@ -119,6 +121,7 @@ pub fn holds() -> Vec<Hold> {
         Need::NotCleanWithTeam(points()),
         Need::WaitedTooLong(Why::AiReview),
         Need::NotReadable(vec!["phase".into()]),
+        Need::ReviewerLogin("opencode auth login".into()),
     ];
     let others = [
         Hold::Paused,
@@ -225,6 +228,14 @@ pub fn work_requests() -> Vec<WorkRequest> {
         UserWish::Accept {
             checks: vec![WeakId("w1".into())],
             reason: "It was a bad test".into(),
+        },
+        UserWish::Decide {
+            point: Open::Finding(FindingId("f1".into())),
+            leave: Some("Nobody pays in yen".into()),
+        },
+        UserWish::Decide {
+            point: Open::Remark(RemarkId("r1".into())),
+            leave: None,
         },
         UserWish::Undo,
         UserWish::SendBack("Also for Visa".into()),

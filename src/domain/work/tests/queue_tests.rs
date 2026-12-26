@@ -128,6 +128,25 @@ fn limited(work: &Work) -> Work {
     send(work, &ends(work, StepEnd::UsageLimit { until })).work
 }
 
+/// Nobody knows how long that lasts, and no other work needs GitHub for its next steps.
+#[test]
+fn a_review_that_waits_for_github_holds_up_no_other_work() {
+    let work = until(queued(), Step::Review);
+    let away = send(&work, &ends(&work, StepEnd::Unreachable)).work;
+    let limits = LoopLimits {
+        agents: 1,
+        ..LoopLimits::default()
+    };
+    let starts = |first: &Work| {
+        let works = [named(1, first.clone()), named(2, queued())];
+        may_start(&works, &[], &limits, |_, _| "a")
+    };
+    assert_eq!(starts(&work), []);
+    assert_eq!(starts(&away), [id(2)]);
+    let due = send_at(&away, &Event::Time, minutes(5)).work;
+    assert_eq!(starts(&due), [id(1)], "it comes before new ones");
+}
+
 #[test]
 fn no_new_work_starts_with_a_program_that_reached_its_limit() {
     let writer = named(1, limited(&until(queued(), Step::Build)));

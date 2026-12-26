@@ -1,7 +1,9 @@
 //! What the user wants from works that are there.
 
+use jiff::SignedDuration;
+
 use super::*;
-use crate::domain::work::{Change, Need};
+use crate::domain::work::{Change, FindingId, Need, Open};
 use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
@@ -65,6 +67,31 @@ async fn an_answer_counts_only_for_the_question_that_the_user_saw() {
     // Nobody has to read anything to end a work.
     let drop = office.tell_about(id, before, UserWish::Drop).await;
     assert_eq!(drop, done(""));
+}
+
+/// The reviewer can have said something else about the same point by then.
+#[tokio::test(start_paused = true)]
+async fn a_decision_about_a_finding_counts_only_for_what_the_user_saw() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+    let now = office.works()[0].since;
+    let before = now - SignedDuration::from_secs(1);
+    let point = Open::Finding(FindingId("gone".into()));
+    for leave in [None, Some("It is fine.".to_string())] {
+        let wish = UserWish::Decide {
+            point: point.clone(),
+            leave,
+        };
+
+        let old = office.tell_about(id, before, wish.clone()).await;
+        let new = office.tell_about(id, now, wish).await;
+
+        let text =
+            "This work has moved on since you looked, so nothing was changed. Look at it again.";
+        assert_eq!(old, failed(text));
+        assert_ne!(new, failed(text));
+    }
 }
 
 /// Only the engine can see which files there are.

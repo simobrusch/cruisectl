@@ -4,10 +4,12 @@ use jiff::Timestamp;
 
 use super::Host;
 use super::live::is_taken;
+use super::reviewer::reviewer_of;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
 use crate::domain::Story;
+use crate::domain::review::{Decision, Said};
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
 use crate::engine::text::missing;
@@ -63,6 +65,9 @@ impl Engine {
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
         let model = model_of(&config, repo, &agent)?;
+        // It comes only after the push, which is too late to hear that it can't work.
+        let reviewer = reviewer_of(&config, repo, &agent)?;
+        model_of(&config, repo, &reviewer)?;
         let story = self.story_for(&order)?;
         let name = repo.github.clone().unwrap_or(order.repo);
         let live = host.live.as_ref();
@@ -138,6 +143,13 @@ impl Host {
                 }
                 return self.works.accept(work, checks, reason).await;
             }
+            UserWish::Decide { point, leave } => {
+                let decision = match leave {
+                    None => Decision::Wants,
+                    Some(reason) => Decision::Rejects(Said::of(&reason).ok_or(NO_REASON)?),
+                };
+                return self.works.decide(work, point, decision).await;
+            }
             UserWish::Undo => Wish::Undo,
             UserWish::SendBack(text) => Wish::SendBack(text),
             UserWish::Drop => Wish::Drop,
@@ -160,7 +172,7 @@ fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
     agents.iter().any(|entry| entry.name == agent)
 }
 
-fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
+pub(super) fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
     let is_it = |repo: &&RepoConfig| {
         let github = repo.github.as_ref();
         github.is_some_and(|github| github.eq_ignore_ascii_case(name))

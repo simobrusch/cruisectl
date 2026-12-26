@@ -59,7 +59,8 @@ pub(super) struct Start<'a> {
     pub variables: &'a [(OsString, OsString)],
 }
 
-/// Runs a program and waits until all of it is gone.
+/// Runs a program, ends what it leaves behind, and waits until that is gone. If
+/// it takes long, the guard of its group does the rest.
 pub(super) async fn start(
     what: Start<'_>,
     launch: &Launch,
@@ -158,9 +159,9 @@ async fn run_in(
 
 /// Hands over the input and reads everything until the program has ended.
 async fn talk(group: &mut Group, input: &str) -> Result<Output, Fault> {
-    let stdin = group.child.stdin().take();
-    let (stdout, stderr) = (group.child.stdout().take(), group.child.stderr().take());
+    let (stdin, stdout, stderr) = group.streams();
     let (mut text, mut errors) = (Vec::new(), Vec::new());
+    // The exit code, once it has ended.
     let mut status = None;
     {
         let mut said = pin!(read(stdout, &mut text));
@@ -180,7 +181,7 @@ async fn talk(group: &mut Group, input: &str) -> Result<Output, Fault> {
                     has_complained = true;
                 }
                 never = &mut fed => match never {},
-                result = group.child.wait(), if status.is_none() => {
+                result = group.exited(), if status.is_none() => {
                     status = Some(result?);
                     // Its children may hold the streams open.
                     group.kill().await;
@@ -192,8 +193,8 @@ async fn talk(group: &mut Group, input: &str) -> Result<Output, Fault> {
         }
     }
     Ok(Output {
-        is_success: status.is_none_or(|status| status.success()),
-        code: status.and_then(|status| status.code()),
+        is_success: status.is_none_or(|code| code == Some(0)),
+        code: status.flatten(),
         text: String::from_utf8_lossy(&text).into_owned(),
         errors: String::from_utf8_lossy(&errors).into_owned(),
     })

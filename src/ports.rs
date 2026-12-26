@@ -26,7 +26,7 @@ mod sprints;
 pub use error::{LoginProblem, PortError, no_connection};
 pub use github::{
     Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart,
-    RunId, Sent, other_login,
+    PrTexts, RunId, Sent, other_login,
 };
 pub use hands::{FewHands, LoopDeed, LoopHands};
 use not_connected::NotConnected;
