@@ -523,7 +523,7 @@ fn a_work_that_never_began_has_nothing_that_stays() {
     let mut ui = open_work(s, page);
     ui.keys("x");
     let text = question(&ui);
-    let never = "It never began, so there is no branch and no work folder of it.";
+    let never = "It never began, so it has made no branch and no work folder.";
     assert!(text.contains(never), "{text}");
     for part in ["stay", "The branch is"] {
         assert!(!text.contains(part), "{part}\n{text}");

@@ -403,7 +403,7 @@ fn what_is_forgotten(work: &WorkView, story: &str, place: &Place<'_>) -> Vec<Str
     } else {
         lines.extend([
             "cruisectl takes it off its lists.".into(),
-            "It never began, so there is no branch and no work folder of it.".into(),
+            "It never began, so it has made no branch and no work folder.".into(),
         ]);
     }
     if let Some(left) = &work.left {
