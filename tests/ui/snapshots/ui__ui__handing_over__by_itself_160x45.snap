@@ -1,0 +1,48 @@
+---
+source: tests/ui/handing_over.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ┌ Start an agent for PAY-155 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │  Repo     ← shop/billing-api (1 of 2) →                                                                                                                    │
+ │  Agent    Claude Code                                                                                                                                      │
+ │ ▌Works    ← by itself, and asks you when it needs you →                                                                                                    │
+ │  Story    ← goes from To Do to In Progress →                                                                                                               │
+ │  Branch   feat/PAY-155-cache-customer-lookup                                                                                                               │
+ │                                                                                                                                                            │
+ │  It plans, builds, tests and commits the story, one step after the other. It asks you before it goes on after 4 hours or $20 of work, as your settings say │
+ │  under [loop]. If others are at work, it waits for its turn. :queue shows how far it is.                                                                   │
+ │  On GitHub, it acts as Alex.                                                                                                                               │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │ Ctrl+s Start   Tab Next   → Change   Esc Cancel                                                                                                            │
+ └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

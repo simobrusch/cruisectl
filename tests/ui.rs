@@ -43,6 +43,7 @@ mod ui {
     mod failing_care;
     mod first_tab;
     mod frame;
+    mod handing_over;
     mod held_keys;
     mod help;
     mod kanban;

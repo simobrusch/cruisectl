@@ -107,7 +107,7 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 
 cruisectl can't hand a story to an agent that works by itself yet. You can already [work with one in a terminal](guide.md#an-agent-for-a-story). This section and the next one tell how it will work, and the settings are read already.
 
-Nothing begins by itself: an agent works on a story only after you hand it over. These are the limits, with the values that count if you set none:
+Nothing begins by itself: an agent works on a story only after you hand it over. The form of `s` will then let you choose whether it works in a terminal with you or by itself, and shows how far it goes before it asks you. These are the limits, with the values that count if you set none:
 
 ```toml
 [loop]
@@ -136,7 +136,7 @@ An agent first reads the code and writes a plan, then it builds the story. If it
 
 After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. The copy has a Git folder of its own, in which all files are staged. What tests commit there is never pushed.
 
-Tests and agents don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can only run if you name its folders for the repo:
+Tests and agents, also those in a terminal, don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can only run if you name its folders for the repo:
 
 ```toml
 [[repos]]

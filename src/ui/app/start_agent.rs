@@ -12,10 +12,11 @@ use uuid::Uuid;
 use super::dialogs::Dialog;
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
+use crate::domain::work::HandOver;
 use crate::domain::{
-    Action, AgentAnswer, AgentOffer, AgentRequest, JiraAccount, Snapshot, StoryKey,
+    Action, AgentAnswer, AgentOffer, AgentRequest, JiraAccount, Person, Snapshot, StoryKey,
 };
-use crate::protocol::ToEngine;
+use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::screens::start_agent::{AgentSheet, AgentWish, WayToWork, draw_waiting};
 use crate::ui::text::clean;
@@ -24,6 +25,11 @@ use crate::ui::theme::Theme;
 const NO_STORY: &str = "Agents work on stories. Open one, or go to one in a list.";
 const LOOKING: &str = "Asking Jira for the story.";
 const STARTING: &str = "Starting. A new work folder can take some minutes.";
+const HANDING_OVER: &str = "Handing it over.";
+const STILL_HANDED: &str = "The story is still being handed over. You'll see here how that ends.";
+const STARTED: &str = "The agent has started.";
+const HANDED_OVER: &str = "The story is handed over.";
+const IN_QUEUE: &str = ":queue shows how far it is.";
 const NOTHING_STARTED: &str = "No agent has started.";
 const KEPT: &str = "No agent has started. What you wrote is here again the next time.";
 const COPIED: &str = "Copied the command. Run it in a terminal, then start the agent again.";
@@ -35,11 +41,21 @@ pub(super) struct Starting {
     /// Whose story it is.
     account: Option<JiraAccount>,
     story: StoryKey,
+    /// The login on GitHub that the user sees on the form.
+    me: Option<Person>,
     /// `None` until the engine has said what is possible.
     sheet: Option<AgentSheet>,
     /// The question whose answer the user has to wait for, and since when.
-    waits_for: Option<(u64, Timestamp)>,
+    waits_for: Option<(Question, Timestamp)>,
     shown: Shown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Question {
+    /// About an agent in a terminal.
+    Agent(u64),
+    /// Whether a story can be handed over.
+    Work(u64),
 }
 
 /// What the app knows about agents that start.
@@ -80,7 +96,11 @@ impl Starting {
         });
         match &self.sheet {
             Some(sheet) => {
-                let doing = seconds.map(|seconds| format!("{STARTING} ({seconds} s)"));
+                let what = match self.waits_for {
+                    Some((Question::Work(_), _)) => HANDING_OVER,
+                    _ => STARTING,
+                };
+                let doing = seconds.map(|seconds| format!("{what} ({seconds} s)"));
                 sheet.draw(frame, body, theme, hits, doing.as_deref());
             }
             None => draw_waiting(frame, body, theme, hits, (&self.story.0, LOOKING)),
@@ -104,8 +124,9 @@ impl App {
         self.dialogs.push_front(Dialog::Agent(Box::new(Starting {
             account: self.account(),
             story,
+            me: None,
             sheet: None,
-            waits_for: Some((self.last_ask, self.drawn_at.get())),
+            waits_for: Some((Question::Agent(self.last_ask), self.drawn_at.get())),
             shown: Shown::default(),
         })));
         vec![effect]
@@ -193,13 +214,16 @@ impl App {
             AgentWish::Close => {
                 let ask = self.starting().and_then(|starting| starting.waits_for);
                 let mut asked = self.agents.asked.iter();
-                let starts = asked.any(|asked| Some(asked.ask) == ask.map(|x| x.0) && asked.starts);
+                let still = match ask {
+                    Some((Question::Agent(ask), _)) => asked
+                        .any(|asked| asked.ask == ask && asked.starts)
+                        .then_some(STILL_STARTS),
+                    Some((Question::Work(_), _)) => Some(STILL_HANDED),
+                    None => None,
+                };
                 let has_words = self.close_agent_form();
-                self.messages.inform(match (starts, has_words) {
-                    (true, _) => STILL_STARTS,
-                    (false, true) => KEPT,
-                    (false, false) => NOTHING_STARTED,
-                });
+                let ended = if has_words { KEPT } else { NOTHING_STARTED };
+                self.messages.inform(still.unwrap_or(ended));
                 Vec::new()
             }
             AgentWish::Edit => {
@@ -221,6 +245,9 @@ impl App {
         let Some(sheet) = self.agent_sheet().filter(|_| takes_it) else {
             return Vec::new();
         };
+        if sheet.is_by_itself() {
+            return self.hand_story_over(now);
+        }
         let start = match sheet.start() {
             Ok(start) => start,
             Err(why) => {
@@ -237,9 +264,75 @@ impl App {
         let effect = self.ask_agent(story, AgentRequest::Start(Box::new(start)), way);
         let ask = self.last_ask;
         if let Some(starting) = self.starting() {
-            starting.waits_for = Some((ask, now));
+            starting.waits_for = Some((Question::Agent(ask), now));
         }
         vec![effect]
+    }
+
+    /// To an agent that works by itself.
+    fn hand_story_over(&mut self, now: Timestamp) -> Vec<Effect> {
+        let Some(sheet) = self.agent_sheet() else {
+            return Vec::new();
+        };
+        let order = match sheet.hand_over() {
+            Ok(order) => order,
+            Err(why) => {
+                sheet.say_problem(&why);
+                return Vec::new();
+            }
+        };
+        let way = sheet.way().cloned();
+        let me = self.starting().and_then(|starting| starting.me.clone());
+        let order = HandOver {
+            account: self.account(),
+            me: me.map(|me| me.id),
+            ..order
+        };
+        let (effects, id) = self.ask_for_work(order, way);
+        if let Some((starting, id)) = self.starting().zip(id) {
+            starting.waits_for = Some((Question::Work(id), now));
+        }
+        effects
+    }
+
+    /// The engine has said whether the story is handed over.
+    pub(super) fn on_handed_over(
+        &mut self,
+        id: u64,
+        order: &HandOver,
+        way: Option<WayToWork>,
+        outcome: ActionOutcome,
+    ) {
+        let is_awaited = self.waits_for(Question::Work(id));
+        match outcome {
+            ActionOutcome::Done(text) => {
+                if is_awaited {
+                    self.close_agent_form();
+                }
+                self.messages.inform(&format!("{text} {IN_QUEUE}"));
+                self.move_after(HANDED_OVER, &order.story, order.account.as_ref(), way);
+            }
+            ActionOutcome::Failed(why) | ActionOutcome::Busy(why) if is_awaited => {
+                self.on_agent_failed(&why);
+            }
+            ActionOutcome::Failed(why) | ActionOutcome::Busy(why) => {
+                let story = &order.story;
+                self.messages
+                    .fail(&format!("{story} isn't handed over. {why}"));
+            }
+            // The engine asks nothing about it.
+            _ => {
+                if let Some(starting) = self.starting().filter(|_| is_awaited) {
+                    starting.waits_for = None;
+                }
+                self.messages.fail(&unclear_work(&order.story));
+            }
+        }
+    }
+
+    fn waits_for(&mut self, question: Question) -> bool {
+        self.starting()
+            .is_some_and(|starting| starting.waits_for.is_some_and(|(its, _)| its == question))
     }
 
     pub(super) fn on_agent_paste(&mut self, text: &str) {
@@ -277,9 +370,7 @@ impl App {
             return;
         };
         let asked = self.agents.asked.remove(place);
-        let is_awaited = self
-            .starting()
-            .is_some_and(|starting| starting.waits_for.is_some_and(|(its, _)| its == ask));
+        let is_awaited = self.waits_for(Question::Agent(ask));
         match answer {
             AgentAnswer::Offer(offer) if is_awaited => self.show_offer(*offer),
             AgentAnswer::Changed(offer) if is_awaited => {
@@ -339,10 +430,13 @@ impl App {
             .starting()
             .map(|starting| (starting.account.clone(), starting.story.clone()));
         let told = told.and_then(|of| self.agents.told.get(&of).cloned());
+        let me = self.snapshot.as_ref().and_then(|s| s.github_me.clone());
         if let Some(starting) = self.starting() {
+            let name = me.as_ref().map(|me| me.name.clone());
+            starting.me = me;
             starting.waits_for = None;
             starting.shown = Shown::default();
-            starting.sheet = Some(AgentSheet::new(offer, way, told));
+            starting.sheet = Some(AgentSheet::new(offer, way, told).acting_as(name));
         }
     }
 
@@ -374,25 +468,33 @@ impl App {
         if self.agents.told.get(&of) == asked.told.as_ref() {
             self.agents.told.remove(&of);
         }
+        self.move_after(STARTED, &asked.story, asked.account.as_ref(), asked.way);
+    }
+
+    /// Moves the story as the user has seen it on the form. `what` has happened before.
+    fn move_after(
+        &mut self,
+        what: &str,
+        key: &StoryKey,
+        account: Option<&JiraAccount>,
+        way: Option<WayToWork>,
+    ) {
         // Another account would mean another story.
-        let way = asked.way.filter(|_| asked.account == self.account());
-        let now = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| way_to_work(&asked.story, s));
+        let way = way.filter(|_| account == self.account().as_ref());
+        let now = self.snapshot.as_ref().and_then(|s| way_to_work(key, s));
         // Somebody can have moved it meanwhile.
         let is_moved = way.as_ref().is_some_and(|way| {
             let s = self.snapshot.as_ref();
-            let story = s.and_then(|s| s.stories.iter().find(|story| story.key == asked.story));
+            let story = s.and_then(|s| s.stories.iter().find(|story| story.key == *key));
             let column = s
                 .zip(story)
                 .and_then(|(s, story)| Some(&s.columns[s.column_of(story)?]));
             now.as_ref() != Some(way) && column.is_none_or(|column| column.name != way.to)
         });
         if is_moved {
-            let story = clean(&asked.story.0);
+            let story = clean(&key.0);
             self.messages.inform(&format!(
-                "The agent has started. Somebody has moved {story}, so it stays there."
+                "{what} Somebody has moved {story}, so it stays there."
             ));
         }
         let way = way.filter(|way| now.as_ref() == Some(way));
@@ -439,7 +541,12 @@ impl App {
             .sessions
             .iter()
             .any(|session| session.story == *key && !session.state.is_over());
-        let fits = is_there && !is_worked_on && !s.repos.is_empty();
+        let mut works = s.works.iter().flatten();
+        let is_built = works.any(|work| {
+            let is_open = !work.phase.is_over();
+            work.story == *key && s.is_same_site(work.account.as_ref()) && is_open
+        });
+        let fits = is_there && !is_worked_on && !is_built && !s.repos.is_empty();
         fits.then(|| key.clone())
             .filter(|key| self.can_start_agent(key))
     }
@@ -468,6 +575,14 @@ impl App {
             }
         }
     }
+}
+
+/// Nobody has said whether it is handed over.
+pub(super) fn unclear_work(story: &StoryKey) -> String {
+    format!(
+        "It's unclear whether {} is handed over. Look at :queue first.",
+        clean(&story.0)
+    )
 }
 
 fn way_to_work(key: &StoryKey, s: &Snapshot) -> Option<WayToWork> {

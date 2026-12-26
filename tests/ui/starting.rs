@@ -253,7 +253,7 @@ pub fn is_act(effect: &Effect) -> bool {
 const UNDO: &str = "PAY-155 to In Progress";
 
 /// Moves the card to "In Progress", after which the engine has this data.
-fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
+pub fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
     after_a_move_with(change, None)
 }
 
@@ -277,7 +277,7 @@ fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> 
 }
 
 /// Whether the message offers an agent.
-fn offers_agent(ui: &Ui) -> bool {
+pub fn offers_agent(ui: &Ui) -> bool {
     let text = ui.text();
     let message = text.lines().last().expect("a row");
     assert!(message.contains("In Progress"), "{text}");

@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::{AgentSheet, Row};
+use crate::domain::{AgentKind, ByItself};
 use crate::ui::app::{Hint, place};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::screens::new_story::draw_frame;
@@ -25,11 +26,18 @@ const TOO_SMALL: &str = "Make the window larger to see all that you agree to.";
 /// Before a row of the task in what a click names. The rows of the instructions come
 /// before.
 const TASK: usize = usize::MAX;
+const LIVE: &str = "in a terminal, with you";
+const BY_ITSELF: &str = "by itself, and asks you when it needs you";
+const NO_TESTS: &str =
+    "Your settings name no test command for this repo, so nobody tests what it builds.";
+const NOT_TOLD: &str =
+    "This one doesn't get what you wrote for an agent in a terminal. It stays here.";
 const BACK: &str = "back";
 const NEXT: &str = "next";
-const ROWS: [(Row, &str); 3] = [
+const ROWS: [(Row, &str); 4] = [
     (Row::Repo, "repo"),
     (Row::Agent, "agent"),
+    (Row::How, "how"),
     (Row::Move, "move"),
 ];
 
@@ -75,7 +83,14 @@ impl AgentSheet {
         let values = self.values(columns);
         let values_height = values.iter().map(|value| value.rows.len()).sum();
         let reasons = self.reasons(columns);
-        let used = LEAST + values_height + self.branch(columns).len();
+        let about = self.about(columns);
+        // Of the two texts, only the keys are left when there is something else to read.
+        let least = if self.is_alone {
+            1 + about.len()
+        } else {
+            LEAST
+        };
+        let used = least + values_height + self.branch(columns).len();
         let free = usize::from(inside.height).checked_sub(used + usize::from(!reasons.is_empty()));
         self.is_cut.set(free.is_none());
         let Some(free) = free else {
@@ -86,6 +101,17 @@ impl AgentSheet {
         let height = |lines: usize| Constraint::Length(u16::try_from(lines).unwrap_or(0));
         // The one that has the keys gets more room.
         let share = |row| Constraint::Fill(if self.focus == row { 2 } else { 1 });
+        let texts = if self.is_alone {
+            [
+                height(about.len()),
+                height(0),
+                height(0),
+                Constraint::Fill(1),
+            ]
+        } else {
+            [height(1), share(Row::Told), height(1), share(Row::Task)]
+        };
+        let [first, second, third, fourth] = texts;
         let [
             top,
             branch,
@@ -100,10 +126,10 @@ impl AgentSheet {
             height(values_height),
             height(self.branch(columns).len()),
             height(gap),
-            height(1),
-            share(Row::Told),
-            height(1),
-            share(Row::Task),
+            first,
+            second,
+            third,
+            fourth,
             height(reasons.len()),
             height(1),
         ])
@@ -113,9 +139,14 @@ impl AgentSheet {
             self.draw_value(frame, &mut rows, value, theme, hits);
         }
         self.draw_branch(frame, branch, theme);
-        let title = self.draw_told(frame, told, hits);
-        self.draw_name(frame, told_name, Row::Told, &title, theme);
-        self.draw_task(frame, task_name, task, theme, hits);
+        if self.is_alone {
+            let about: Vec<Line> = about.into_iter().map(Line::raw).collect();
+            frame.render_widget(Paragraph::new(about), indented(told_name));
+        } else {
+            let title = self.draw_told(frame, told, hits);
+            self.draw_name(frame, told_name, Row::Told, &title, theme);
+            self.draw_task(frame, task_name, task, theme, hits);
+        }
         let reasons: Vec<Line> = reasons
             .into_iter()
             .map(|row| Line::styled(row, theme.danger()))
@@ -154,7 +185,12 @@ impl AgentSheet {
             }
         };
         let repo = self.repo().map_or("None".into(), |repo| clean(&repo.name));
-        let agent = self.agent().map(|agent| match &agent.model {
+        let model = |agent: &AgentKind| match &agent.by_itself {
+            Ok(model) if self.is_alone => model.clone(),
+            Err(_) if self.is_alone => None,
+            _ => agent.model.clone(),
+        };
+        let agent = self.agent().map(|agent| match model(agent) {
             Some(model) => clean(&format!("{}, model {model}", agent.name)),
             None => clean(&agent.name),
         });
@@ -176,6 +212,14 @@ impl AgentSheet {
                 is_choice: self.agents() > 1,
             },
         ];
+        if self.offer.by_itself.is_some() {
+            values.push(Value {
+                row: Row::How,
+                name: "Works",
+                rows: rows(if self.is_alone { BY_ITSELF } else { LIVE }),
+                is_choice: true,
+            });
+        }
         if let Some(way) = &self.way {
             let text = if self.is_moved {
                 format!("goes from {} to {}", clean(&way.from), clean(&way.to))
@@ -197,6 +241,35 @@ impl AgentSheet {
             });
         }
         values
+    }
+
+    /// What the user agrees to if the agent works by itself.
+    fn about(&self, columns: usize) -> Vec<String> {
+        let Some(limits) = self.offer.by_itself.filter(|_| self.is_alone) else {
+            return Vec::new();
+        };
+        let ByItself { hours, dollars } = limits;
+        let hours = match hours {
+            1 => "1 hour".into(),
+            hours => format!("{hours} hours"),
+        };
+        let mut texts = vec![format!(
+            "It plans, builds, tests and commits the story, one step after the other. It asks \
+             you before it goes on after {hours} or ${dollars} of work, as your settings say \
+             under [loop]. If others are at work, it waits for its turn. :queue shows how far \
+             it is."
+        )];
+        if let Some(me) = &self.me {
+            texts.push(format!("On GitHub, it acts as {}.", clean(me)));
+        }
+        if self.repo().is_some_and(|repo| !repo.has_tests) {
+            texts.push(NO_TESTS.into());
+        }
+        if self.has_own_words() {
+            texts.push(NOT_TOLD.into());
+        }
+        let columns = columns.saturating_sub(1);
+        texts.iter().flat_map(|text| wrap(text, columns)).collect()
     }
 
     fn draw_value(
@@ -348,7 +421,7 @@ impl AgentSheet {
         if is_waiting {
             return vec![key("Esc", "Close", KeyCode::Esc)];
         }
-        let is_choice = matches!(self.focus, Row::Repo | Row::Agent | Row::Move);
+        let is_choice = matches!(self.focus, Row::Repo | Row::Agent | Row::How | Row::Move);
         let start = self.why_not().is_none().then(|| with_ctrl('s', "Start"));
         let problem = self.problem.as_ref();
         let has_command = problem.is_some_and(|problem| problem.command.is_some());
@@ -356,7 +429,7 @@ impl AgentSheet {
             has_command.then(|| with_ctrl('y', "Copy command")),
             Some(key("Tab", "Next", KeyCode::Tab)),
             is_choice.then(|| key("\u{2192}", "Change", KeyCode::Right)),
-            Some(with_ctrl('e', "Editor")),
+            (!self.is_alone).then(|| with_ctrl('e', "Editor")),
             Some(key("Esc", "Cancel", KeyCode::Esc)),
         ];
         start

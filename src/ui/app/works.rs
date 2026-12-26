@@ -2,12 +2,14 @@
 
 use super::dialogs::Dialog;
 use super::questions::{Answer, Question};
+use super::start_agent::unclear_work;
 use super::{App, Effect, Engine, Note};
 use crate::domain::Snapshot;
-use crate::domain::work::{Hold, UserWish, WorkRequest, WorkView};
+use crate::domain::work::{HandOver, Hold, UserWish, WorkRequest, WorkView};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::forms::answer;
+use crate::ui::screens::start_agent::WayToWork;
 use crate::ui::text::clean;
 
 const OVER: &str = "This work is over.";
@@ -25,6 +27,8 @@ const UNKNOWN_RESULT: &str =
 pub(super) struct Asked {
     id: u64,
     request: WorkRequest,
+    /// Where the story goes once it is handed over.
+    way: Option<WayToWork>,
 }
 
 impl App {
@@ -122,6 +126,21 @@ impl App {
         self.number_work(request).into_iter().collect()
     }
 
+    /// Hands a story over. Returns the number of the wish, if it was sent.
+    pub(super) fn ask_for_work(
+        &mut self,
+        order: HandOver,
+        way: Option<WayToWork>,
+    ) -> (Vec<Effect>, Option<u64>) {
+        let effects = self.ask_works(WorkRequest::Start(order));
+        let asked = self.works_asked.last_mut().filter(|_| !effects.is_empty());
+        let id = asked.map(|asked| {
+            asked.way = way;
+            asked.id
+        });
+        (effects, id)
+    }
+
     /// Gives a wish its number. A place counts only for the order that the user saw, so a
     /// second move waits until the first one is done.
     pub(super) fn number_work(&mut self, request: WorkRequest) -> Option<Effect> {
@@ -135,6 +154,7 @@ impl App {
         self.works_asked.push(Asked {
             id,
             request: request.clone(),
+            way: None,
         });
         let request = Box::new(request);
         Some(Effect::Send(ToEngine::Work { id, request }))
@@ -154,7 +174,10 @@ impl App {
         let Some(index) = self.works_asked.iter().position(|asked| asked.id == id) else {
             return self.on_deed_outcome(id, outcome);
         };
-        self.works_asked.remove(index);
+        let Asked { request, way, .. } = self.works_asked.remove(index);
+        if let WorkRequest::Start(order) = request {
+            return self.on_handed_over(id, &order, way, outcome);
+        }
         match outcome {
             ActionOutcome::Done(text) => {
                 self.drop_form(id);
@@ -175,10 +198,12 @@ impl App {
     }
 
     pub(super) fn lose_works(&mut self) {
-        if !self.works_asked.is_empty() {
-            self.messages.fail(UNKNOWN_RESULT);
+        for asked in std::mem::take(&mut self.works_asked) {
+            match asked.request {
+                WorkRequest::Start(order) => self.messages.fail(&unclear_work(&order.story)),
+                _ => self.messages.fail(UNKNOWN_RESULT),
+            }
         }
-        self.works_asked.clear();
     }
 }
 

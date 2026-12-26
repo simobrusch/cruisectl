@@ -11,6 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(in crate::ui) use self::draw::draw_waiting;
 use self::reader::Reader;
 use super::post::Area;
+use crate::domain::work::HandOver;
 use crate::domain::{Action, AgentKind, AgentOffer, AgentRepo, AgentStart, Snapshot, Story};
 
 /// What a key asks for.
@@ -29,6 +30,8 @@ pub(in crate::ui) enum AgentWish {
 enum Row {
     Repo,
     Agent,
+    /// Whether it works in a terminal or by itself.
+    How,
     Move,
     /// What the user tells the agent.
     Told,
@@ -51,6 +54,10 @@ pub(in crate::ui) struct AgentSheet {
     /// The places of the chosen ones.
     repo: usize,
     agent: usize,
+    /// Whether the agent works by itself.
+    is_alone: bool,
+    /// The name of the login on GitHub.
+    me: Option<String>,
     way: Option<WayToWork>,
     is_moved: bool,
     /// Its column, if somebody else has moved it while the form was open.
@@ -96,6 +103,8 @@ impl AgentSheet {
         let mut sheet = Self {
             repo: 0,
             agent: 0,
+            is_alone: false,
+            me: None,
             is_moved: way.is_some(),
             moved_to: None,
             way,
@@ -110,6 +119,12 @@ impl AgentSheet {
             sheet.focus = Row::Repo;
         }
         sheet
+    }
+
+    /// Whoever works by itself acts for this login.
+    #[must_use]
+    pub fn acting_as(self, me: Option<String>) -> Self {
+        Self { me, ..self }
     }
 
     /// Something isn't as the user saw it. What they wrote and chose stays as far as it is
@@ -127,6 +142,7 @@ impl AgentSheet {
             agent.as_ref().and_then(found).unwrap_or(0)
         });
         self.task = Reader::new(offer.task.clone());
+        self.is_alone &= offer.by_itself.is_some();
         self.offer = offer;
         self.say_problem(&format!(
             "Nothing has started, because {what} changed meanwhile. Look at it again first."
@@ -204,8 +220,13 @@ impl AgentSheet {
         }
         self.moved_to = column.filter(|_| self.way.is_none()).map(Into::into);
         if !self.rows().contains(&self.focus) {
-            self.focus = Row::Told;
+            self.focus = if self.is_alone { Row::How } else { Row::Told };
         }
+    }
+
+    /// Whether the agent that the user has chosen works by itself.
+    pub fn is_by_itself(&self) -> bool {
+        self.is_alone
     }
 
     /// Where the story goes afterwards, if the user wants that.
@@ -231,6 +252,24 @@ impl AgentSheet {
         })
     }
 
+    /// The same for an agent that works by itself. The caller adds the accounts.
+    pub fn hand_over(&self) -> Result<HandOver, String> {
+        if let Some(why) = self.why_not() {
+            return Err(why.into());
+        }
+        let both = self.repo().zip(self.agent());
+        let (repo, agent) = both.ok_or("There is nothing to start.")?;
+        Ok(HandOver {
+            story: self.offer.story.clone(),
+            account: None,
+            me: None,
+            repo: repo.name.clone(),
+            agent: Some(agent.id.clone()),
+            model: agent.by_itself.clone()?,
+            branch: repo.branch.clone()?,
+        })
+    }
+
     fn repos(&self) -> usize {
         self.offer.repos.len()
     }
@@ -250,9 +289,16 @@ impl AgentSheet {
     /// Why the chosen agent can't start in the chosen repo.
     fn why_not(&self) -> Option<&str> {
         let repo = self.repo()?;
-        let of_agent = self.agent().and_then(|agent| agent.why_not.as_deref());
+        let of_agent = self.agent().and_then(|agent| {
+            if self.is_alone {
+                agent.by_itself.as_ref().err().map(String::as_str)
+            } else {
+                agent.why_not.as_deref()
+            }
+        });
         match &repo.branch {
             Err(why) => Some(why),
+            Ok(_) if self.is_alone && !repo.agents.is_empty() => of_agent,
             Ok(_) => of_agent.or_else(|| repo.why_not()),
         }
     }
@@ -263,9 +309,10 @@ impl AgentSheet {
         let all = [
             (self.repos() > 1, Row::Repo),
             (self.agents() > 1, Row::Agent),
+            (self.offer.by_itself.is_some(), Row::How),
             (has_way, Row::Move),
-            (true, Row::Told),
-            (true, Row::Task),
+            (!self.is_alone, Row::Told),
+            (!self.is_alone, Row::Task),
         ];
         let all = all.into_iter().filter(|(is_there, _)| *is_there);
         all.map(|(_, row)| row).collect()
@@ -288,6 +335,7 @@ impl AgentSheet {
                     let command = problem.and_then(|problem| problem.command.clone());
                     return command.map_or(AgentWish::Nothing, AgentWish::Copy);
                 }
+                KeyCode::Char('e') if self.is_alone => return AgentWish::Nothing,
                 KeyCode::Char('e') => return AgentWish::Edit,
                 _ => {}
             }
@@ -333,6 +381,7 @@ impl AgentSheet {
                 self.agent = 0;
             }
             Row::Agent => self.agent = next(self.agent, self.agents()),
+            Row::How => self.is_alone = !self.is_alone,
             Row::Move => self.is_moved = !self.is_moved,
             Row::Told | Row::Task => return,
         }
