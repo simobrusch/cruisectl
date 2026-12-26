@@ -345,6 +345,39 @@ fn where_it_is(said: &Said) -> String {
     of.map_or(String::new(), |of| format!(" in {of}"))
 }
 
+/// Draws a text that the user writes, with the cursor. `empty` stands there before the first
+/// letter. The text of each target is the number of its row.
+pub(super) fn draw_text(
+    frame: &mut Frame,
+    area: Rect,
+    text: &Area,
+    empty: &'static str,
+    view: &View,
+) {
+    // The cursor behind the last letter needs a column too.
+    let columns = usize::from(area.width).saturating_sub(1);
+    let visible = text.view(columns, usize::from(area.height));
+    let rows = text.rows();
+    let row_at = |row: usize| Target::Input {
+        text: row.to_string(),
+        limit: columns,
+    };
+    view.hits.add(area, row_at(rows.len() - 1));
+    if text.text().is_empty() {
+        let line = Line::styled(fit(empty, columns), view.theme.dim());
+        frame.render_widget(line, area);
+    }
+    for (at, line) in visible.clone().zip(area.rows()) {
+        frame.render_widget(Line::raw(text.shown(&rows[at])), line);
+        view.hits.add(line, row_at(at));
+    }
+    let place = text.place();
+    let to_u16 = |number: usize| u16::try_from(number).unwrap_or(0);
+    let y = area.y + to_u16(place.row.saturating_sub(visible.start));
+    let x = (area.x + to_u16(place.column)).min(area.right().saturating_sub(1));
+    frame.set_cursor_position(Position::new(x, y));
+}
+
 impl Form for TextForm {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
         let page = Page {
@@ -354,32 +387,11 @@ impl Form for TextForm {
             hints: &self.hints(),
         };
         let area = page.draw(frame, area, view);
-        // The cursor behind the last letter needs a column too.
-        let columns = usize::from(area.width).saturating_sub(1);
-        let visible = self.text.view(columns, usize::from(area.height));
-        let rows = self.text.rows();
-        let row_at = |row: usize| Target::Input {
-            text: row.to_string(),
-            limit: columns,
+        let empty = match self.to {
+            To::Remark { .. } => "Say why it is wrong.",
+            To::PullRequest | To::Thread(_) => "Markdown.",
         };
-        view.hits.add(area, row_at(rows.len() - 1));
-        if self.text.text().is_empty() {
-            let what = match self.to {
-                To::Remark { .. } => "Say why it is wrong.",
-                To::PullRequest | To::Thread(_) => "Markdown.",
-            };
-            let line = Line::styled(fit(what, columns), view.theme.dim());
-            frame.render_widget(line, area);
-        }
-        for (at, line) in visible.clone().zip(area.rows()) {
-            frame.render_widget(Line::raw(self.text.shown(&rows[at])), line);
-            view.hits.add(line, row_at(at));
-        }
-        let place = self.text.place();
-        let to_u16 = |number: usize| u16::try_from(number).unwrap_or(0);
-        let y = area.y + to_u16(place.row.saturating_sub(visible.start));
-        let x = (area.x + to_u16(place.column)).min(area.right().saturating_sub(1));
-        frame.set_cursor_position(Position::new(x, y));
+        draw_text(frame, area, &self.text, empty, view);
     }
 
     fn on_key(&mut self, key: KeyEvent) -> FormStep {
@@ -402,7 +414,6 @@ impl Form for TextForm {
         FormStep::Stay
     }
 
-    /// The text of the target is the number of its row.
     fn on_point(&mut self, text: &str, _: usize, column: usize) {
         if let Ok(row) = text.parse() {
             self.text.point(row, column);

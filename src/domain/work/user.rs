@@ -1,9 +1,8 @@
 //! What the user wants from a work.
 
-use jiff::SignedDuration;
-
 use super::files::see_theirs;
 use super::finishing::needs_a_word;
+use super::next::after_that;
 use super::turn::Turn;
 use super::{
     Counts, Hold, Need, Next, Open, Order, OrderId, Phase, Rejection, Standstill, Step, StepRecord,
@@ -137,11 +136,9 @@ impl Turn<'_> {
         }
     }
 
-    /// An answer from a window that still shows the time before doesn't count any more, also
-    /// if the clock of the computer went back meanwhile.
+    /// An answer from a window that still shows the time before doesn't count any more.
     fn look_anew(self, work: Work) -> Next {
-        let later = work.since.saturating_add(SignedDuration::from_millis(1));
-        let since = later.map_or(self.now, |later| later.max(self.now));
+        let since = after_that(work.since, self.now);
         let next = self.check(work);
         Next {
             work: Work { since, ..next.work },

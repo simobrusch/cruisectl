@@ -122,7 +122,7 @@ impl Runner {
             program: program.into(),
             args,
             folder: place.folder.clone(),
-            env: self.env.clone(),
+            env: place.env(&self.env),
             size: Size {
                 rows: 1,
                 columns: 1,

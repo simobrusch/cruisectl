@@ -161,6 +161,10 @@ impl Detail {
         if self.tab == Tab::Story {
             return self.state_of_story(context);
         }
+        // The questions of works are in the text, since there can be several.
+        if self.tab == Tab::Agent && !subject.works.is_empty() {
+            return Vec::new();
+        }
         if self.tab == Tab::Agent {
             let newest = subject.newest_session();
             return newest.map_or(Vec::new(), |newest| agent::pinned(newest, context));
@@ -236,6 +240,10 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
     } else if let Some(run) = subject.run {
         let state = words::run_mark(run.state, theme).span();
         return with_state(context, state, |room| run_title(run, theme, room));
+    } else if let Some(work) = subject.works.first() {
+        let story = subject.snapshot.story_of_work(work);
+        let state = words::work_mark(work, theme).span();
+        (clean(&story), clean(&work.branch), state)
     } else {
         return Line::default();
     };

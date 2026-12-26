@@ -1,4 +1,4 @@
-//! What the open tab reads from GitHub.
+//! What the open tab reads from GitHub, or from the engine about works.
 
 use super::{Detail, Prepared, Subject, Tab};
 use crate::domain::{self, Content, Run, Snapshot};
@@ -26,6 +26,10 @@ impl Detail {
         match (self.tab, pr) {
             (Tab::Changes, Some(pr)) => vec![domain::Subject::Changes(pr.id.clone())],
             (Tab::Review, Some(pr)) => vec![domain::Subject::Talk(pr.id.clone())],
+            (Tab::Agent, _) => {
+                let works = subject.works.iter();
+                works.map(|work| domain::Subject::Work(work.id)).collect()
+            }
             (Tab::Checks, Some(pr)) => failures(subject.runs_of(pr).0),
             (Tab::Checks, None) => failures(subject.run.into_iter().collect()),
             _ => Vec::new(),

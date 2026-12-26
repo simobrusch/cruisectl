@@ -48,6 +48,7 @@ struct Stage {
     people: Arc<People>,
     /// What the settings of the repo name.
     network: Network,
+    tools: Vec<PathBuf>,
 }
 
 /// Plays the service that knows whose login it is.
@@ -143,6 +144,7 @@ impl Stage {
             data,
             people,
             network: Network::default(),
+            tools: Vec::new(),
         };
         write(&stage.login(), &a_login("the first login"));
         write(&stage.data.join("agent-homes/claude/account.json"), ACCOUNT);
@@ -204,6 +206,7 @@ impl Stage {
         let place = AgentPlace::new(&git, self.fake.temp.clone());
         AgentPlace {
             network: self.network.clone(),
+            tools: self.tools.clone(),
             ..place
         }
     }

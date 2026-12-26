@@ -5,6 +5,8 @@ use jiff::Timestamp;
 use super::shorten::name as short;
 use super::subject::Subject;
 use super::words::{count, open_threads};
+use super::work::agent;
+use crate::domain::work::{Hold, Phase, WorkView};
 use crate::domain::{
     Flaw, MergeBlock, MergeState, Person, Pr, Readiness, RunState, Session, SessionState, Verdict,
     Wants, is_mergeable,
@@ -49,11 +51,9 @@ pub fn waits(subject: &Subject) -> Vec<Wait> {
     if subject.is_done() {
         return Vec::new();
     }
-    let mut waits: Vec<Wait> = subject
-        .newest_session()
-        .map(wait_for_agent)
-        .into_iter()
-        .collect();
+    let works = subject.works.iter();
+    let mut waits: Vec<Wait> = works.filter_map(|work| wait_for_work(work)).collect();
+    waits.extend(subject.newest_session().map(wait_for_agent));
     for pr in subject.prs.iter().filter(|pr| pr.is_open()) {
         waits.extend(wait_for_author(subject, pr));
         waits.extend(waits_for_reviewers(subject, pr));
@@ -64,6 +64,25 @@ pub fn waits(subject: &Subject) -> Vec<Wait> {
     }
     waits.sort_by_key(|wait| !wait.is_mine());
     waits
+}
+
+/// Of a pull request that the team has, the rest of the page says who has to do what.
+fn wait_for_work(work: &WorkView) -> Option<Wait> {
+    let agent = short(&agent(work));
+    let (who, what) = match (work.phase, &work.hold) {
+        (Phase::Merged | Phase::Dropped, _) => return None,
+        (_, Some(Hold::Paused)) => (YOU.into(), format!("Let {agent} go on")),
+        (_, Some(Hold::TakenOver)) => (YOU.into(), "Build it, you have taken over".into()),
+        (_, Some(_)) => (YOU.into(), format!("Answer {agent}")),
+        _ if work.trouble.is_some() => (YOU.into(), format!("Help {agent}, it is stuck")),
+        (Phase::Clean, None) => (YOU.into(), "Send it to the team".into()),
+        (Phase::WithTeam, None) => return None,
+        (Phase::Queued, None) => (agent, "Waits to begin".into()),
+        (Phase::Checking, None) => (agent, "Waits for GitHub".into()),
+        (Phase::Doing(_), None) if work.wait.is_some() => (agent, "Waits".into()),
+        (Phase::Doing(step), None) => (agent, step.to_string()),
+    };
+    Some(Wait::new(who, what, Some(work.since)))
 }
 
 fn wait_for_agent(session: &Session) -> Wait {

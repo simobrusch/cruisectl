@@ -19,7 +19,6 @@ use crate::ui::screens::View;
 use crate::ui::screens::looks::Looks;
 use crate::ui::text::{fit, width};
 
-const ON_ITS_WAY: &str = "Waiting for GitHub.";
 const GAP: usize = 3;
 /// Works in every form whose look has failed.
 pub const TRY_AGAIN: KeyEvent = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
@@ -95,7 +94,11 @@ impl OpenForm {
         };
         let (text, style, key) = if self.waits_for.is_some() {
             let close = Hint::new("Esc", "Close", Target::key(KeyCode::Esc));
-            (ON_ITS_WAY.into(), view.theme.active(), Some(close))
+            (
+                self.form.waits_for().into(),
+                view.theme.active(),
+                Some(close),
+            )
         } else if let Some((text, style)) = self.state(&view) {
             let again = Hint::new("Ctrl+r", "Try again", Target::Key(TRY_AGAIN));
             (text, style, self.has_failed().then_some(again))

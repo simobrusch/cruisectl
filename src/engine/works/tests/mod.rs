@@ -10,6 +10,7 @@ mod github;
 mod login_tests;
 mod look_tests;
 mod old_tests;
+mod page_tests;
 mod review_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;

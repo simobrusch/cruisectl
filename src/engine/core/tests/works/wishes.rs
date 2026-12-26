@@ -3,7 +3,8 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::domain::work::{FindingId, Open};
+use crate::domain::work::{Change, FindingId, Need, Open};
+use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
 const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. Look at \
@@ -22,6 +23,27 @@ async fn a_wish_is_seen_as_soon_as_it_is_answered() {
     let nobody = WorkId(Uuid::nil());
     let gone = office.tell(nobody, UserWish::Pause).await;
     assert_eq!(gone, failed("This work isn't there any more."));
+}
+
+/// Its data is here, so it doesn't need a login on GitHub.
+#[tokio::test(start_paused = true)]
+async fn a_work_can_be_opened_without_github() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+
+    let page = office.t.engine.look_at(Subject::Work(id)).await;
+
+    let Ok(Content::Work(page)) = page.map(|page| *page) else {
+        panic!("no page");
+    };
+    assert!(!page.steps.is_empty());
+    let nobody = office
+        .t
+        .engine
+        .look_at(Subject::Work(WorkId(Uuid::nil())))
+        .await;
+    assert_eq!(nobody, Err("This work isn't there any more.".into()));
 }
 
 /// Two windows can be open, and the question can be another one by the time of the key.
@@ -148,10 +170,7 @@ async fn the_user_decides_which_story_comes_first() {
     *office.settings.lock().expect("no panic") = Ok(format!("{}[loop]\nagents = 1\n", of_repo("")));
     sleep(MINUTE + Duration::from_secs(1)).await;
     for story in ["PAY-155", "PAY-157", "PAY-158"] {
-        let start = HandOver {
-            story: key(story),
-            ..office.handing_over()
-        };
+        let start = office.handing_over_of(story);
         let outcome = office.t.engine.work(WorkRequest::Start(start)).await;
         assert!(matches!(outcome, Done(_)), "{outcome:?}");
     }
@@ -176,4 +195,107 @@ async fn the_user_decides_which_story_comes_first() {
     assert_eq!(office.t.engine.work(request).await, done(""));
 
     assert_eq!(["PAY-157", "PAY-158"].map(place), [Some(1), Some(0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_question_that_was_settled_changes_nothing() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+    let seen = office.works()[0].since;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(office.tell_about(id, seen, UserWish::Go).await, done(""));
+
+    let late = UserWish::SendBack("one".into());
+    let outcome = office.tell_about(id, seen, late).await;
+    assert!(
+        matches!(&outcome, Failed(why) if why.contains("has moved on")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_with_red_tests_says_that_nothing_is_committed() {
+    let plan = Plan {
+        tests_want: Some("+never".into()),
+        ..Plan::default()
+    };
+    let office = Office::open(plan).await;
+    office.begin().await;
+    let held = office.until_work("held", |work| work.hold.is_some()).await;
+    assert_eq!(held.hold, Some(Hold::Needs(Need::TestsRed)));
+    assert_eq!(held.left.map(|left| left.change), Some(Change::Yes));
+}
+
+/// Its pull request waits for a login that nobody has any more.
+async fn asking_for_login() -> (Office, WorkId) {
+    let office = Office::open(Plan {
+        has_other_login: true,
+        ..Plan::default()
+    })
+    .await;
+    let id = office.begin().await;
+    office.until_held().await;
+    office.t.engine.lock().github.me_now = Some(NEW_LOGIN.into());
+    let mut truth = office.world.truth();
+    truth.plan.me = Some(NEW_LOGIN.into());
+    truth.plan.has_other_login = false;
+    drop(truth);
+    (office, id)
+}
+
+const NEW_LOGIN: &str = "github-lena";
+
+#[tokio::test(start_paused = true)]
+async fn a_work_goes_on_as_the_login_that_the_user_has_now() {
+    let (office, id) = asking_for_login().await;
+    let work = &office.works()[0];
+    assert_eq!(work.me.as_deref(), Some(ME));
+    assert!(work.takes_other_login(), "{:?}", work.hold);
+
+    let outcome = office.tell(id, UserWish::GoAs(NEW_LOGIN.into())).await;
+
+    assert_eq!(outcome, done(""));
+    assert_eq!(office.works()[0].me.as_deref(), Some(NEW_LOGIN));
+    office.until_phase(Phase::Clean).await;
+}
+
+/// Nobody may act for a login that the user doesn't have or hasn't seen.
+#[tokio::test(start_paused = true)]
+async fn a_work_never_goes_on_as_a_login_that_is_not_there() {
+    let (office, id) = asking_for_login().await;
+    let before = office.works();
+
+    let other = office.tell(id, UserWish::GoAs("github-kim".into())).await;
+
+    let text = "You are logged in to GitHub as somebody else now. Look at it again first.";
+    assert_eq!(other, failed(text));
+    office.t.engine.lock().github.me_now = None;
+    let nobody = office.tell(id, UserWish::GoAs(NEW_LOGIN.into())).await;
+    assert!(
+        matches!(&nobody, Failed(why) if why.contains("doesn't know yet who is logged in")),
+        "{nobody:?}"
+    );
+    assert_eq!(office.works(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_login_is_no_answer_to_another_question() {
+    let (office, id) = asking_for_login().await;
+    let seen = office.works()[0].since;
+    sleep(Duration::from_secs(2)).await;
+    let wish = || UserWish::GoAs(NEW_LOGIN.into());
+
+    let early = office.tell_about(id, seen - MINUTE, wish()).await;
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    assert_eq!(early, failed(text));
+    office.t.engine.lock().github.me_now = Some(ME.into());
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+    // It asks about nothing on GitHub.
+    let paused = office.tell(id, UserWish::GoAs(ME.into())).await;
+    assert_eq!(paused, failed(NOTHING_CHANGED));
 }

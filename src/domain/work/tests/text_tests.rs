@@ -326,3 +326,32 @@ fn a_standstill_names_every_order_that_going_on_would_drop() {
          Go on to use them anyway, or take over."
     );
 }
+
+/// Whoever answers has to know all of it, but reads nothing twice.
+#[test]
+fn a_question_names_every_text_that_its_words_lack() {
+    let failed = |why: &str| {
+        let step = Step::Push;
+        let why = why.into();
+        Hold::Needs(Need::StepFailed { step, why }).unsaid()
+    };
+    let nothing: [&str; 0] = [];
+    assert_eq!(failed("refused"), nothing);
+    assert_eq!(failed("the hook says \"no\""), nothing);
+    assert_eq!(failed(" "), nothing);
+    let long = format!("{} the end", "a reason ".repeat(100));
+    assert_eq!(failed(&long), [&*long]);
+
+    let many: Vec<Open> = (1..=9).map(|nth| order(nth, &format!("x{nth}"))).collect();
+    let used = Hold::Needs(Need::RoundsUsed(many));
+    let said = used.to_string();
+    let unsaid = used.unsaid();
+    for nth in 1..=9 {
+        let text = format!("x{nth}");
+        assert!(
+            said.contains(&text) != unsaid.contains(&text),
+            "{text}: {said}"
+        );
+    }
+    assert_eq!(Hold::Paused.unsaid(), nothing);
+}

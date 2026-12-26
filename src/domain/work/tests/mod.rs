@@ -27,5 +27,6 @@ mod user_tests;
 mod version_tests;
 mod wait_tests;
 mod way_tests;
+mod whole_tests;
 mod wishes;
 mod world;

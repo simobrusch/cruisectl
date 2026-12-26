@@ -134,6 +134,8 @@ impl App {
             | Answer::Quit
             | Answer::OtherLogin(_)
             | Answer::DropText
+            | Answer::DropWords
+            | Answer::Tell(_)
             | Answer::Seen(_) => Vec::new(),
         }
     }
