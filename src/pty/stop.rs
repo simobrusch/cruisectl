@@ -189,6 +189,9 @@ impl Session {
     /// Ends what is left, and says who could not be ended.
     async fn end(&mut self) -> (Ended, Stopped) {
         self.is_ending = true;
+        // On a busy computer the search can take long, and the engine may not wait for
+        // it. So first those that are known already.
+        self.kill();
         let mut last = None;
         let is_rest_gone = loop {
             self.crew.look().await;
@@ -197,8 +200,8 @@ impl Session {
                 break true;
             }
             self.kill();
-            // On a busy computer a search can take long. The time only counts from
-            // the first kill, or else it could be over before anything was killed.
+            // The time only counts from the first kill after a search, or else it
+            // could be over before all were killed.
             let last = *last.get_or_insert_with(|| Instant::now() + LAST_WAIT);
             self.pause().await;
             if Instant::now() >= last {
@@ -243,13 +246,15 @@ impl Drop for Session {
         if self.is_done {
             return;
         }
-        // Only does something for a shell.
-        self.crew.look_at_once();
         let wish = self.wish.as_ref().map(|wish| *wish.borrow());
         let has_no_time = self.is_ending || wish == Some(Wish::EndNow);
         if self.crew.is_sandbox() || has_no_time {
+            // On a busy computer our process can be gone before the search is done.
+            self.kill();
+            self.crew.look_at_once();
             self.kill();
         } else {
+            self.crew.look_at_once();
             self.crew.ask_to_end();
         }
     }
@@ -334,7 +339,7 @@ mod tests {
         gone.expect("should be gone");
     }
 
-    /// Nor do they end at once when they are killed.
+    /// One is new since the last search, and none ends at once when it is killed.
     #[test]
     fn a_program_ends_even_if_the_search_for_it_takes_long() {
         let send = |one: &Process, signal| {
@@ -347,14 +352,16 @@ mod tests {
         slow_runtime().block_on(async {
             let mut shell = Stubborn::start(send).await;
             let release = hold_searches();
+            Stubborn::go_on(&mut shell.link, &mut shell.all);
             thread::spawn(move || {
                 thread::sleep(LAST_WAIT + Duration::from_secs(1));
                 drop(release);
             });
 
-            let end = shell.session.end().await;
+            // The shell itself may end before it is killed, since its job is over.
+            let (_, stopped) = shell.session.end().await;
 
-            assert_eq!(end, (Ended::Signal(9), Stopped::Gone));
+            assert_eq!(stopped, Stopped::Gone);
             assert!(shell.all.is_gone());
         });
     }
@@ -365,14 +372,43 @@ mod tests {
         slow_runtime().block_on(async {
             let mut shell = Stubborn::start(Process::send).await;
             let _release = hold_searches();
+            Stubborn::go_on(&mut shell.link, &mut shell.all);
             let ending = shell.session.end();
             assert!(timeout(PAUSE, ending).await.is_err());
-            Stubborn::go_on(&mut shell.link, &mut shell.all);
 
             drop(shell.session);
 
             wait_until_gone(&shell.all).await;
         });
+    }
+
+    #[test]
+    fn those_that_are_known_are_killed_before_the_search() {
+        slow_runtime().block_on(async {
+            let mut shell = Stubborn::start(Process::send).await;
+            let _release = hold_searches();
+            let ending = shell.session.end();
+            assert!(timeout(PAUSE, ending).await.is_err());
+
+            // Nothing is dropped yet.
+            wait_until_gone(&shell.all).await;
+        });
+    }
+
+    /// By now, a search would take them for detached.
+    #[tokio::test]
+    async fn what_was_found_before_is_killed_if_the_runtime_ends() {
+        let shell = Stubborn::start(Process::send).await;
+        let mut session = shell.session;
+        let Crew::Terminal { terminal, .. } = &mut session.crew else {
+            panic!("it has a terminal");
+        };
+        *terminal = "/missing".into();
+        session.is_ending = true;
+
+        drop(session);
+
+        wait_until_gone(&shell.all).await;
     }
 
     #[test]

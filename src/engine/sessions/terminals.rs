@@ -293,6 +293,20 @@ impl Terminals {
         begun.await.expect("should begin");
     }
 
+    /// Does one search after the other, and those from now on only after the sender
+    /// is gone. For this, no session may have started yet.
+    #[cfg(test)]
+    pub fn hold_searches(&self) -> impl Fn() -> std::sync::mpsc::Sender<()> {
+        use crate::family::fake::{hold_searches, slow_runtime};
+        let thread = OwnThread::with("terminals", slow_runtime()).expect("a thread");
+        let handle = thread.handle().clone();
+        assert!(lock(&self.0.thread).replace(thread).is_none());
+        move || {
+            let _runtime = handle.enter();
+            hold_searches()
+        }
+    }
+
     #[cfg(test)]
     pub fn steps(&self) -> &Steps {
         &self.0.steps
@@ -342,6 +356,17 @@ impl Terminals {
         let ending = count.wait_for(|count| count.running <= most);
         let _ = timeout(Duration::from_millis(500), ending).await;
         left
+    }
+
+    /// Ends the thread of all sessions, which kills what `end_all` has left. Without this
+    /// the process could end first, and nobody would do it any more.
+    pub async fn end_thread(&self, limit: Duration) {
+        let thread = lock(&self.0.thread).take();
+        if let Some(thread) = thread
+            && !thread.end(limit).await
+        {
+            tracing::warn!("the programs in terminals may not have ended");
+        }
     }
 }
 
