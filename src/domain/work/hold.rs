@@ -108,6 +108,9 @@ pub struct LeftOver {
     /// A commit that is only here.
     pub commit: Option<Sha>,
     pub change: Change,
+    /// There may be more, since a part of the saved work couldn't be read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_incomplete: bool,
 }
 
 /// Whether the folder has something that isn't committed.

@@ -68,6 +68,10 @@ pub struct Work {
     /// How long it has waited for this commit, once per kind of wait.
     pub waited: Vec<Waited>,
     pub counts: Counts,
+    /// A part that tells what is only here could not be read once. This stays, since
+    /// nobody can tell any more what it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_lost: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +201,7 @@ impl Work {
             wait: None,
             waited: Vec::new(),
             counts: Counts::default(),
+            has_lost: false,
         }
     }
 

@@ -122,6 +122,48 @@ async fn a_work_of_which_nobody_knows_when_it_ended_stays() {
     assert_eq!(stage.work(id).phase, Phase::Merged);
 }
 
+/// Nobody knows what is only in its folder. That isn't the same as nothing.
+#[tokio::test(start_paused = true)]
+async fn a_work_with_a_part_that_can_not_be_read_stays() {
+    let order = "json('[{\"Later\": {\"id\": 1}}]')";
+    for (part, value) in [("head", "5"), ("open", order), ("carried_out", order)] {
+        let (mut stage, id) = merged(Plan::default()).await;
+        stage.works.close().await;
+        stage.damage(&format!(
+            "UPDATE works SET work = json_set(work, '$.{part}', {value})"
+        ));
+        stage.restart().await;
+
+        sleep(DAY * 40).await;
+
+        assert!(is_there(&stage, id), "{part}");
+    }
+}
+
+/// The end of its step saves it, and then its text reads fine.
+#[tokio::test(start_paused = true)]
+async fn a_lost_part_stays_known_when_the_work_is_saved_again() {
+    let (mut stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Plan).await;
+    stage.world.truth().plan.is_loud = true;
+    stage.restart().await;
+    let is_waiting = |state: &WorkState| state.saved.work.wait.is_some() && !state.is_busy;
+    stage.until(ids[0], "waiting", is_waiting).await;
+    stage.wish(ids[0], Wish::Drop).await;
+    stage.works.close().await;
+    stage.damage("UPDATE works SET work = json_set(work, '$.head', 5)");
+    stage.restart().await;
+    stage
+        .until(ids[0], "no step", |state| state.saved.work.step.is_none())
+        .await;
+    stage.works.close().await;
+    stage.restart().await;
+
+    sleep(DAY * 40).await;
+
+    assert!(is_there(&stage, ids[0]));
+}
+
 /// Or it would come back with the next start.
 #[tokio::test(start_paused = true)]
 async fn a_work_that_can_not_be_deleted_stays_until_it_can() {

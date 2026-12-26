@@ -20,6 +20,9 @@ impl Work {
             done: self.carried_out.clone(),
             commit: self.unpushed().cloned(),
             change: self.change(),
+            // Until then, the user is asked about a lost part, and the steps go on from
+            // what is there.
+            is_incomplete: self.has_lost && self.phase.is_over(),
         };
         Some(left).filter(|left| *left != LeftOver::default())
     }

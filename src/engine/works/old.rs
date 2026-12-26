@@ -43,8 +43,8 @@ fn is_old(state: &WorkState, now: Timestamp) -> bool {
     // A time that can't be read counts as this one.
     let is_known = work.since != Timestamp::UNIX_EPOCH;
     let is_time = is_known && now.duration_since(work.since) >= KEPT;
-    // Files or commits that are only in its folder, for example. Without the work, nobody
-    // would tell the user that they are there.
+    // Files or commits that were only in its folder at the end, for example, or a part of
+    // the work that can't be read. Without the work, nobody would tell the user of them.
     let has_left = || work.left_over().is_some();
     work.phase.is_over() && !has_step && is_time && !has_left()
 }
