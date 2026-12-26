@@ -37,6 +37,7 @@ use serde_json::Value;
 
 pub use environment::Environment;
 pub use error::AiError;
+pub(crate) use events::objects_in;
 pub use programs::Programs;
 pub(crate) use prompt::{quote, with_texts};
 pub(crate) use run::is_model;
