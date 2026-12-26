@@ -56,24 +56,25 @@ impl Client {
         self.send_until(None, me, method, parts, body).await
     }
 
-    /// Like [`Client::send_until`], but a refusal with this status comes back as an answer
-    /// if it has a body for which `is_answer` is true.
+    /// Like [`Client::send_until`], but a refusal comes back as an answer if `is_answer` is
+    /// true for its status and its body.
     pub async fn send_or(
         &self,
         me: &str,
         method: Method,
         parts: &[&str],
         body: &Value,
-        (status, is_answer): (u16, fn(&Value) -> bool),
+        is_answer: fn(u16, &Value) -> bool,
         latest: Instant,
     ) -> Result<Answer, Failed> {
         let shared = &*self.shared;
         let url = shared.line.address(parts, &[])?;
         let request = || with_body(method.clone(), &url, body);
         let written = shared.write(me, Api::Rest, Some(latest), &request).await?;
-        if written.reply.status == status
+        let status = written.reply.status;
+        if !written.reply.is_success()
             && let Ok(body) = serde_json::from_slice(&written.reply.body)
-            && is_answer(&body)
+            && is_answer(status, &body)
         {
             let body = Some(body);
             return Ok(Answer { status, body });
