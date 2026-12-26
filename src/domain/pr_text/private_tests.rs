@@ -21,7 +21,7 @@ fn a_path_starts_at_the_folder_of_the_work() {
         ("cd /home/alex/.local/works/3", "cd (work folder)"),
         ("In /data/works/3/", "In (work folder)/"),
         ("In /data/works/3.", "In (work folder)."),
-        ("-I/data/works/3/include", "-Iinclude"),
+        ("-L/data/works/3/lib", "-Llib"),
         ("/data/works/3/.github/a", ".github/a"),
         // Another folder, which still tells no name.
         ("/home/alex/.local/works/31/a", "~/.local/works/31/a"),

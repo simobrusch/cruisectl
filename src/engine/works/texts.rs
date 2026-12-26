@@ -125,7 +125,7 @@ impl Words {
         };
         let filled = fill(template, &facts.saying().sections());
         let part = facts.part(record, Some(&filled.state))?;
-        let body = add_part(&self.hidden.redact(&filled.text), &part);
+        let body = add_part(&filled.text, &part);
         Ok(LoopDeed::Open {
             repo: saved.work.repo.clone(),
             branch: saved.work.branch.clone(),
@@ -245,9 +245,7 @@ impl Facts<'_> {
         let (work, beside) = (&self.saved.work, &self.saved.beside);
         let head = record.before.head.as_ref();
         let head = head.ok_or_else(|| last("nobody knows which commit it is about"))?;
-        // Only the newest commit has the files that the work knows.
         let files = work.files.committed.as_ref();
-        let files = files.filter(|_| work.head.as_ref() == Some(head));
         let saying = self.saying();
         let summary = summary(&SummaryFacts {
             commit: head,

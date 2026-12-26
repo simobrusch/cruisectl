@@ -2,10 +2,14 @@
 
 use serde_json::{Value, json};
 
+use super::story_tests::{failed_check, words};
+use super::world::weak_change;
 use super::*;
-use crate::domain::JiraAccount;
+use crate::domain::fixtures::pr_id;
+use crate::domain::{Fingerprint, JiraAccount, samples};
 use crate::ports::NamedTemplate;
 use crate::secrets::Secret;
+use crate::store::ToldStory;
 
 const TITLE: &str = "Pay by card";
 const PAGE: &str = "https://shop.atlassian.net/browse/PAY-1";
@@ -211,6 +215,68 @@ async fn nothing_of_this_computer_gets_into_the_texts() {
         assert!(!pr.body.contains(secret), "{secret} is in:\n{}", pr.body);
     }
     assert_eq!(pr.body.matches("src/pay.rs").count(), 2, "{}", pr.body);
+}
+
+/// Our part for this work, which has a pull request in a public repo.
+async fn part_of(change: impl FnOnce(&mut SavedWork)) -> String {
+    let plan = Plan {
+        is_public: true,
+        ..Plan::default()
+    };
+    let team = Team::new([]);
+    team.hidden.add(vec![Secret::new("hunter22")]);
+    let stage = Stage::with_team(plan, settings(), Some(team));
+    let (mut saved, mut record) = failed_check();
+    record.step = Step::Describe;
+    record.before.head = Some(Sha("c1".into()));
+    saved.work.pr = Some(pr_id(1));
+    saved.beside.told = Some(ToldStory {
+        title: TITLE.into(),
+        print: Fingerprint::of_details(&samples::details()),
+        changed: None,
+    });
+    change(&mut saved);
+    match words(&stage).deed(&saved, &record).await {
+        Ok(LoopDeed::Describe { part, .. }) => part,
+        _ => panic!("no text"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_reason_for_a_weakened_check_tells_nothing_private() {
+    let part = part_of(|saved| {
+        let WeakChange::Check(weak) = weak_change("w1") else {
+            panic!("a check");
+        };
+        let change = WeakChange::Check(Weakened {
+            was: "let password = \"hunter22\";".into(),
+            ..weak
+        });
+        let reason = "Pay by card needs it, see /home/alex/notes.md.".into();
+        let agreed = Some(Agreed {
+            reason,
+            at: fixtures::at(1),
+        });
+        saved.beside.weakened = Some(vec![SeenChange { change, agreed }]);
+    })
+    .await;
+    assert!(
+        part.contains("the story needs it, see ~/notes.md."),
+        "{part}"
+    );
+    assert!(part.contains("let password = \"***\";"), "{part}");
+}
+
+/// Colleagues could think that nobody has looked at it, or that all is fine.
+#[tokio::test(start_paused = true)]
+async fn a_review_that_nobody_could_read_is_not_called_missing() {
+    let missing = "No other agent has reviewed it yet.";
+    let part = part_of(|_| {}).await;
+    assert!(part.contains(missing), "{part}");
+    let part = part_of(|saved| saved.work.reviewed = Some(Sha("c1".into()))).await;
+    assert!(!part.contains(missing), "{part}");
+    let unknown = "cruisectl doesn't know whether another agent has reviewed it.";
+    assert!(part.contains(unknown), "{part}");
 }
 
 /// A title that a check of the repo would refuse is of no use.

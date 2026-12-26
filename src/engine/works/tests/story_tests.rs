@@ -6,7 +6,6 @@ use super::*;
 use crate::ai::Program;
 use crate::domain::samples;
 use crate::domain::weakened::{ControlFile, Controls};
-use crate::engine::log::Hidden;
 
 /// The message of a commit for the story of the tests.
 fn plan() -> Plan {
@@ -884,19 +883,19 @@ async fn where_not_all_checks_are_known_the_agent_compares_all() {
     }
 }
 
-fn words(stage: &Stage) -> Words {
+pub(super) fn words(stage: &Stage) -> Words {
     let team = stage.team.clone().expect("a team");
     Words {
+        hidden: team.hidden.clone(),
         sources: team,
         folders: stage.world.clone(),
         book: stage.book.clone(),
         github: stage.world.clone(),
         clock: stage.world.clone(),
-        hidden: Hidden::default(),
     }
 }
 
-fn failed_check() -> (SavedWork, StepRecord) {
+pub(super) fn failed_check() -> (SavedWork, StepRecord) {
     let check = Open::Check {
         name: "build".into(),
         run: Some(1),

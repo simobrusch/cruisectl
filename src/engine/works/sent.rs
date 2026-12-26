@@ -2,7 +2,7 @@
 //! written twice and nothing of a person is written over.
 //!
 //! The text is saved before it is sent. So after a crash, only exactly this text is looked
-//! for and sent again, and one that was never saved was never sent.
+//! for, and one that was never saved was never sent.
 
 use std::time::Duration;
 
@@ -145,19 +145,13 @@ impl Kept {
     }
 }
 
-/// The deed for a step that writes a text, once that is saved. A step that is tried again
-/// sends the same text again.
+/// The deed for a step that writes a text, once that is saved.
 pub(super) async fn prepare(
     hub: &Hub,
     saved: &SavedWork,
     record: &StepRecord,
 ) -> Result<(Asked, Kept), Failure> {
     let kept = Kept::read(hub, saved).await?;
-    let again = kept.draft_for(record);
-    if let Some(deed) = again.and_then(|draft| draft.text.deed(&saved.work)) {
-        let me = me(saved)?;
-        return Ok((Asked { me, deed }, kept));
-    }
     let mut asked = ask(hub, saved, record).await?;
     let part = known_part(hub, saved, &kept).await?;
     if let LoopDeed::Describe { was, .. } = &mut asked.deed {

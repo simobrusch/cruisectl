@@ -46,7 +46,9 @@ async fn in_settings<T>(
 ) -> Result<T, Failure> {
     let home = tempfile::tempdir().expect("temp dir");
     if has_folder {
-        std::fs::create_dir(home.path().join("billing")).expect("create");
+        for folder in ["billing", "billing-2"] {
+            std::fs::create_dir(home.path().join(folder)).expect("create");
+        }
     }
     let (text, folder) = (settings.to_string(), home.path().to_path_buf());
     let read = move |are_there: bool| {
@@ -232,18 +234,20 @@ async fn the_settings_of_now_say_what_a_pull_request_looks_like() {
     assert_eq!(of(&repo).await, Ok(expected));
     assert_eq!(of(&of_repo("")).await, Ok(PrMeans::default()));
 
-    // Another folder of the repo, which is missing right now, could say no.
-    let other = repo.replace("~/billing", "~/away");
-    let both = of(&format!("{repo}{other}")).await.expect("means");
-    assert!(!both.public_story);
+    // Another folder of the repo says no, or could if it weren't missing right now.
+    let second = repo.replace("~/billing", "~/billing-2");
+    let away = repo.replace("~/billing", "~/away");
+    let silent = second.replace("public_story = true", "");
+    for (other, tells) in [(second, true), (silent, false), (away, false)] {
+        let both = of(&format!("{repo}{other}")).await.expect("means");
+        assert_eq!(both.public_story, tells, "{other}");
+    }
 }
 
 /// The type of the pull request follows it.
 #[tokio::test(start_paused = true)]
 async fn the_kind_of_a_story_is_known_from_the_board() {
     let office = Office::open(Plan::default()).await;
-    let read = office.settings.clone();
-    drop(read);
     let engine = &office.t.engine;
     let text = of_repo("").replace("~/billing", &office.home.path().display().to_string());
     let sources = Now::new(

@@ -6,7 +6,7 @@ use super::offer::{agent_now, program};
 use super::{Claim, Live};
 use crate::agent::live::{Brief, LiveJob, LiveLogin, NotOpened};
 use crate::ai::Choice;
-use crate::domain::work::{Conversation, WorkId, WorkPlace};
+use crate::domain::work::{Conversation, Work, WorkId, WorkPlace};
 use crate::domain::{AgentAnswer, AgentKind, AgentStart, JiraAccount};
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
@@ -169,9 +169,54 @@ impl Host {
     fn has_work_for(&self, start: &AgentStart) -> bool {
         let works = self.works.states();
         let mut works = works.iter().map(|state| &state.saved.work);
-        works.any(|work| {
-            let is_same = work.branch == start.branch || work.story == start.story;
-            is_same && !work.phase.is_over() && work.repo.eq_ignore_ascii_case(&start.repo)
-        })
+        works.any(|work| is_in_the_way(work, start))
+    }
+}
+
+fn is_in_the_way(work: &Work, start: &AgentStart) -> bool {
+    let is_same = work.branch == start.branch || work.story == start.story;
+    is_same && !work.phase.is_over() && work.repo.eq_ignore_ascii_case(&start.repo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::fixtures::{at, key};
+    use crate::domain::work::Phase;
+
+    #[test]
+    fn one_agent_has_a_story_and_a_branch_in_a_repo() {
+        let start = AgentStart {
+            story: key("PAY-1"),
+            repo: "shop/pay".into(),
+            agent: "claude".into(),
+            model: None,
+            branch: "feat/PAY-1".into(),
+            instructions: String::new(),
+            task: String::new(),
+        };
+        let work = |story, repo: &str, branch: &str| {
+            let id = WorkId(Uuid::nil());
+            Work::new(id, key(story), repo.into(), branch.into(), at(1))
+        };
+        for (story, repo, branch, is_in_the_way_of_it) in [
+            ("PAY-1", "shop/pay", "feat/PAY-1", true),
+            ("PAY-1", "Shop/Pay", "feat/PAY-1-cards", true),
+            ("PAY-2", "shop/pay", "feat/PAY-1", true),
+            ("PAY-2", "shop/pay", "feat/PAY-2", false),
+            ("PAY-1", "shop/web", "feat/PAY-1", false),
+        ] {
+            let work = work(story, repo, branch);
+            assert_eq!(
+                is_in_the_way(&work, &start),
+                is_in_the_way_of_it,
+                "{work:?}"
+            );
+            let over = Work {
+                phase: Phase::Dropped,
+                ..work
+            };
+            assert!(!is_in_the_way(&over, &start));
+        }
     }
 }

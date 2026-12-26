@@ -232,7 +232,10 @@ impl Truth {
         }
         let is_done = match deed {
             LoopDeed::Open { branch, .. } => {
-                let pr = self.prs.iter().find(|pr| pr.branch == *branch);
+                // Without a time, a closed one can belong to something else.
+                let counts = |pr: &&FakePr| pr.state == State::Open || sent.since.is_some();
+                let mut of_branch = self.prs.iter().filter(|pr| pr.branch == *branch);
+                let pr = of_branch.find(counts);
                 return pr.map_or(Sought::NotMade(None), |pr| {
                     Sought::Made(Made::Opened(pr.id.clone()))
                 });

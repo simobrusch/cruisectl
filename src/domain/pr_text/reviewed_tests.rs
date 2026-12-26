@@ -256,6 +256,16 @@ fn no_word_of_a_review_does_anything_on_github() {
     }
 }
 
+/// What stands around each of them counts too.
+#[test]
+fn many_short_points_have_an_end() {
+    let mut answer = answer(Vec::new());
+    answer.checked = vec![words("a"); 2_000];
+    let text = told(&answer).text;
+    let (_, checked) = text.split_once("It has checked:").expect("a list");
+    assert!(checked.chars().count() < MOST + 100, "{}", checked.len());
+}
+
 #[test]
 fn a_long_review_has_an_end() {
     let long = "word ".repeat(400);
