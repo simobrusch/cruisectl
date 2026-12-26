@@ -20,7 +20,7 @@ use crate::agent::{Rights, StepJob, start_of};
 use crate::domain::proof::CriterionId;
 use crate::domain::review::{AiFinding, Asked, Decision, FindingState, Reply, read_review, shape};
 use crate::domain::weakened::{FilePair, Text};
-use crate::domain::work::{Conversation, StepRecord};
+use crate::domain::work::{Conversation, Step, StepRecord};
 use crate::domain::{RemarkId, Sha};
 use crate::store::{NoteKind, SavedWork};
 
@@ -105,7 +105,7 @@ impl Words {
         let commit = commit.ok_or_else(|| unknown("commit"))?;
         let pr = work.pr.as_ref().ok_or_else(|| unknown("pull request"))?;
         // Without a yes of the settings, nothing else is even read.
-        let means = self.sources.means(saved).await?;
+        let means = self.sources.means(saved, Step::Review).await?;
         let limits = limits_of(&means, saved)?;
         let notes = self.book.notes(NoteKind::Finding, work.id).await;
         let known = Findings::of(&notes.map_err(|error| unread(&error))?, work);

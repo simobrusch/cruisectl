@@ -2,13 +2,15 @@
 
 use std::sync::Arc;
 
+use super::reviewer::reviewer_of;
+use crate::ai::Program;
 use crate::config::Config;
 use crate::domain::work::{LoopLimits, LoopRules};
 use crate::engine::blocking::Repeated;
 use crate::engine::create::{DISK_LIMIT, on_disk};
 use crate::engine::github_account::with_names;
 use crate::engine::text::SLOW_DISK;
-use crate::engine::works::Settings;
+use crate::engine::works::{Reviewer, Settings};
 
 /// Reads the settings anew. It is told whether the user surely has some, and then missing
 /// ones are an error. The error is for the user.
@@ -88,7 +90,30 @@ fn settings_of(config: &Config) -> Settings {
         // there. Nobody knows then what the user has set for it.
         rules: of_repo(true, false),
         of_repos,
+        reviewers: reviewers_of(config),
     }
+}
+
+/// Without those that nobody can tell yet. The user is asked once a review begins.
+fn reviewers_of(config: &Config) -> Vec<Reviewer> {
+    let mut all: Vec<Reviewer> = Vec::new();
+    for repo in &config.repos {
+        let Some(name) = &repo.github else {
+            continue;
+        };
+        if all.iter().any(|one| one.repo.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        for writer in Program::ALL.map(Program::command) {
+            let found = reviewer_of(config, repo, writer).ok();
+            all.extend(found.map(|program| Reviewer {
+                repo: name.clone(),
+                writer: writer.into(),
+                program,
+            }));
+        }
+    }
+    all
 }
 
 #[cfg(test)]

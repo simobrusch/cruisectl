@@ -36,7 +36,7 @@ use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, Said, trouble};
 use self::findings::{Findings, decision_note};
 pub use self::outside::{
     Assignment, Book, Changed, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
-    RealClock, Script, Settings, Start, TestRun, Tested,
+    RealClock, Reviewer, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;

@@ -40,13 +40,13 @@ async fn give_agents(hub: &Hub) {
     let saved = hub.works_in_use();
     let works: Vec<Work> = saved.iter().map(|saved| saved.work.clone()).collect();
     let script = &hub.outside.script;
-    let limits = hub.settings().limits;
+    let settings = hub.settings();
     // A mistake in there would stop this for all works, and nobody would notice.
     let program = |work: &Work, step| {
         let saved = saved.iter().find(|saved| saved.work.id == work.id)?;
-        catch_unwind(AssertUnwindSafe(|| script.program(saved, step))).ok()
+        catch_unwind(AssertUnwindSafe(|| script.program(saved, step, &settings))).ok()
     };
-    for id in may_start(&works, &hub.queue(), &limits, program) {
+    for id in may_start(&works, &hub.queue(), &settings.limits, program) {
         // The next look counts only the agents that are saved, so each has to be
         // there before it.
         let (done, saved) = oneshot::channel();

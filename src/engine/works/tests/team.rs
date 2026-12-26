@@ -145,7 +145,7 @@ impl Sources for Team {
         self.story.lock().expect("a story").clone().map(Box::new)
     }
 
-    async fn means(&self, _: &SavedWork) -> Result<Means, Failure> {
+    async fn means(&self, _: &SavedWork, _: Step) -> Result<Means, Failure> {
         self.means.lock().expect("means").clone()
     }
 }
@@ -209,8 +209,8 @@ fn without_findings(record: &StepRecord) -> StepRecord {
 
 #[async_trait]
 impl Script for WithPr {
-    fn program(&self, saved: &SavedWork, step: Step) -> String {
-        self.words.program(saved, step)
+    fn program(&self, saved: &SavedWork, step: Step, settings: &Settings) -> String {
+        self.words.program(saved, step, settings)
     }
 
     async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {

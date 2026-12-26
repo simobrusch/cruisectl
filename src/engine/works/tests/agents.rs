@@ -92,7 +92,7 @@ impl Script for World {
         None
     }
 
-    fn program(&self, _: &SavedWork, _: Step) -> String {
+    fn program(&self, _: &SavedWork, _: Step, _: &Settings) -> String {
         assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()
     }

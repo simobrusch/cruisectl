@@ -13,7 +13,7 @@ use tokio::time::timeout;
 
 use super::build::{self, Undo};
 use super::findings::{Findings, Standing};
-use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
+use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script, Settings};
 use super::review::{self, Given};
 use super::{commit, plan, test_run};
 use crate::agent::live::story_data;
@@ -43,8 +43,8 @@ pub trait Sources: Send + Sync {
     /// The story as it is now.
     async fn story(&self, saved: &SavedWork) -> Result<Box<StoryDetails>, Failure>;
 
-    /// What the settings say now.
-    async fn means(&self, saved: &SavedWork) -> Result<Means, Failure>;
+    /// What the settings say now about this step.
+    async fn means(&self, saved: &SavedWork, step: Step) -> Result<Means, Failure>;
 }
 
 /// What a work may use.
@@ -310,9 +310,12 @@ pub(super) fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, 
 
 #[async_trait]
 impl Script for Words {
-    fn program(&self, saved: &SavedWork, _: Step) -> String {
-        // Only one program can do steps so far, so the reviewer is the same.
-        saved.beside.agent.clone().unwrap_or_default()
+    fn program(&self, saved: &SavedWork, step: Step, settings: &Settings) -> String {
+        let writer = saved.beside.agent.as_deref().unwrap_or_default();
+        match step {
+            Step::Review => settings.reviewer_of(&saved.work.repo, writer).into(),
+            _ => writer.into(),
+        }
     }
 
     async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
@@ -333,7 +336,7 @@ impl Script for Words {
         }
         let wanted = Wanted::of(open, saved.beside.weakened.as_deref())?;
         // Without a yes of the settings, nothing else is even read.
-        let means = self.sources.means(saved).await?;
+        let means = self.sources.means(saved, step).await?;
         let limits = limits_of(&means, saved)?;
         let guide = self.folders.guide(&saved.work.place()).await?;
         let story = self.sources.story(saved).await?;

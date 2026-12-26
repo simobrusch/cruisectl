@@ -518,3 +518,26 @@ async fn a_reviewer_hears_what_nobody_can_read_or_knows() {
     saved.work.pr = None;
     assert!(stage.words().job(&saved, &record).await.is_err());
 }
+
+/// One of them can have reached its limit while the other one can go on.
+#[tokio::test(start_paused = true)]
+async fn a_review_counts_for_the_program_that_does_it() {
+    let (stage, id) = office([finds_nothing()]).await;
+    let mut saved = stage.saved(id);
+    saved.beside.agent = Some("claude".into());
+    let settings = Settings {
+        reviewers: vec![Reviewer {
+            repo: saved.work.repo.clone(),
+            writer: "claude".into(),
+            program: "opencode".into(),
+        }],
+        ..settings()
+    };
+    let words = stage.words();
+    let does = |step| words.program(&saved, step, &settings);
+    assert_eq!(does(Step::Review), "opencode");
+    assert_eq!(
+        (does(Step::Plan), does(Step::Fix)),
+        ("claude".into(), "claude".into())
+    );
+}

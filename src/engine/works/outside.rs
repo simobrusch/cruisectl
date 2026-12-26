@@ -241,8 +241,8 @@ pub struct Assignment {
 /// answers mean. It changes nothing.
 #[async_trait]
 pub trait Script: Send + Sync {
-    /// The program that does this step.
-    fn program(&self, saved: &SavedWork, step: Step) -> String;
+    /// The program that does this step, as far as these settings tell.
+    fn program(&self, saved: &SavedWork, step: Step, settings: &Settings) -> String;
 
     /// The job for this step of an agent. It can take minutes while a service doesn't
     /// answer, and ends at once if nobody waits for it any more.
@@ -309,6 +309,15 @@ pub struct Settings {
     pub rules: LoopRules,
     /// Rules of single repos, such as `shop/pay`.
     pub of_repos: Vec<(String, LoopRules)>,
+    pub reviewers: Vec<Reviewer>,
+}
+
+/// That another program reviews in a repo than the one that has written the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reviewer {
+    pub repo: String,
+    pub writer: String,
+    pub program: String,
 }
 
 impl Settings {
@@ -316,5 +325,13 @@ impl Settings {
         let mut repos = self.of_repos.iter();
         let own = repos.find(|(name, _)| name.eq_ignore_ascii_case(repo));
         own.map_or(self.rules, |(_, rules)| *rules)
+    }
+
+    /// The program that reviews what this one has written.
+    pub fn reviewer_of<'a>(&'a self, repo: &str, writer: &'a str) -> &'a str {
+        let mut reviewers = self.reviewers.iter();
+        let other =
+            reviewers.find(|one| one.repo.eq_ignore_ascii_case(repo) && one.writer == writer);
+        other.map_or(writer, |one| &one.program)
     }
 }

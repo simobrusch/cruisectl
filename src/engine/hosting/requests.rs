@@ -140,7 +140,7 @@ fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
     agents.iter().any(|entry| entry.name == agent)
 }
 
-fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
+pub(super) fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
     let is_it = |repo: &&RepoConfig| {
         let github = repo.github.as_ref();
         github.is_some_and(|github| github.eq_ignore_ascii_case(name))
