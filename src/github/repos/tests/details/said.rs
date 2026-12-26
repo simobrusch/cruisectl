@@ -535,19 +535,91 @@ async fn what_became_of_the_review_by_copilot_is_known() {
         assert_eq!(pr.copilot_review(), expected);
     }
 
-    let mut approved = overview();
-    approved["state"] = json!("APPROVED");
-    approved["submittedAt"] = json!(LATE);
-    let mut pr = with(&json!({"reviews": [approved]}));
-    pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [approved]});
-    assert_eq!(read(pr).await.copilot_review(), CopilotReview::Finished);
-
     // It was asked once more.
     let mut again = with(&json!({"reviews": [overview()]}));
     again["reviewRequests"] = json!({"totalCount": 1, "nodes": [
         {"asCodeOwner": false, "requestedReviewer": copilot()},
     ]});
     assert_eq!(read(again).await.copilot_review(), CopilotReview::Waiting);
+
+    // GitHub says who is a person.
+    let mut similar = with(&json!({"reviews": []}));
+    similar["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": person(105, "copilot-pull-request-reviewer1")},
+    ]});
+    assert_eq!(read(similar).await.copilot_review(), CopilotReview::None);
+}
+
+/// If a repo lets Copilot approve, GitHub dismisses that with the next push, and Copilot
+/// looks again. Another request would cost once more.
+#[tokio::test(start_paused = true)]
+async fn what_copilot_says_after_an_approval_counts() {
+    let by_copilot = |state: &str, commit: &str, at: &str| {
+        let mut review = overview();
+        review["state"] = json!(state);
+        review["commit"]["oid"] = json!(commit);
+        review["submittedAt"] = json!(at);
+        review
+    };
+    let approved = |at: &str| by_copilot("APPROVED", "a1", at);
+    let dismissed = by_copilot("DISMISSED", "a0", EARLY);
+    let standing = by_copilot("APPROVED", "a0", EARLY);
+    let looked = by_copilot("COMMENTED", "a1", LATE);
+    let unable = "Copilot was unable to review this pull request";
+    let mut refused = looked.clone();
+    refused["body"] = json!(unable);
+    let refused = (refused, CopilotReview::Refused(unable.into()));
+    let finished = |review: Value| (review, CopilotReview::Finished);
+
+    for old in [&dismissed, &standing] {
+        for (new, expected) in [
+            finished(looked.clone()),
+            finished(approved(LATE)),
+            refused.clone(),
+        ] {
+            // Nothing says whether the short list has dismissed ones.
+            for short in [vec![], vec![old.clone()]] {
+                let mut pr = with(&json!({"reviews": [old, new]}));
+                let count = short.len();
+                pr["latestOpinionatedReviews"] = json!({"totalCount": count, "nodes": short});
+                let pr = read(pr).await;
+                assert_eq!(pr.copilot_review(), expected, "{old} {new}");
+                let of_copilot = pr.reviewers.iter().filter(|x| x.ai.is_some());
+                assert_eq!(of_copilot.count(), 1, "{:?}", pr.reviewers);
+            }
+        }
+    }
+
+    let mut only = with(&json!({"reviews": [approved(LATE)]}));
+    only["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [approved(LATE)]});
+    let only = read(only).await;
+    assert_eq!(only.copilot_review(), CopilotReview::Finished);
+    assert_eq!(only.reviewers[0].verdict, Verdict::Approved);
+    let mut only = with(&json!({"reviews": [standing]}));
+    only["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [standing]});
+    assert_eq!(read(only).await.copilot_review(), CopilotReview::Old);
+}
+
+/// The token may not read the checks, and that stays so.
+#[tokio::test(start_paused = true)]
+async fn checks_that_nobody_may_read_hide_no_review() {
+    for (reviews, expected) in [
+        (vec![overview()], CopilotReview::Finished),
+        (vec![], CopilotReview::None),
+    ] {
+        let world = world(with(&json!({"reviews": reviews}))).await;
+        let mut answer = world.edit(|shop| shop.answer_in_full(7));
+        let at = "/repository/pullRequest/newest/nodes/0/commit";
+        answer.pointer_mut(at).expect("a commit")["statusCheckRollup"] = Value::Null;
+        let path = "repository.pullRequest.newest.nodes.0.commit.statusCheckRollup";
+        let reply = Reply::graph(&answer, &[("FORBIDDEN", path)]);
+        world.edit(|shop| shop.whole = Some(reply));
+
+        let pr = only(world.fetch(&whole()).await);
+
+        assert!(pr.clean.gaps().contains(&Gap::ChecksNotReadable));
+        assert_eq!(pr.copilot_review(), expected);
+    }
 }
 
 #[tokio::test(start_paused = true)]

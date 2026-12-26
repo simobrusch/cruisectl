@@ -1,7 +1,14 @@
 //! What became of a review by Copilot. One that it couldn't do looks nearly like one
 //! that found nothing.
 
-use super::{Gap, Pr, Verdict, is_copilot};
+use super::{Gap, Pr, is_copilot};
+
+/// How a gap calls the reviews, if some couldn't be read.
+pub const UNREAD_REVIEWS: &str = "reviews";
+/// The same for everybody who was asked for one.
+pub const UNREAD_REVIEWERS: &str = "all reviewers";
+/// The same for something that GitHub didn't name.
+pub const UNREAD_PR: &str = "all of the pull request";
 
 /// How Copilot begins if it couldn't look, such as without quota or if it can read none
 /// of the files.
@@ -31,44 +38,50 @@ impl Pr {
     /// What became of the newest review by Copilot. A colleague with a similar name is
     /// somebody else.
     pub fn copilot_review(&self) -> CopilotReview {
-        let all = self.reviewers.iter();
-        let mut of_copilot = all.filter(|review| {
-            let is_waiting = review.verdict == Verdict::Waiting;
-            // GitHub marks what Copilot has written, but not a request.
-            let is_sure = is_waiting || review.ai.is_some();
-            is_sure && !review.is_team && is_copilot(&review.person.name)
-        });
-        if of_copilot
-            .clone()
-            .any(|review| review.verdict == Verdict::Waiting)
-        {
+        let gaps = self.clean.gaps();
+        // GitHub doesn't mark a request, but it says whether a person was asked.
+        let is_asked = |gap: &Gap| matches!(gap, Gap::AiReviewPending(who) if is_copilot(who));
+        if gaps.iter().any(is_asked) {
             return CopilotReview::Waiting;
         }
-        if !self.is_read_whole() {
+        if self.remarks.is_none() || gaps.iter().any(can_hide_reviews) {
             return CopilotReview::NotRead;
         }
-        let Some(review) = of_copilot.next_back() else {
+        let mut reviews = self.reviewers.iter();
+        let found = reviews.find_map(|review| {
+            let is_its = !review.is_team && is_copilot(&review.person.name);
+            Some((review, review.ai.as_ref().filter(|_| is_its)?))
+        });
+        let Some((review, ai)) = found else {
             return CopilotReview::None;
         };
-        let is_outdated = |gap: &Gap| matches!(gap, Gap::AiReviewOutdated(who) if is_copilot(who));
-        let gaps = self.clean.gaps();
-        if review.commit.as_ref() != Some(&self.head) || gaps.iter().any(is_outdated) {
+        if review.commit.as_ref() != Some(&self.head) {
             return CopilotReview::Old;
         }
         let told = gaps.iter().find_map(|gap| match gap {
             Gap::AiReviewUnclear { who, says } if is_copilot(who) => Some(says),
             _ => None,
         });
-        // GitHub tells the effort of a real one. Of an approval, it isn't read.
-        let may_lack = review.verdict == Verdict::Approved;
-        let ai = review.ai.as_ref();
-        let without_effort = ai.filter(|ai| ai.effort.is_none() && !may_lack);
-        let doubt = told.or(without_effort.map(|ai| &ai.first_line));
-        match doubt {
+        // GitHub tells the effort of a real one.
+        let without_effort = ai.effort.is_none().then_some(&ai.first_line);
+        match told.or(without_effort) {
             Some(says) if is_refusal(says) => CopilotReview::Refused(says.clone()),
             Some(says) => CopilotReview::Unclear(says.clone()),
             None => CopilotReview::Finished,
         }
+    }
+}
+
+/// Whether there may be a review or a request that nobody has seen. Other gaps can stay
+/// for good, such as a missing right to read the checks, and then nobody would ever ask
+/// Copilot.
+fn can_hide_reviews(gap: &Gap) -> bool {
+    match gap {
+        Gap::NotReadYet => true,
+        Gap::SourceFailed(what) | Gap::MoreThanWeRead(what) => {
+            [UNREAD_REVIEWS, UNREAD_REVIEWERS, UNREAD_PR].contains(&what.as_str())
+        }
+        _ => false,
     }
 }
 

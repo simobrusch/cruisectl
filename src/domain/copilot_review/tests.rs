@@ -67,20 +67,25 @@ fn a_gap_of_another_ai_is_none_of_copilot() {
     assert_eq!(told, CopilotReview::Finished);
     let told = of(both(), vec![Gap::AiReviewOutdated("other-bot".into())]);
     assert_eq!(told, CopilotReview::Finished);
-    let told = of(both(), vec![Gap::AiReviewOutdated("Copilot".into())]);
-    assert_eq!(told, CopilotReview::Old);
+    let told = of(both(), vec![Gap::AiReviewPending("other-bot".into())]);
+    assert_eq!(told, CopilotReview::Finished);
     let told = of(both(), vec![unclear("Copilot")]);
     assert_eq!(told, CopilotReview::Unclear("Hello.".into()));
 }
 
 #[test]
 fn a_review_that_may_be_hidden_is_not_missing() {
-    let unread = Gap::SourceFailed("reviews".into());
-    assert_eq!(of(vec![], vec![unread.clone()]), CopilotReview::NotRead);
-    assert_eq!(
-        of(vec![by("Copilot")], vec![unread]),
-        CopilotReview::NotRead
-    );
+    for unread in [
+        Gap::NotReadYet,
+        Gap::SourceFailed("reviews".into()),
+        Gap::MoreThanWeRead("reviews".into()),
+        Gap::SourceFailed("all reviewers".into()),
+        Gap::SourceFailed("all of the pull request".into()),
+    ] {
+        let told = |reviews| of(reviews, vec![unread.clone()]);
+        assert_eq!(told(vec![]), CopilotReview::NotRead, "{unread:?}");
+        assert_eq!(told(vec![by("Copilot")]), CopilotReview::NotRead);
+    }
 
     let without_remarks = Pr {
         remarks: None,
@@ -90,14 +95,29 @@ fn a_review_that_may_be_hidden_is_not_missing() {
     assert_eq!(without_remarks.copilot_review(), CopilotReview::NotRead);
 }
 
-/// A check that waits for somebody hides nothing about the review.
+/// Many of these stay, such as a missing right, and nobody would ever ask Copilot.
 #[test]
 fn other_gaps_change_nothing() {
-    let other = Gap::StillRunning("Test".into());
-    assert_eq!(
-        of(vec![by("Copilot")], vec![other]),
-        CopilotReview::Finished
-    );
+    for other in [
+        Gap::StillRunning("Test".into()),
+        Gap::ChecksNotReadable,
+        Gap::SourceFailed("the checks".into()),
+        Gap::SourceFailed("the rules of main".into()),
+        Gap::SourceFailed("changed files".into()),
+        Gap::SourceFailed("workflow runs".into()),
+        // The short list, which has only opinions.
+        Gap::SourceFailed("all reviews".into()),
+        Gap::MoreThanWeRead("checks".into()),
+        Gap::MoreThanWeRead("comments".into()),
+    ] {
+        let told = |reviews| of(reviews, vec![other.clone()]);
+        assert_eq!(
+            told(vec![by("Copilot")]),
+            CopilotReview::Finished,
+            "{other:?}"
+        );
+        assert_eq!(told(vec![]), CopilotReview::None, "{other:?}");
+    }
 }
 
 #[test]
@@ -127,25 +147,24 @@ fn a_review_without_an_effort_proves_nothing() {
     let unable = "Copilot was unable to review this pull request.";
     let refused = CopilotReview::Refused(unable.into());
     assert_eq!(of(vec![without(unable)], vec![]), refused);
-
-    // Of an approval, GitHub's short list tells no effort, and the gaps say the rest.
-    let approved = Review {
-        verdict: Verdict::Approved,
-        ..without("")
-    };
-    assert_eq!(of(vec![approved], vec![]), CopilotReview::Finished);
 }
 
-/// The request is newer than the review that is there.
+/// The request is newer than the review that is there, and known from the short list.
 #[test]
 fn a_review_that_was_asked_for_again_is_not_finished() {
-    let asked = Review {
+    let asked = || Review {
         verdict: Verdict::Waiting,
         ai: None,
         ..by("Copilot")
     };
-    assert_eq!(
-        of(vec![by("Copilot"), asked], vec![]),
-        CopilotReview::Waiting
-    );
+    let pending = Gap::AiReviewPending("Copilot".into());
+    for gaps in [
+        vec![pending.clone()],
+        vec![Gap::NotReadYet, pending.clone()],
+        vec![Gap::SourceFailed("reviews".into()), pending],
+    ] {
+        assert_eq!(of(vec![asked()], gaps), CopilotReview::Waiting);
+    }
+    // GitHub says that it is a person.
+    assert_eq!(of(vec![asked()], vec![]), CopilotReview::None);
 }

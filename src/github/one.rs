@@ -14,7 +14,9 @@ use super::prs::{
     reviewer, shown, without_and_with_teams,
 };
 use super::reader::Reader;
-use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Repeat, Review};
+use crate::domain::{
+    AiRemark, Check, Gap, Person, PrId, RemarkHead, Repeat, Review, UNREAD_PR, UNREAD_REVIEWS,
+};
 use said::{Around, Comment, Said, Thread, Written, lists_of_said, who};
 
 /// GitHub gives no more at once.
@@ -485,7 +487,7 @@ impl Gathered {
         let named = [
             self.threads.gap("comments"),
             self.comments.gap("comments"),
-            self.reviews.gap("reviews"),
+            self.reviews.gap(UNREAD_REVIEWS),
             self.files.gap("changed files"),
             // Runs that GitHub refused are a gap of their own.
             self.suites
@@ -493,8 +495,7 @@ impl Gathered {
                 .filter(|_| !self.lacks_suites),
         ];
         let is_cut = named[..3].iter().any(Option::is_some);
-        let all = "all of the pull request";
-        let refused = self.lacks_more.then(|| Gap::SourceFailed(all.into()));
+        let refused = self.lacks_more.then(|| Gap::SourceFailed(UNREAD_PR.into()));
         let gaps = named.into_iter().flatten().chain(moved.gap);
         let mut gaps: Vec<Gap> = gaps.chain(refused).collect();
         let checks = match self.without_checks {
