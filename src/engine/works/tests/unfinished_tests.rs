@@ -196,7 +196,11 @@ async fn no_agent_touches_files_that_no_agent_made() {
     assert_eq!(files(&stage), "start+form+mine");
     assert_eq!(pushed(&stage), "start+form");
     assert_eq!(jobs(&stage).len(), 3);
+}
 
+#[tokio::test(start_paused = true)]
+async fn the_work_goes_on_once_the_user_has_undone_the_changes() {
+    let (stage, id) = with_files_of_the_user([]).await;
     change(&stage, |files| *files = files.replace("+mine", ""));
     stage.wish(id, Wish::Go).await;
     stage.until_phase(id, Phase::Clean).await;

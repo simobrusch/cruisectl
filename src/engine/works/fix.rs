@@ -3,25 +3,33 @@
 
 use serde_json::{Value, json};
 
-use super::build::{RULES, Undo};
+use super::build::{self, RULES, Undo};
 use super::open_points::OnGitHub;
 use super::outside::{Built, Failure, NoJob, Reading};
-use super::words::{CANNOT, Words, cannot, no_answer};
+use super::words::{CANNOT, Words, cannot, no_answer, unread};
 use crate::domain::StoryDetails;
 use crate::domain::work::{
-    Answer, FixOrder, NO_ANSWERS, NotTold, Open, PointFacts, Settled, Work, answers_shape,
-    fix_order, read_answers,
+    Answer, FixOrder, NO_ANSWERS, NotTold, Open, PointFacts, Settled, StepRecord, Work,
+    answers_shape, fix_order, read_answers,
 };
 
 /// If nothing is open but what the user wants, or tests that fail.
 const TASK: &str = "Your change is in a pull request. Go on with it now: do what `orders`, `undo` \
     and `failed_tests` in `data` ask for, as far as they are there.";
 
-/// If nothing is open, but an earlier try has changed files and never said that it is done.
+/// If nothing is open, but the folder has changes that an earlier try can have left half done.
+/// Nobody can tell them from those of the user for sure, and what is taken back is gone.
 const LEFT_OVER: &str = "Your change is in a pull request, and by now nothing is open there that \
-    you could do something about. But this folder still has changes of an earlier try that never \
-    came to its end, and all files here are going to be committed. Compare the folder with the \
-    newest commit. Finish a change if the story needs it, and take back all others.";
+    you could do something about. But this folder has changes that aren't committed, and all \
+    files here are going to be. The changes can be from an earlier try that never came to its \
+    end, but also from the user. Compare the folder with the newest commit. Finish what the \
+    story needs. Take a change back only if you are sure that it is from such a try, for \
+    example since you remember making it. Leave every other change as it is and name it in \
+    `cannot`, so that the user can decide.";
+
+/// If no agent can have made the changes. Short enough to be read as a whole in the question.
+const NOT_OURS: &str = "the folder has changes that no agent made. Undo them, or take over and \
+    hand it back to keep them";
 
 /// What the writer was given. Its answer names the comments by their number.
 #[derive(Clone)]
@@ -38,14 +46,15 @@ pub(super) struct Order {
 }
 
 impl Words {
-    /// What to tell the writer. `known` was read for the points in `told`.
+    /// What to tell the writer. `known` was read for the points that the step was told of.
     pub(super) async fn order(
         &self,
         work: &Work,
-        told: &[Open],
+        record: &StepRecord,
         story: &StoryDetails,
         known: &OnGitHub,
     ) -> Result<Order, NoJob> {
+        let told = &record.before.told;
         let findings = self.findings(work).await?;
         let head = work.pushed.as_ref().ok_or_else(|| Failure {
             why: "nobody knows which commit it is about".into(),
@@ -92,6 +101,10 @@ impl Words {
                     }
                 });
             }
+            if !self.can_be_ours(work, record).await? {
+                let why = NOT_OURS.into();
+                return Err(Failure { why, again: false }.into());
+            }
         }
         let given = Given {
             asked: order.asked.clone(),
@@ -102,6 +115,17 @@ impl Words {
             given,
             is_left_over: !has_task,
         })
+    }
+
+    /// Whether an agent can have made the changes in the folder since the last push.
+    async fn can_be_ours(&self, work: &Work, record: &StepRecord) -> Result<bool, Failure> {
+        // Somebody looks at the folder between two steps, so these came after the last agent.
+        if !work.files.is_uncommitted() {
+            return Ok(false);
+        }
+        let steps = self.book.steps(work.id).await;
+        let steps = steps.map_err(|error| unread(&error))?;
+        Ok(build::has_begun(&steps.items, record.id))
     }
 
     /// What the writer says about the comments.

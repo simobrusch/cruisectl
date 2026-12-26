@@ -108,7 +108,7 @@ impl Files {
     }
 
     /// Whether the newest files that are known are only in the folder.
-    pub(super) fn is_uncommitted(&self) -> bool {
+    pub fn is_uncommitted(&self) -> bool {
         !self.trees.is_empty() && self.trees.last() != self.committed.as_ref()
     }
 

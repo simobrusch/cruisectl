@@ -18,7 +18,10 @@ pub(super) const RULES: &str = "Rules:\n\
     silence no warnings.\n\
     - Don't commit, don't push, don't use `git stash` and don't change the branch. After the \
     tests have passed, your files are committed for you: all but those that Git ignores. So leave \
-    none that don't belong to the story.\n\
+    none of your own that don't belong to the story.\n\
+    - The folder can have changes of somebody else that are committed nowhere. Unless the user \
+    asks for it here, never take back or delete a change if you can't tell that an agent made \
+    it. Leave it as it is.\n\
     - Change only what the story needs.";
 const ONE_PART: &str = "Your answer has only one part.";
 
@@ -105,8 +108,16 @@ fn settings(file: &ControlFile) -> Value {
 /// Whether an agent has begun to change files before this step, for the same push. `steps`
 /// are in their order.
 pub(super) fn has_begun(steps: &[StepLine], now: Uuid) -> bool {
+    let had_no_agent = |step: Uuid| {
+        steps.iter().any(|line| {
+            let end = matches!(&line.part, StepPart::Ended { spent, .. } if *spent == Some(Spent::NO_AGENT));
+            line.step == step && end
+        })
+    };
     let began = steps.iter().rev().filter_map(|line| match &line.part {
-        StepPart::Began(record) if record.id != now => Some(record.step),
+        StepPart::Began(record) if record.id != now && !had_no_agent(record.id) => {
+            Some(record.step)
+        }
         _ => None,
     });
     let mut since_push = began.take_while(|step| !matches!(step, Step::Push | Step::MergeMain));
