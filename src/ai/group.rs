@@ -189,8 +189,8 @@ impl Group {
     }
 }
 
-/// For a run that is given up in the middle, or takes too long to end. There is no time for a search
-/// here, but the guard does one.
+/// For a run that is given up in the middle, or takes too long to end. There is
+/// no time for a search here, but the guard does one.
 impl Drop for Group {
     fn drop(&mut self) {
         if !self.is_over {
