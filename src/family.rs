@@ -201,7 +201,12 @@ impl Process {
     }
 
     pub fn is_there(&self) -> bool {
-        Self::read(self.id).is_some_and(|now| now.start == self.start)
+        self.now().is_some()
+    }
+
+    /// How it is now, or `None` if it has ended.
+    pub fn now(&self) -> Option<Self> {
+        Self::read(self.id).filter(|now| now.start == self.start)
     }
 }
 

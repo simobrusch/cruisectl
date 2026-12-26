@@ -190,8 +190,11 @@ impl Session {
     async fn end(&mut self) -> (Ended, Stopped) {
         self.is_ending = true;
         // On a busy computer the search can take long, and the engine may not wait for
-        // it. So first those that are known already.
-        self.kill();
+        // it. So first those that are known already. A sandbox ends with us anyway, and
+        // there, whoever isn't known yet could go on once the others have ended.
+        if !self.crew.is_sandbox() {
+            self.kill();
+        }
         let mut last = None;
         let is_rest_gone = loop {
             self.crew.look().await;
@@ -280,8 +283,10 @@ fn how(status: ExitStatus, in_bwrap: bool) -> Ended {
 #[cfg(test)]
 mod tests {
     use std::process::Stdio;
+    use std::sync::Mutex;
     use std::thread;
 
+    use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
 
     use super::super::crew::Send;
@@ -395,20 +400,66 @@ mod tests {
         });
     }
 
-    /// By now, a search would take them for detached.
+    /// The search between the two kills can be too slow.
     #[tokio::test]
-    async fn what_was_found_before_is_killed_if_the_runtime_ends() {
-        let shell = Stubborn::start(Process::send).await;
-        let mut session = shell.session;
-        let Crew::Terminal { terminal, .. } = &mut session.crew else {
-            panic!("it has a terminal");
-        };
-        *terminal = "/missing".into();
+    async fn what_was_found_before_is_killed_first_if_the_runtime_ends() {
+        static KILLED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+        let script = "trap '' HUP; for _ in 1 2; do sleep 1000 & echo $!; done; wait";
+        let mut command = Command::new("setsid");
+        command.args(["sh", "-c", script]);
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
+        let mut child = command.spawn().expect("start");
+        let output = child.stdout.take().expect("an output");
+        let mut lines = BufReader::new(output).lines();
+        let mut all = Started(Vec::new());
+        for _ in 0..2 {
+            let line = lines.next_line().await.expect("read").expect("a line");
+            all.0.push(process(&line));
+        }
+        let [known, new] = [all.0[0], all.0[1]];
+        let id = id_of(child.id().expect("it runs")).expect("an id");
+        // The shell itself is ended in another way, too.
+        let mut crew = Crew::in_terminal(id, "/dev/null".into(), |one, _| {
+            KILLED.lock().expect("a list").push(one.id);
+        });
+        crew.look().await;
+        if let Crew::Terminal { known: found, .. } = &mut crew {
+            found.retain(|one| *one == known);
+        }
+        let mut session = Session::new(child, crew).expect("a thread");
         session.is_ending = true;
 
         drop(session);
 
-        wait_until_gone(&shell.all).await;
+        let mut killed = KILLED.lock().expect("a list").clone();
+        killed.retain(|one| *one != id.as_raw_nonzero().get());
+        assert_eq!(killed[0], known.id);
+        killed[1..].sort_unstable();
+        let mut both = [known.id, new.id];
+        both.sort_unstable();
+        assert_eq!(killed[1..], both);
+    }
+
+    /// Whoever was started since the last search would go on for a moment. It ends with
+    /// us anyway.
+    #[test]
+    fn in_a_sandbox_nobody_is_killed_before_the_search() {
+        slow_runtime().block_on(async {
+            let child = Command::new("sleep").arg("1000").spawn().expect("start");
+            let id = child.id().expect("it runs");
+            let all = Started(vec![process(&id.to_string())]);
+            let mut crew = Crew::with_pipes(id_of(id).expect("an id"), "NOT=there".into());
+            crew.look().await;
+            assert_eq!(crew.left(), all.0);
+            let mut session = Session::new(child, crew).expect("a thread");
+            let release = hold_searches();
+
+            assert!(timeout(20 * PAUSE, session.end()).await.is_err());
+            assert!(!all.is_gone());
+
+            drop(release);
+            assert_eq!(session.end().await, (Ended::Signal(9), Stopped::Gone));
+        });
     }
 
     #[test]
