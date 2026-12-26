@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Open, OrderId, RED_TESTS,
-    RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting, Why, WorkId,
+    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Need, Open, OrderId,
+    RED_TESTS, RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting,
+    Why, WorkId,
 };
 use crate::domain::{PrId, Sha, StoryKey};
 
@@ -67,6 +68,10 @@ pub struct Work {
     /// How long it has waited for this commit, once per kind of wait.
     pub waited: Vec<Waited>,
     pub counts: Counts,
+    /// A part that tells what is only here could not be read once. This stays, since
+    /// nobody can tell any more what it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_lost: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +137,9 @@ pub struct Counts {
     pub failed: u8,
     /// Failed runs of our own tests in a row.
     pub red: u8,
+    /// Whether the last run of our own tests failed, whatever the user has said since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_red: bool,
     /// Merges of the main branch since the user had a say.
     pub merges: u8,
     /// Reviews since the user had a say.
@@ -149,6 +157,8 @@ impl Counts {
             steps: 0,
             failed: TRIES,
             red: RED_TESTS,
+            // Tests that pass would push what an agent may have built only by half.
+            is_red: false,
             merges: MERGES,
             reviews: REVIEWS,
             is_merged: true,
@@ -191,12 +201,23 @@ impl Work {
             wait: None,
             waited: Vec::new(),
             counts: Counts::default(),
+            has_lost: false,
         }
     }
 
     /// The commit that is only here, if there is one.
     pub fn unpushed(&self) -> Option<&Sha> {
         self.head.as_ref().filter(|_| self.head != self.pushed)
+    }
+
+    /// Whether the user is asked about a step that needs a login at GitHub, so that another
+    /// one can help, and whether it is still the question that they saw at `seen`.
+    pub fn may_change_login(&self, seen: Timestamp) -> bool {
+        let asks = matches!(
+            &self.hold,
+            Some(Hold::Needs(Need::StepFailed { step, .. })) if step.needs_login()
+        );
+        asks && self.since == seen
     }
 
     /// Whether it is known which story and which branch it is about.
@@ -233,6 +254,21 @@ impl Work {
         } else {
             None
         }
+    }
+
+    /// What all steps together may still cost.
+    pub fn micro_dollars_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.micro_dollars, self.spent.micro_dollars.unwrap_or(0))
+    }
+
+    /// How long all steps together may still take.
+    pub fn seconds_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.seconds, self.spent.seconds)
+    }
+
+    fn left(&self, limit: u64, used: u64) -> u64 {
+        let times = u64::from(self.counts.more).saturating_add(1);
+        limit.saturating_mul(times).saturating_sub(used)
     }
 
     /// An ID that this work has never had. The time keeps it apart even if the

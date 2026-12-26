@@ -20,6 +20,9 @@ impl Work {
             done: self.carried_out.clone(),
             commit: self.unpushed().cloned(),
             change: self.change(),
+            // Until then, the user is asked about a lost part, and the steps go on from
+            // what is there.
+            is_incomplete: self.has_lost && self.phase.is_over(),
         };
         Some(left).filter(|left| *left != LeftOver::default())
     }
@@ -125,9 +128,9 @@ fn told_points(work: &Work) -> Vec<Open> {
     match &work.hold {
         _ if work.phase == Phase::WithTeam => work.open.clone(),
         Some(Hold::Needs(Need::NotFinished { points, .. })) => points.clone(),
-        Some(Hold::Needs(Need::RoundsUsed(open) | Need::NoProgress { open, .. })) => {
-            other_points(open)
-        }
+        Some(Hold::Needs(
+            Need::RoundsUsed(open) | Need::NoProgress { open, .. } | Need::Disputed(open),
+        )) => other_points(open),
         _ => Vec::new(),
     }
 }

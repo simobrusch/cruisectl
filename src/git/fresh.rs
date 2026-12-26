@@ -35,7 +35,7 @@ pub(super) struct Fresh<'a> {
     own: &'a StandIn<'a>,
     pub file: PathBuf,
     /// Where new content goes, if not into the work folder's Git folder.
-    objects: Option<PathBuf>,
+    pub objects: Option<PathBuf>,
 }
 
 impl<'a> Fresh<'a> {

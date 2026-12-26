@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Hold, Phase, Spent, Step, Waiting, WeakId, WorkId};
+use super::{Hold, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
 use crate::domain::{JiraAccount, PrId, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
@@ -102,12 +102,12 @@ pub enum WorkRequest {
     /// Hands a story over to an agent.
     Start(HandOver),
     /// Changes the place of a work among those that wait to begin.
-    Move {
-        work: WorkId,
-        place: usize,
-    },
+    Move { work: WorkId, place: usize },
     Tell {
         work: WorkId,
+        /// [`WorkView::since`] as the user saw it. An answer must not count for a question
+        /// that came later.
+        seen: Timestamp,
         what: UserWish,
     },
 }
@@ -138,7 +138,27 @@ pub enum UserWish {
         checks: Vec<WeakId>,
         reason: String,
     },
+    /// About something that the agent has rejected, or that our reviewer has found.
+    Decide {
+        point: Open,
+        /// Why it stays as it is, or `None` to have it fixed.
+        leave: Option<String>,
+    },
     Undo,
     SendBack(String),
     Drop,
+}
+
+impl UserWish {
+    /// Whether it says what to do about something that the user has read.
+    pub fn is_answer(&self) -> bool {
+        match self {
+            Self::Go
+            | Self::Accept { .. }
+            | Self::Decide { .. }
+            | Self::Undo
+            | Self::SendBack(_) => true,
+            Self::Pause | Self::TakeOver | Self::HandBack | Self::Drop => false,
+        }
+    }
 }

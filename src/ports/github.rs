@@ -1,10 +1,12 @@
 //! What cruisectl needs from GitHub. Reading and acting are two ports, so that
 //! code that only reads can't change anything.
 
+use std::fmt;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use super::{NotConnected, PortError};
+use super::{LoginProblem, NotConnected, PortError};
 use crate::domain::{Content, Deed, ItemRef, Made, Person, Pr, PrId, Repo, Run, Subject};
 
 /// A run by its name, so that it can be asked for without a list.
@@ -81,6 +83,20 @@ pub enum GitHubPart {
     Runs(String),
 }
 
+/// What a pull request says about itself.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PrTexts {
+    pub title: String,
+    pub body: String,
+}
+
+/// Without the texts, which are confidential.
+impl fmt::Debug for PrTexts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PrTexts(***)")
+    }
+}
+
 /// What became of a deed whose answer got lost.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -101,14 +117,27 @@ pub struct Sent {
     pub since: Option<Timestamp>,
     /// What GitHub named when it took the deed, see [`Made::Pending`].
     pub id: Option<String>,
+    /// The other logins of the user that may have sent it, as IDs of persons.
+    pub earlier: Vec<String>,
 }
 
 #[async_trait]
 pub trait GitHub: Send + Sync {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError>;
 
+    /// Reads this pull request in full as it is now, open or not, and no list. What the
+    /// next fetch reads stays the same.
+    ///
+    /// `None` if its repo doesn't have it. An error says nothing about the pull request,
+    /// also if this login may not see the repo. GitHub can need a moment to work out
+    /// whether it can be merged, and until then that is unknown.
+    async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError>;
+
     /// Reads something that is too long for a fetch, because somebody looks at it.
     async fn look(&self, at: &Subject) -> Result<Content, PortError>;
+
+    /// Reads the title and the whole description of a pull request as they are now.
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError>;
 
     /// The user logged in or out, or changed the settings, so the next call needs
     /// the login that is there now.
@@ -163,13 +192,31 @@ pub trait GitHubHands: Send + Sync {
     async fn now(&self) -> Option<Timestamp>;
 }
 
+/// The answer of [`GitHubHands::find_out`] if somebody else is logged in than the one
+/// who sent the deed.
+pub fn other_login() -> PortError {
+    PortError::Login {
+        // The login of now is a good one, it only may not look for this.
+        problem: LoginProblem::MissingScope,
+        text: "You are logged in to GitHub as somebody else now.".into(),
+    }
+}
+
 #[async_trait]
 impl GitHub for NotConnected {
     async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         Self::refuse("GitHub")
     }
 
+    async fn pr(&self, _: &PrId) -> Result<Option<Pr>, PortError> {
+        Self::refuse("GitHub")
+    }
+
     async fn look(&self, _: &Subject) -> Result<Content, PortError> {
+        Self::refuse("GitHub")
+    }
+
+    async fn pr_texts(&self, _: &PrId) -> Result<PrTexts, PortError> {
         Self::refuse("GitHub")
     }
 }

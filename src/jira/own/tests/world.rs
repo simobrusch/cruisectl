@@ -1,5 +1,7 @@
 //! A board that several people change, as random as it gets.
 
+use std::sync::LazyLock;
+
 use fastrand::Rng;
 
 use super::*;
@@ -56,12 +58,15 @@ pub(super) fn moment(at: Duration) -> Moment {
 }
 
 pub(super) fn story(key: &StoryKey, sprint: List, rank: u32) -> Story {
+    // Thousands of runs need it, and to make all of them takes longer than the
+    // code that is tested.
+    static ANY: LazyLock<Story> = LazyLock::new(|| samples::stories().remove(0));
     Story {
         id: IssueId(key.0.clone()),
         key: key.clone(),
         sprint,
         rank,
-        ..samples::stories().remove(0)
+        ..ANY.clone()
     }
 }
 

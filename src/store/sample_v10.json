@@ -7958,6 +7958,285 @@
         "wait": null,
         "waited": []
       }
+    },
+    {
+      "beside": {
+        "account": {
+          "board": 7,
+          "email": "alex@example.com",
+          "site": "example.atlassian.net"
+        },
+        "agent": "claude",
+        "last_run": {
+          "about_login": "Log in again",
+          "blocked": [
+            "example.com was not allowed"
+          ],
+          "is_memory_open": true,
+          "left_out": [
+            "HTTPS_PROXY"
+          ],
+          "refused": [
+            "git push"
+          ],
+          "step": "00000000-0000-0000-0000-000000000014",
+          "words": "I built the form."
+        },
+        "me": "a1",
+        "prices": [
+          [
+            "00000000-0000-0000-0000-00000000004d",
+            {
+              "Known": 5
+            }
+          ],
+          [
+            "00000000-0000-0000-0000-00000000004e",
+            "Unknown"
+          ]
+        ],
+        "sent": {
+          "head": "a1b2c3",
+          "since": "1970-01-01T00:00:05Z",
+          "step": "AskCopilot"
+        },
+        "told": {
+          "changed": "1970-01-01T00:00:06Z",
+          "print": {
+            "all": "c20688fff9d43399401d20967558584e006b86cc8f53539f131e096db6365d59",
+            "text": "48ead2736257fb9c8d48f2eb4e51edbbf242fbc85f7882cfee5a8907a53a0ad6"
+          },
+          "title": "Pay by card"
+        }
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-37",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "is_red": true,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": null,
+        "id": "00000000-0000-0000-0000-000000000025",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Queued",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-101",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": {
+          "Needs": {
+            "Disputed": [
+              {
+                "Wish": {
+                  "id": 1,
+                  "text": "Also for Visa"
+                }
+              },
+              {
+                "Undo": {
+                  "check": "w1",
+                  "id": 2
+                }
+              },
+              {
+                "Check": {
+                  "job": null,
+                  "name": "build",
+                  "run": 5
+                }
+              },
+              {
+                "Remark": "IC_1"
+              },
+              {
+                "Finding": "f1"
+              },
+              {
+                "Conflict": [
+                  "a.rs"
+                ]
+              },
+              {
+                "Weakened": "w2"
+              }
+            ]
+          }
+        },
+        "id": "00000000-0000-0000-0000-000000000065",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Checking",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-102",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": {
+          "Needs": {
+            "ReviewerLogin": "opencode auth login"
+          }
+        },
+        "id": "00000000-0000-0000-0000-000000000066",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Checking",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
     }
   ],
   "work_note": [
@@ -10174,6 +10453,77 @@
         }
       },
       "step": "00000000-0000-0000-0000-00000000001c"
+    },
+    {
+      "part": {
+        "Began": {
+          "attempt": 2,
+          "before": {
+            "conversation": {
+              "id": "00000000-0000-0000-0000-00000000004d",
+              "is_started": true
+            },
+            "head": "a1b2c3",
+            "told": [
+              {
+                "Wish": {
+                  "id": 1,
+                  "text": "Also for Visa"
+                }
+              },
+              {
+                "Undo": {
+                  "check": "w1",
+                  "id": 2
+                }
+              },
+              {
+                "Check": {
+                  "job": null,
+                  "name": "build",
+                  "run": 5
+                }
+              },
+              {
+                "Remark": "IC_1"
+              },
+              {
+                "Finding": "f1"
+              },
+              {
+                "Conflict": [
+                  "a.rs"
+                ]
+              },
+              {
+                "Weakened": "w2"
+              }
+            ],
+            "tree": "t1"
+          },
+          "began": "1970-01-01T00:00:03Z",
+          "id": "00000000-0000-0000-0000-00000000001d",
+          "is_counted": true,
+          "is_gone": true,
+          "why": "no",
+          "is_left": true,
+          "is_stopped": true,
+          "step": "Review"
+        }
+      },
+      "step": "00000000-0000-0000-0000-00000000001d"
+    },
+    {
+      "part": {
+        "Ended": {
+          "at": "1970-01-01T00:00:08Z",
+          "result": {
+            "Said": "Unreachable"
+          },
+          "spent": null
+        }
+      },
+      "step": "00000000-0000-0000-0000-00000000001d"
     }
   ]
 }

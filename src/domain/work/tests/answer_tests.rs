@@ -53,9 +53,11 @@ fn a_fix_that_rejects_all_comments_is_progress() {
 
     // The reason isn't with the comment on GitHub yet.
     let work = commits_nothing(work);
-    let late = told(&work, comments(&work)).work;
+    let mut waiting = facts(&work);
+    waiting.evidence.ai_remarks = vec![remark("r")];
+    let late = told(&work, waiting).work;
     assert_eq!(late.wait.map(|wait| wait.why), Some(Why::Answers));
-    let mut facts = comments(&work);
+    let mut facts = facts(&work);
     facts.evidence.ai_remarks = vec![AiRemark {
         answer: Some(Answered::Rejected(REASON.into())),
         ..remark("r")

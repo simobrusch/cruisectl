@@ -53,7 +53,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
 signal-hook = "0.4"
-similar = { version = "2.7", default-features = false }
+similar = { version = "2.7", default-features = false, features = ["text"] }
 strsim = "0.11"
 tempfile = "3"
 thiserror = "2"
@@ -73,6 +73,11 @@ insta = { version = "1.49.0", default-features = false }
 portable-pty = "0.9"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 vt100 = "0.18"
+
+# Tests spend most of their time in these, above all in the layout of screens.
+# They are built once, so this costs nothing afterwards. Their checks stay on.
+[profile.dev.package."*"]
+opt-level = 1
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -249,7 +249,7 @@ async fn became(run: Value, answers: &[Value], pending: &[Value], deed: &Deed) -
     fake.edit(|github| github.put(APPROVALS, json!(answers)));
     let sent = Sent {
         since: Some(Timestamp::UNIX_EPOCH),
-        id: None,
+        ..Sent::default()
     };
     let found = find(&Reader::new(client.for_user()), deed, &sent).await;
     assert_eq!(changes(&fake).len(), 0);

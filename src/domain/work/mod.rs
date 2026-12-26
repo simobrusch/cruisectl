@@ -18,6 +18,8 @@
 //!   a gap in the evidence, and doesn't stay silent.
 //! - `NotDone` means that nothing of the step runs any more. If a program may
 //!   still run in the folder, the answer is `Unclear`.
+//! - If an agent can't begin because GitHub gives no answer, it ends with
+//!   `Unreachable`, and nothing of it has run.
 //! - After a step that was stopped, it gives `Ended` with `Stopped`, not with
 //!   `Failed`.
 //! - Only a step or a user who has taken over changes the folder. The user gets
@@ -61,6 +63,7 @@ mod hold;
 mod judge;
 mod learn;
 mod next;
+mod order_text;
 mod points;
 mod progress;
 mod queue;
@@ -91,6 +94,10 @@ pub use hold::{
 };
 pub use judge::{Verdict, judge};
 pub use next::next;
+pub use order_text::{
+    FixAnswers, FixOrder, NoAnswers, NotTold, PointFacts, answers_shape, fix_order, needs_code,
+    read_answers, settle_findings,
+};
 pub use progress::Fingerprint;
 pub use queue::may_start;
 pub use recover::{after_restart, inspect_anew};
