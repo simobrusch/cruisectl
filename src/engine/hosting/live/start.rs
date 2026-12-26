@@ -51,12 +51,12 @@ impl Engine {
             return Ok(AgentAnswer::Changed(Box::new(shown)));
         };
         let claim = live.taken.claim(&start.repo, &start.branch);
-        let claim = claim.filter(|_| !host.has_work_on(&start.repo, &start.branch));
+        let claim = claim.filter(|_| !host.has_work_for(&start));
         let claim = claim.ok_or_else(|| {
             format!(
-                "Another agent still works on the branch {}, or its work is being put away. Look \
-                 at :agents, or try again in a moment.",
-                start.branch
+                "Another agent still works on {} or on the branch {}, or its work is being put \
+                 away. Look at :agents, or try again in a moment.",
+                start.story, start.branch
             )
         })?;
         let conversation = Conversation {
@@ -164,12 +164,14 @@ fn not_started(why: NotOpened, notes: Vec<String>) -> AgentAnswer {
 }
 
 impl Host {
-    /// Whether an agent that works by itself has this branch.
-    fn has_work_on(&self, repo: &str, branch: &str) -> bool {
+    /// Whether an agent that works by itself has this branch, or the story in the same repo:
+    /// in a public one, its branch can have another name.
+    fn has_work_for(&self, start: &AgentStart) -> bool {
         let works = self.works.states();
         let mut works = works.iter().map(|state| &state.saved.work);
         works.any(|work| {
-            !work.phase.is_over() && work.repo.eq_ignore_ascii_case(repo) && work.branch == branch
+            let is_same = work.branch == start.branch || work.story == start.story;
+            is_same && !work.phase.is_over() && work.repo.eq_ignore_ascii_case(&start.repo)
         })
     }
 }

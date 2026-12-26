@@ -13,7 +13,7 @@ use crate::engine::hosting::folders::Look;
 use crate::protocol::ActionOutcome;
 use crate::store::{Program, SavedSession};
 
-const BUSY: &str = "Another agent still works on the branch";
+const BUSY: &str = "Another agent still works on PAY-155 or on the branch feat/PAY-155-";
 
 fn started(answer: &AgentAnswer) -> Uuid {
     match answer {
@@ -64,7 +64,18 @@ async fn a_branch_has_one_agent_until_its_work_is_put_away() {
 
 #[tokio::test]
 async fn an_agent_that_works_by_itself_keeps_its_branch() {
+    beside_a_work("public_story = true").await;
+}
+
+/// Nobody knows here whether the repo is public, so its branch has no title.
+#[tokio::test]
+async fn an_agent_that_works_by_itself_keeps_its_story_on_another_branch() {
+    beside_a_work("").await;
+}
+
+async fn beside_a_work(settings: &str) {
     let mut stage = Stage::new().await;
+    *stage.settings.lock().expect("no panic") = of_repo(settings);
     stage.run().await;
     let seen = stage.seen().await;
     let hand_over = HandOver {
@@ -167,6 +178,7 @@ async fn what_an_agent_left_when_the_engine_was_killed_is_taken_over_once() {
 #[tokio::test]
 async fn what_an_agent_left_is_not_touched_beside_another_work() {
     let mut stage = Stage::new().await;
+    *stage.settings.lock().expect("no panic") = of_repo("public_story = true");
     stage.run().await;
     let branch = stage.seen().await.branch;
     let hand_over = HandOver {
