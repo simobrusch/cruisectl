@@ -127,6 +127,7 @@ pub fn showing_works(snapshot: Snapshot, works: &[(&str, Phase, Option<Hold>)]) 
         place: None,
         trouble: None,
         last_run: None,
+        left: None,
     };
     Snapshot {
         works: Some((1..).zip(works).map(work).collect()),

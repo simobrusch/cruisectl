@@ -277,6 +277,8 @@ pub const NO_SPRINTS: &str = "This board has no sprints.";
 /// Where `h` and `l` do nothing, but another key goes to the side. The app puts
 /// in the key.
 pub const TO_THE_LEFT: &str = "Use {pane_left} for the pane to the left.";
+/// Before each of several points.
+pub const POINT: &str = "- ";
 pub const TO_THE_RIGHT: &str = "Use {pane_right} for the pane to the right.";
 pub const TO_THE_NEXT_TAB: &str = "Use {next_tab} for the next tab.";
 

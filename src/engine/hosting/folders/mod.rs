@@ -140,6 +140,14 @@ impl Folders for GitFolders {
         }
     }
 
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
+        let Some(folders) = self.linked.existing(&work.repo).await? else {
+            return Ok(None);
+        };
+        let folder = folders.find(&work.branch).await.map_err(failed)?;
+        Ok(folder.map(|folder| folder.path().to_path_buf()))
+    }
+
     async fn is_quiet(&self, work: &WorkPlace) -> Result<bool, Failure> {
         let folders = self.linked.folders(&work.repo).await?;
         let Some(folder) = folders.find(&work.branch).await.map_err(failed)? else {

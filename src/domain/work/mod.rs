@@ -77,6 +77,7 @@ mod turn;
 mod user;
 mod view;
 mod waiting;
+mod whole;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

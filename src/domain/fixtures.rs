@@ -224,5 +224,6 @@ pub fn work(story: &str, phase: Phase, since: i64) -> WorkView {
         place: None,
         trouble: None,
         last_run: None,
+        left: None,
     }
 }

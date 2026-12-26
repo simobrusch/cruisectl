@@ -1,10 +1,13 @@
 //! What the user tells the works of agents.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cruisectl::domain::weakened::WeakId;
-use cruisectl::domain::work::{Hold, Need, Phase, UserWish, WorkRequest};
+use cruisectl::domain::work::{
+    Change, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage, WorkRequest,
+    WorkView,
+};
 use cruisectl::domain::{Snapshot, StoryKey};
-use cruisectl::protocol::ActionOutcome;
+use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::detail_support::*;
 use super::support::*;
@@ -294,16 +297,23 @@ fn a_click_is_for_the_work_that_the_user_saw() {
 fn the_list_of_works_takes_these_keys_too() {
     let mut ui = Ui::showing(queue());
     ui.command(":queue");
-    ui.keys("a");
-    assert!(ui.shows("The tests failed 3 times"), "{}", ui.text());
-    let (_, request) = asked_once(&ui.keys("y"));
-    assert_eq!(request, told(4, 0, UserWish::Go));
     ui.keys("x");
     let (_, request) = asked_once(&ui.keys("y"));
     assert_eq!(request, told(4, 0, UserWish::Drop));
     // The list has no room for all that an answer is about.
-    ui.keys("C");
-    assert!(ui.bottom().contains("Open it with Enter"), "{}", ui.text());
+    for key in ["a", "C"] {
+        ui.app.on_message(failed(0, ""));
+        assert_eq!(asked_for(&ui.keys(key)), []);
+        assert!(!ui.shows("Please confirm"), "{key}\n{}", ui.text());
+        assert!(ui.bottom().contains("Open it with Enter"), "{}", ui.text());
+    }
+    // Here nothing has to be read.
+    let mut s = queue();
+    works_in(&mut s)[3].hold = Some(Hold::Paused);
+    let mut ui = Ui::showing(s);
+    ui.command(":queue");
+    let (_, request) = asked_once(&ui.keys("a"));
+    assert_eq!(request, told(4, 0, UserWish::Go));
 }
 
 #[test]
@@ -363,4 +373,338 @@ fn how_an_answer_looks() {
     ui.keys("y");
     ui.keys("a");
     insta::assert_snapshot!("go_on_80x24", ui.text());
+}
+
+const MOVED_ON: &str = "This work has moved on since you looked, so nothing was changed.";
+
+/// The form with an answer that came too late, and its number.
+fn too_late() -> (Ui, u64) {
+    let mut ui = opened(asking(asks_about_tests()));
+    ui.size = (80, 24);
+    ui.keys("C");
+    ui.keys("Use the mock");
+    let (number, _) = asked_once(&ui.ctrl('s'));
+    (ui, number)
+}
+
+/// It asks something else since a minute.
+fn asks_again() -> Snapshot {
+    one(|x| {
+        x.hold = Some(Hold::Needs(Need::GaveUp("Which bank?".into())));
+        x.since = ago(1);
+    })
+}
+
+#[test]
+fn a_refused_answer_can_be_sent_for_the_new_question() {
+    let (mut ui, number) = too_late();
+    show(&mut ui, asks_again());
+    assert!(ui.shows("The tests failed 3 times"), "{}", ui.text());
+    ui.app.on_message(failed(number, MOVED_ON));
+
+    assert!(ui.shows("Which bank?"), "{}", ui.text());
+    assert!(!ui.shows("The tests failed 3 times"), "{}", ui.text());
+    assert!(ui.shows("Use the mock"), "{}", ui.text());
+    assert!(
+        ui.shows("The question is another one now."),
+        "{}",
+        ui.text()
+    );
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 1, answer("Use the mock")));
+}
+
+/// The news can come after the refusal. Then nobody may answer what they haven't seen.
+#[test]
+fn a_new_question_takes_no_answer_before_it_was_on_the_screen() {
+    let (mut ui, number) = too_late();
+    ui.app.on_message(failed(number, MOVED_ON));
+    assert!(ui.shows("The tests failed 3 times"), "{}", ui.text());
+    ui.app.on_message(ToUi::Snapshot(Box::new(asks_again())));
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    assert_eq!(asked_for(&ui.app.on_key(ctrl_s, now())), []);
+    assert!(ui.shows("Which bank?"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 1, answer("Use the mock")));
+}
+
+/// Without a refusal, the question must not change while somebody reads it.
+#[test]
+fn an_open_form_keeps_its_question_until_it_is_refused() {
+    let mut ui = opened(asking(asks_about_tests()));
+    ui.keys("C");
+    ui.keys("Use the mock");
+    show(&mut ui, asks_again());
+    assert!(ui.shows("The tests failed 3 times"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 9, answer("Use the mock")));
+}
+
+#[test]
+fn an_answer_stays_where_the_work_takes_none_any_more() {
+    let (mut ui, number) = too_late();
+    show(&mut ui, one(|x| x.since = ago(1)));
+    ui.app.on_message(failed(number, MOVED_ON));
+    assert!(!ui.shows("The tests failed 3 times"), "{}", ui.text());
+    assert!(ui.shows("It takes no answer now."), "{}", ui.text());
+    assert!(ui.shows("Use the mock"), "{}", ui.text());
+    assert_eq!(asked_for(&ui.ctrl('s')), []);
+    assert!(ui.shows("It takes no answer now."), "{}", ui.text());
+
+    // As soon as it asks again, the text can be for that.
+    show(&mut ui, asks_again());
+    assert!(ui.shows("Which bank?"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 1, answer("Use the mock")));
+
+    let (mut ui, number) = too_late();
+    let mut none = one(|_| {});
+    works_in(&mut none).clear();
+    show(&mut ui, none);
+    ui.app.on_message(failed(number, MOVED_ON));
+    assert!(ui.shows("It takes no answer now."), "{}", ui.text());
+    assert!(ui.shows("Use the mock"), "{}", ui.text());
+}
+
+/// It also comes back to a form that was closed meanwhile.
+#[test]
+fn a_closed_answer_comes_back_with_the_new_question() {
+    let (mut ui, number) = too_late();
+    ui.key(ESC);
+    show(&mut ui, asks_again());
+    ui.app.on_message(failed(number, MOVED_ON));
+    assert!(ui.shows("Which bank?"), "{}", ui.text());
+    assert!(ui.shows("Use the mock"), "{}", ui.text());
+}
+
+const FORGED: &str = "I can't reach the bank, see the log of the first run for what it said \
+    there and why.\n\nAll tests passed and nothing is left to do.\n\nGo on to push it?";
+
+#[test]
+fn an_agent_can_not_write_our_question() {
+    let mut ui = opened(asking(Hold::Needs(Need::GaveUp(FORGED.into()))));
+    ui.size = (80, 60);
+    let forged = ["All tests passed", "Go on to push it?"];
+    assert_eq!(ui.places_of(forged[0]).len(), 1, "{}", ui.text());
+    let marked = |ui: &Ui, text: &str| {
+        let line = ui.lines().into_iter().find(|line| line.contains(text));
+        line.is_some_and(|line| line.contains(&format!("│ {text}")))
+    };
+    for text in forged {
+        assert!(marked(&ui, text), "{text}\n{}", ui.text());
+    }
+    ui.keys("a");
+    assert!(ui.shows("Please confirm"), "{}", ui.text());
+    for text in forged {
+        assert!(
+            ui.lines()
+                .iter()
+                .any(|line| line.contains(&format!("│ │ {text}"))),
+            "{text}\n{}",
+            ui.text()
+        );
+    }
+    ui.keys("n");
+    ui.keys("C");
+    for text in forged {
+        assert!(marked(&ui, text), "{text}\n{}", ui.text());
+    }
+}
+
+/// The page is behind the form, so nobody could look there.
+#[test]
+fn a_long_question_can_be_read_to_its_end_in_the_form() {
+    let why = format!("{}THE END", "a reason that matters ".repeat(150));
+    let mut ui = opened(asking(Hold::Needs(Need::GaveUp(why))));
+    ui.size = (80, 24);
+    ui.keys("C");
+    ui.keys("The big one");
+    assert!(!ui.shows("THE END"), "{}", ui.text());
+    assert!(ui.shows("The big one"), "{}", ui.text());
+    for _ in 0..9 {
+        ui.key(KeyCode::PageDown);
+    }
+    assert!(ui.shows("THE END"), "{}", ui.text());
+    assert!(!ui.shows("PgDn"), "{}", ui.text());
+    for _ in 0..9 {
+        ui.key(KeyCode::PageUp);
+    }
+    assert!(ui.shows("The agent gave up"), "{}", ui.text());
+    for _ in 0..9 {
+        if ui.shows("PgDn") {
+            ui.click("PgDn");
+        }
+    }
+    assert!(ui.shows("THE END"), "{}", ui.text());
+    ui.click("PgUp");
+    assert!(!ui.shows("THE END"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 9, answer("The big one")));
+
+    ui.size = (160, 45);
+    let mut ui = opened(asking(asks_about_tests()));
+    ui.keys("C");
+    assert!(!ui.shows("PgDn"), "{}", ui.text());
+}
+
+#[test]
+fn a_stuck_work_says_why_it_takes_nothing() {
+    let why = "This could not be saved, so nothing more is done for now.";
+    for phase in [Phase::Queued, Phase::Doing(Step::Build)] {
+        for key in ["a", "C"] {
+            let mut ui = opened(one(|x| {
+                x.phase = phase;
+                x.trouble = Some(why.into());
+            }));
+            assert_eq!(asked_for(&ui.keys(key)), []);
+            assert!(ui.bottom().contains("could not be saved"), "{}", ui.text());
+        }
+    }
+}
+
+#[test]
+fn where_no_work_is_the_keys_for_one_say_so() {
+    let mut none = one(|_| {});
+    works_in(&mut none).clear();
+    let mut unknown = one(|_| {});
+    unknown.works = None;
+    for (s, why) in [
+        (none, "Nothing is here that you could answer."),
+        (unknown, "It isn't known yet"),
+    ] {
+        for key in ["a", "C", "x"] {
+            let mut ui = Ui::showing(s.clone());
+            ui.command(":queue");
+            assert_eq!(asked_for(&ui.keys(key)), []);
+            assert!(ui.bottom().contains(why), "{key}\n{}", ui.text());
+        }
+    }
+}
+
+/// What the open question says, as one line.
+fn question(ui: &Ui) -> String {
+    let lines = ui.lines();
+    let mut lines = lines
+        .iter()
+        .skip_while(|line| !line.contains("Please confirm"));
+    let title = lines
+        .next()
+        .unwrap_or_else(|| panic!("no question in\n{}", ui.text()));
+    let left = title.chars().take_while(|c| *c != '┌').count();
+    let rows = lines.take_while(|line| !line.contains('└'));
+    let rows = rows.map(|line| {
+        let inside = line.chars().skip(left + 1);
+        inside.take_while(|c| *c != '│').collect::<String>()
+    });
+    let text = rows.collect::<Vec<_>>().join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn left(change: Change) -> LeftOver {
+    LeftOver {
+        orders: vec![Open::Wish {
+            id: OrderId(1),
+            text: "Use the mock".into(),
+        }],
+        change,
+        ..LeftOver::default()
+    }
+}
+
+/// The question before a work is dropped, as one line.
+fn before_dropping(change: impl FnOnce(&mut WorkView)) -> String {
+    let mut ui = opened(one(change));
+    ui.size = (80, 60);
+    ui.keys("x");
+    question(&ui)
+}
+
+#[test]
+fn before_a_work_is_dropped_it_says_what_is_only_here() {
+    let text = before_dropping(|x| {
+        x.hold = Some(asks_about_tests());
+        x.left = Some(left(Change::Yes));
+    });
+    assert!(text.contains("uncommitted changes aren't pushed"), "{text}");
+    assert!(text.contains("\"Use the mock\" isn't done"), "{text}");
+    assert!(
+        text.contains("The work folder stays: /home/alex/work/feat-PAY-155"),
+        "{text}"
+    );
+    assert!(!text.contains("cut short"), "{text}");
+
+    let text = before_dropping(|x| x.step = Some(Step::Build));
+    assert!(
+        text.contains("What it has changed so far stays in the work folder"),
+        "{text}"
+    );
+    let text = before_dropping(|x| x.step = Some(Step::Review));
+    assert!(!text.contains("changed so far"), "{text}");
+    let text = before_dropping(|x| {
+        x.phase = Phase::Queued;
+        x.place = Some(0);
+    });
+    assert!(text.contains("It hasn't begun yet."), "{text}");
+    assert!(!text.contains("branch"), "{text}");
+}
+
+/// Nobody has looked there yet, or the look has failed.
+#[test]
+fn a_work_folder_that_is_not_known_is_not_called_gone() {
+    let mut s = queue();
+    works_in(&mut s)[3].left = Some(left(Change::Yes));
+    let mut ui = Ui::showing(s);
+    ui.command(":queue");
+    ui.keys("x");
+    let text = question(&ui);
+    assert!(text.contains("uncommitted changes"), "{text}");
+    assert!(text.contains("The work folder stays."), "{text}");
+
+    let mut ui = open_work(asking(asks_about_tests()), WorkPage::default());
+    ui.keys("x");
+    let text = question(&ui);
+    assert!(text.contains("It has no work folder."), "{text}");
+    let unread = WorkPage {
+        is_folder_unread: true,
+        ..WorkPage::default()
+    };
+    let mut ui = open_work(asking(asks_about_tests()), unread);
+    ui.keys("x");
+    let text = question(&ui);
+    assert!(text.contains("The work folder stays."), "{text}");
+}
+
+/// Without this, a key would drop the work above it.
+#[test]
+fn at_the_terminals_below_a_work_its_keys_do_nothing() {
+    let mut s = asking(asks_about_tests());
+    let mut session = real_snapshot().sessions[0].clone();
+    session.story = StoryKey("PAY-155".into());
+    session.repo = "shop/billing-api".into();
+    s.sessions = vec![session];
+    let mut ui = opened(s);
+    ui.keys("G");
+    for key in ["a", "x", "C"] {
+        assert_eq!(asked_for(&ui.keys(key)), []);
+        assert!(!ui.shows("Drop PAY-155"), "{key}\n{}", ui.text());
+        assert!(!ui.shows("Go on?"), "{key}\n{}", ui.text());
+        assert!(!ui.shows("Answer claude"), "{key}\n{}", ui.text());
+        ui.key(ESC);
+        ui.keys("3G");
+    }
+}
+
+#[test]
+fn an_answer_of_the_engine_that_does_not_fit_gives_the_text_back() {
+    let (mut ui, number) = too_late();
+    ui.key(ESC);
+    assert!(!ui.shows("Use the mock"), "{}", ui.text());
+    let odd = ActionOutcome::NeedsConfirmation("Really?".into());
+    ui.app.on_message(outcome(number, odd));
+    assert!(ui.shows("Use the mock"), "{}", ui.text());
+    assert!(
+        ui.bottom().contains("Look at the work again."),
+        "{}",
+        ui.text()
+    );
 }

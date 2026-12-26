@@ -8,12 +8,12 @@ use ratatui::text::Span;
 use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
-use super::words::{age, count, duration, price, work_mark};
-use crate::domain::Subject;
+use super::words::{POINT, age, count, duration, price, work_mark};
 use crate::domain::work::{
     Hold, HowEnded, Need, PastStep, Phase, RunNotes, SeenPlan, SeenTests, Spent, Step, TestsEnd,
     WorkId, WorkPage, WorkView,
 };
+use crate::domain::{BAR, Subject};
 use crate::ui::screens::looks::Looks;
 use crate::ui::text::clean;
 
@@ -38,6 +38,7 @@ pub fn draw(doc: &mut Doc, work: &WorkView, looks: &Looks, context: &Context) {
     let (agent, rest) = head(work, context);
     doc.line_with(Vec::new(), agent, rest);
     draw_question(doc, work);
+    draw_left(doc, work);
     let page = looks.work(work.id);
     let tests = page.and_then(|page| page.tests.as_ref());
     // Whoever answers has to know what the tests lacked.
@@ -146,10 +147,28 @@ fn draw_question(doc: &mut Doc, work: &WorkView) {
     };
     doc.gap();
     doc.wrapped(Span::raw(""), &hold.to_string(), warning);
-    for text in hold.unsaid() {
-        doc.gap();
-        doc.prose(INDENT, &text);
+    draw_whole(doc, &hold.details(), &hold.unsaid());
+}
+
+/// What the words of a question have no room for.
+fn draw_whole(doc: &mut Doc, details: &[String], unsaid: &[String]) {
+    for text in details {
+        doc.wrapped(Span::raw(POINT), text, Style::new());
     }
+    for text in unsaid {
+        doc.gap();
+        doc.quoted(0, text);
+    }
+}
+
+/// What a work that is over has left behind has to be shown.
+fn draw_left(doc: &mut Doc, work: &WorkView) {
+    let Some(left) = work.left.as_ref().filter(|_| work.phase.is_over()) else {
+        return;
+    };
+    doc.gap();
+    warn(doc, &left.to_string());
+    draw_whole(doc, &left.details(), &left.unsaid());
 }
 
 fn draw_facts(doc: &mut Doc, work: &WorkView, page: Option<&WorkPage>, context: &Context) {
@@ -190,6 +209,10 @@ fn draw_facts(doc: &mut Doc, work: &WorkView, page: Option<&WorkPage>, context: 
     }
     let branch = Long::path(Span::raw(clean(&work.branch)));
     doc.field_with("Branch", branch, Vec::new());
+    if let Some(folder) = page.and_then(|page| page.folder.as_ref()) {
+        let folder = Long::path(Span::raw(clean(folder)));
+        doc.field_with("Work folder", folder, Vec::new());
+    }
     if let Some(pr) = &work.pr {
         let number = Span::raw(format!("#{}", pr.number));
         let repo = Long::path(Span::raw(clean(&pr.repo)));
@@ -245,7 +268,7 @@ fn draw_notes(doc: &mut Doc, notes: &RunNotes, page: Option<&WorkPage>) {
     doc.gap();
     doc.heading("Last run of the agent", &step);
     if !words.trim().is_empty() {
-        doc.prose(0, words);
+        doc.quoted(0, words);
     }
     let warning = doc.theme.warning();
     for text in refused {
@@ -303,7 +326,8 @@ fn draw_tests(doc: &mut Doc, tests: &SeenTests, context: &Context) {
         doc.note("They wrote nothing.");
     } else {
         doc.gap();
-        doc.recorded(INDENT, &tests.output, Style::new());
+        let lead = doc.dim(BAR);
+        doc.recorded_behind(&lead, &tests.output, Style::new());
     }
 }
 
@@ -353,7 +377,7 @@ fn draw_step(doc: &mut Doc, past: &PastStep, runs: bool, context: &Context) {
         rest,
     );
     if let Some(text) = text {
-        doc.prose(INDENT, text);
+        doc.quoted(INDENT, text);
     }
 }
 
@@ -363,5 +387,5 @@ fn draw_plan(doc: &mut Doc, plan: &SeenPlan, context: &Context) {
     if plan.is_old {
         warn(doc, "The story has changed since.");
     }
-    doc.prose(0, &plan.text);
+    doc.quoted(0, &plan.text);
 }

@@ -1,9 +1,12 @@
 //! A work as somebody sees it who opens it.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
+use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::outside::Failure;
 use super::{GONE, Works, plan, test_run};
 use crate::clean::{clean, clean_lines};
 use crate::domain::work::{
@@ -18,6 +21,9 @@ const MOST_WORDS: usize = 4_000;
 /// In characters.
 const MOST_PLAN: usize = 64 * 1024;
 
+/// Somebody waits for the page.
+const LONGEST_LOOK: Duration = Duration::from_secs(5);
+
 const NO_TESTS: &str = "What the last run of the tests said can't be read any more.";
 
 impl Works {
@@ -25,12 +31,33 @@ impl Works {
     pub async fn page(&self, work: WorkId) -> Result<WorkPage, String> {
         let mut states = self.states().into_iter();
         let state = states.find(|state| state.saved.work.id == work);
-        let beside = state.ok_or(GONE)?.saved.beside;
+        let saved = state.ok_or(GONE)?.saved;
+        let folders = &self.hub.outside.folders;
+        let place = saved.work.place();
+        let look = timeout(LONGEST_LOOK, folders.path(&place));
+        let folder = look.await.unwrap_or_else(|_| Err(slow()));
         let book = &self.hub.outside.book;
         let steps = book.steps(work).await.map_err(|error| error.to_string())?;
         let notes = book.notes(NoteKind::Proof, work).await;
         let notes = notes.map_err(|error| error.to_string())?;
-        Ok(page(&beside, steps, &notes))
+        let mut page = page(&saved.beside, steps, &notes);
+        match folder {
+            Ok(path) => page.folder = path.map(|path| clean(&path.to_string_lossy())),
+            Err(failure) => {
+                page.is_folder_unread = true;
+                let why = clean(&failure.why);
+                page.unread
+                    .push(format!("Nobody could look for its work folder: {why}."));
+            }
+        }
+        Ok(page)
+    }
+}
+
+fn slow() -> Failure {
+    Failure {
+        why: "the disk takes too long".into(),
+        again: true,
     }
 }
 
@@ -59,6 +86,8 @@ fn page(beside: &Beside, steps: Loaded<StepLine>, notes: &Loaded<Note>) -> WorkP
         earlier,
         plan,
         tests,
+        folder: None,
+        is_folder_unread: false,
         unread,
     }
 }

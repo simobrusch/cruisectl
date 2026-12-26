@@ -1,6 +1,7 @@
 //! Work folders whose calls run on a thread of their own. Git and the tests of a large
 //! repo keep a thread busy for a while, and the one of the engine also answers the windows.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -72,6 +73,12 @@ impl<F: Folders + 'static> Folders for Beside<F> {
     async fn find(&self, work: &WorkPlace) -> Result<Option<Start>, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.find(&work).await })
+            .await
+    }
+
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
+        let work = work.clone();
+        self.run(|inner| async move { inner.path(&work).await })
             .await
     }
 

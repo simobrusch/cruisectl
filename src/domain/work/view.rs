@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Hold, Phase, Spent, Step, Waiting, WeakId, WorkId};
+use super::{Hold, LeftOver, Phase, Spent, Step, Waiting, WeakId, WorkId};
 use crate::domain::{JiraAccount, PrId, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
@@ -36,6 +36,8 @@ pub struct WorkView {
     /// Why it does nothing although it could.
     pub trouble: Option<String>,
     pub last_run: Option<RunNotes>,
+    /// What GitHub doesn't have of it. It is left behind if the work ends now.
+    pub left: Option<LeftOver>,
 }
 
 /// Its texts must not get into a log.

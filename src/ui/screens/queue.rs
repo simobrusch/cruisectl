@@ -30,7 +30,7 @@ const COLUMNS: [Column; 6] = [
 ];
 const NONE: &str = "No agent builds a story by itself.";
 const NONE_IN_DEMO: &str = "In a demo, no agent builds a story by itself.";
-const UNKNOWN: &str = "It isn't known yet what agents do by themselves.";
+pub(in crate::ui) const UNKNOWN: &str = "It isn't known yet what agents do by themselves.";
 /// For the question and an empty row above it.
 const FOOT: u16 = 2;
 
@@ -101,7 +101,7 @@ impl<'a> Row<'a> {
     fn remark(&self) -> Option<String> {
         let work = self.work;
         if work.phase.is_over() {
-            return None;
+            return work.left.as_ref().map(|left| clean(&left.to_string()));
         }
         let hold = || work.hold.as_ref().map(ToString::to_string);
         let wait = || work.wait.as_ref().map(|wait| wait.why.to_string());

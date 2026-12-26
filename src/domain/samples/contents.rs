@@ -232,6 +232,8 @@ fn work_pages() -> Vec<WorkPage> {
             is_old: true,
         }),
         tests: Some(tests(TestsEnd::Code(1))),
+        folder: Some("/home/alex/work/feat-pay-1".into()),
+        is_folder_unread: true,
         unread: vec!["Something is missing.".into()],
     };
     let others = [

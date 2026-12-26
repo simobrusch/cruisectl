@@ -69,13 +69,17 @@ pub fn spent() -> Spent {
     }
 }
 
-pub fn holds() -> Vec<Hold> {
-    let left = LeftOver {
+fn left_over() -> LeftOver {
+    LeftOver {
         orders: points(),
         done: vec![wish()],
         commit: Some(sha()),
         change: Change::Yes,
-    };
+    }
+}
+
+pub fn holds() -> Vec<Hold> {
+    let left = left_over();
     let needs = [
         Need::StepFailed {
             step: Step::Push,
@@ -160,6 +164,7 @@ pub fn work_views() -> Vec<WorkView> {
         place: Some(0),
         trouble: Some("The disk is full.".into()),
         last_run: Some(run_notes()),
+        left: Some(left_over()),
     };
     let phases = [
         Phase::Queued,
@@ -187,6 +192,7 @@ pub fn work_views() -> Vec<WorkView> {
         place: None,
         trouble: None,
         last_run: None,
+        left: None,
         ..first.clone()
     });
     let rest: Vec<_> = rest.collect();

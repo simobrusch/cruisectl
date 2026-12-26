@@ -22,7 +22,7 @@ use ratatui::layout::Rect;
 use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
-use crate::domain::work::WorkRequest;
+use crate::domain::work::{WorkRequest, WorkView};
 use crate::domain::{
     Check, CheckState, Content, Deed, Errand, ItemRef, LineRemark, PrId, ReviewDraft, Run,
     RunIndex, RunState, Sha, Snapshot, StoryKey, Subject, newest,
@@ -134,6 +134,15 @@ pub trait Form: Debug {
     /// Whether it holds a text that nobody else keeps, so that it's gone with the form.
     /// The app asks before that.
     fn has_unkept_text(&self) -> bool {
+        false
+    }
+
+    /// The engine did not take what it has sent. It can be about something else by now.
+    fn on_refusal(&mut self) {}
+
+    /// The works as they are now, after each refusal and with each piece of news. Returns
+    /// whether it asks something else now, which the user has to see before their next key.
+    fn on_works(&mut self, _works: &[WorkView]) -> bool {
         false
     }
 

@@ -1,6 +1,6 @@
 //! `:queue`, the list of all works of agents.
 
-use cruisectl::domain::work::{Hold, Phase, WorkRequest};
+use cruisectl::domain::work::{Change, Hold, LeftOver, Phase, WorkRequest};
 use cruisectl::domain::{JiraAccount, Snapshot};
 use cruisectl::protocol::ActionOutcome;
 
@@ -250,4 +250,36 @@ fn how_the_queue_looks() {
         ui.size = (width, height);
         insta::assert_snapshot!(format!("queue_{width}x{height}"), ui.text());
     }
+}
+
+/// Otherwise nothing could be moved any more after a lost connection.
+#[test]
+fn after_the_engine_was_gone_a_work_can_be_moved_again() {
+    let mut ui = opened(queue());
+    go_to(&mut ui, "PAY-157");
+    asked_once(&ui.keys("K"));
+    assert_eq!(asked_for(&ui.keys("K")), [], "the first one is on its way");
+    ui.app.on_disconnect();
+    ui.app.on_message(same_version());
+    show(&mut ui, queue());
+    asked_once(&ui.keys("K"));
+}
+
+#[test]
+fn an_ended_work_says_what_it_has_left_behind() {
+    let mut s = queue();
+    works_in(&mut s)[7].left = Some(LeftOver {
+        change: Change::Yes,
+        ..LeftOver::default()
+    });
+    let mut ui = opened(s);
+    ui.size = (120, 40);
+    go_to(&mut ui, "PAY-139");
+    assert!(
+        ui.shows("Left behind: uncommitted changes"),
+        "{}",
+        ui.text()
+    );
+    go_to(&mut ui, "PAY-148");
+    assert!(!ui.shows("Left behind"), "{}", ui.text());
 }

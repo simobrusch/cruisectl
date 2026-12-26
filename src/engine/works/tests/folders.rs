@@ -80,6 +80,12 @@ impl Folders for World {
         Ok(self.in_folder(work, find).await)
     }
 
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
+        let is_there = |truth: &mut Truth| !truth.folder(work).commits.is_empty();
+        let is_there = self.in_folder(work, is_there).await;
+        Ok(is_there.then(|| PathBuf::from("work").join(&work.branch)))
+    }
+
     async fn is_quiet(&self, _: &WorkPlace) -> Result<bool, Failure> {
         let _look = self.count_look();
         sleep(SHORT).await;

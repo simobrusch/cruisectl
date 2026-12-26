@@ -19,9 +19,9 @@ expression: ui.text()
  Result   │ Go on?                                                   │
  ! It want│                                                          │
           │ y Yes   n No                                             │
-   test re└──────────────────────────────────────────────────────────┘
-   error: no route to host
+ │ test re└──────────────────────────────────────────────────────────┘
+ │ error: no route to host
 
  Story         Refund a part
  Step          building the story
-                                                                     1-15 of 26
+                                                                     1-15 of 27

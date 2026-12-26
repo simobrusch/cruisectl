@@ -180,6 +180,15 @@ impl App {
         })
     }
 
+    /// Also those that wait aside.
+    pub(super) fn all_forms(&mut self) -> impl Iterator<Item = &mut OpenForm> {
+        let open = self.dialogs.iter_mut().filter_map(|dialog| match dialog {
+            Dialog::Form(form) => Some(&mut **form),
+            _ => None,
+        });
+        open.chain(&mut self.aside)
+    }
+
     pub(super) fn on_form_key(&mut self, event: KeyEvent) -> Vec<Effect> {
         let Some(form) = self.form().filter(|form| form.shown.was_drawn()) else {
             return Vec::new();

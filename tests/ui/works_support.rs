@@ -93,6 +93,8 @@ pub fn red_page() -> WorkPage {
             is_memory_open: false,
             at: ago(27),
         }),
+        folder: Some("/home/alex/work/feat-PAY-155".into()),
+        is_folder_unread: false,
         unread: Vec::new(),
     }
 }

@@ -414,6 +414,7 @@ impl App {
                 self.leave_missing_item();
                 self.follow_unsaved();
                 self.follow_agent_story();
+                self.follow_works();
                 self.close_saved_ideas();
                 self.tell_elsewhere();
                 self.follow_stories();

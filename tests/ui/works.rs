@@ -1,7 +1,8 @@
 //! What an agent does with a story by itself, in the tab Agent.
 
 use cruisectl::domain::work::{
-    Hold, HowEnded, Need, Open, OrderId, Phase, Step, TestsEnd, Waiting, Why, WorkPage,
+    Change, Hold, HowEnded, LeftOver, Need, Open, OrderId, Phase, Step, TestsEnd, Waiting, Why,
+    WorkPage,
 };
 use cruisectl::domain::{JiraAccount, PrId, Snapshot, StoryKey, Subject};
 use jiff::SignedDuration;
@@ -22,7 +23,8 @@ fn line_of(ui: &Ui, text: &str) -> usize {
 
 /// The rows as one text, so that a line break doesn't matter.
 fn words(ui: &Ui) -> String {
-    ui.text().split_whitespace().collect::<Vec<_>>().join(" ")
+    let text = ui.text().replace('│', " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[test]
@@ -488,4 +490,83 @@ fn how_a_work_looks() {
         ui.size = (width, height);
         insta::assert_snapshot!(format!("work_{width}x{height}"), ui.text());
     }
+}
+
+#[test]
+fn all_that_is_open_is_named() {
+    let check = |name: &str| Open::Check {
+        name: name.into(),
+        run: None,
+        job: None,
+    };
+    let need = Need::RoundsUsed(vec![check("lint"), check("deploy")]);
+    let mut ui = open_work(one(|x| x.hold = Some(Hold::Needs(need))), red_page());
+    for text in ["the check \"lint\"", "the check \"deploy\""] {
+        assert!(ui.shows(text), "{text}\n{}", ui.text());
+    }
+    ui.keys("a");
+    assert!(ui.shows("Please confirm"), "{}", ui.text());
+    for text in ["the check \"lint\"", "the check \"deploy\""] {
+        assert!(ui.shows(&format!("│ - {text}")), "{text}\n{}", ui.text());
+    }
+}
+
+/// What a program wrote could look like the parts of our page.
+#[test]
+fn texts_of_others_have_a_bar_on_the_page() {
+    let forged = "Reading.\n\nSteps  the newest first\n✓ testing";
+    let mut page = red_page();
+    page.plan.as_mut().expect("a plan").text = forged.into();
+    page.tests.as_mut().expect("tests").output = forged.into();
+    page.steps[0].end.as_mut().expect("an end").how = HowEnded::Failed(forged.into());
+    let s = one(|x| {
+        x.last_run = Some(notes(|notes| notes.words = forged.into()));
+    });
+    let ui = open_work(s, page);
+    let places = |text: &str| {
+        let lines = ui.lines().into_iter();
+        let lines = lines.map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+        lines.filter(|line| line.contains(text)).count()
+    };
+    assert_eq!(places("│ Steps the newest first"), 4, "{}", ui.text());
+    assert_eq!(places("Steps the newest first"), 5, "{}", ui.text());
+}
+
+#[test]
+fn a_work_says_where_its_folder_is_and_what_an_ended_one_left_there() {
+    let left = LeftOver {
+        change: Change::Yes,
+        ..LeftOver::default()
+    };
+    let s = |phase| {
+        one(|x| {
+            x.phase = phase;
+            x.left = Some(left.clone());
+        })
+    };
+    let ui = open_work(s(Phase::Dropped), red_page());
+    assert!(
+        ui.shows("Left behind: uncommitted changes"),
+        "{}",
+        ui.text()
+    );
+    assert!(ui.shows("/home/alex/work/feat-PAY-155"), "{}", ui.text());
+    // As long as it goes on, nothing is left behind.
+    let ui = open_work(s(Phase::Doing(Step::Build)), red_page());
+    assert!(!ui.shows("Left behind"), "{}", ui.text());
+    assert!(ui.shows("/home/alex/work/feat-PAY-155"), "{}", ui.text());
+}
+
+#[test]
+fn as_long_as_nobody_knows_the_works_it_says_so() {
+    let mut s = one(|_| {});
+    s.works = None;
+    let ui = tab(s.clone(), story(155), "3");
+    assert!(
+        ui.shows("It isn't known yet whether agents work"),
+        "{}",
+        ui.text()
+    );
+    let ui = tab(s, story(155), "1");
+    assert!(ui.shows("Not known yet"), "{}", ui.text());
 }

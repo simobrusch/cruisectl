@@ -19,9 +19,9 @@ expression: ui.text()
  Result        ✗ failed with exit code 101
  ! It wanted to reach db.example.com
 
-   test refund ... FAILED
-   error: no route to host
+ │ test refund ... FAILED
+ │ error: no route to host
 
  Story         Refund a part
  Step          building the story
-                                                                     1-15 of 27
+                                                                     1-15 of 28
