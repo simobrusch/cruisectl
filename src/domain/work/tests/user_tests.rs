@@ -216,15 +216,21 @@ fn another_login_goes_on_only_with_a_failed_step_on_github() {
         step,
         why: "no".into(),
     };
+    let go_as = |seen| Wish::GoAs {
+        me: "b2".into(),
+        seen,
+    };
     let rerun = Step::Rerun { run: 7, attempt: 1 };
     for step in [Step::Open, Step::Describe, Step::AskCopilot, rerun] {
         let work = Work {
             hold: Some(Hold::Needs(failed(step))),
             ..until(queued(), Step::Open)
         };
-        let next = wish(&work, Wish::GoAs("b2".into()));
+        let next = wish(&work, go_as(work.since));
         assert_eq!(next, wish(&work, Wish::Go), "{step:?}");
         assert_eq!(looks(&next), Step::Open);
+        let another = work.since + jiff::SignedDuration::from_secs(1);
+        assert_eq!(wish(&work, go_as(another)), Next::rest(work));
     }
     for hold in [
         Hold::Paused,
@@ -238,7 +244,7 @@ fn another_login_goes_on_only_with_a_failed_step_on_github() {
             hold: Some(hold),
             ..until(queued(), Step::Push)
         };
-        let next = wish(&work, Wish::GoAs("b2".into()));
+        let next = wish(&work, go_as(work.since));
         assert_eq!(next, Next::rest(work));
     }
 }

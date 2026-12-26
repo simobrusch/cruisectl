@@ -206,12 +206,13 @@ impl Work {
     }
 
     /// Whether the user is asked about a step that needs a login at GitHub, so that another
-    /// one can help.
-    pub fn may_change_login(&self) -> bool {
-        matches!(
+    /// one can help, and whether it is still the question that they saw at `seen`.
+    pub fn may_change_login(&self, seen: Timestamp) -> bool {
+        let asks = matches!(
             &self.hold,
             Some(Hold::Needs(Need::StepFailed { step, .. })) if step.needs_login()
-        )
+        );
+        asks && self.since == seen
     }
 
     /// Whether it is known which story and which branch it is about.

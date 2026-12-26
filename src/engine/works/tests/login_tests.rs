@@ -74,6 +74,14 @@ fn log_in_as(stage: &Stage, me: &str) {
     truth.plan.has_other_login = false;
 }
 
+/// The answer to the question that the work asks now.
+fn go_as(stage: &Stage, id: WorkId, me: &str) -> Wish {
+    Wish::GoAs {
+        me: me.into(),
+        seen: stage.work(id).since,
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_work_can_go_on_as_who_is_logged_in_now() {
     for step in [Step::Open, Step::AskCopilot, Step::Describe] {
@@ -83,7 +91,8 @@ async fn a_work_can_go_on_as_who_is_logged_in_now() {
         assert_asked(&stage, ids[0], "as somebody else now").await;
         log_in_as(&stage, "b2");
 
-        stage.wish(ids[0], Wish::GoAs("b2".into())).await;
+        let wish = go_as(&stage, ids[0], "b2");
+        stage.wish(ids[0], wish).await;
 
         let beside = stage.saved(ids[0]).beside;
         assert_eq!(beside.me.as_deref(), Some("b2"));
@@ -118,7 +127,8 @@ async fn what_the_login_before_has_sent_is_found_first() {
     assert_asked(&stage, ids[0], "as somebody else now").await;
     log_in_as(&stage, "b2");
 
-    stage.wish(ids[0], Wish::GoAs("b2".into())).await;
+    let wish = go_as(&stage, ids[0], "b2");
+    stage.wish(ids[0], wish).await;
 
     stage.until_phase(ids[0], Phase::Clean).await;
     let truth = stage.world.truth();
@@ -140,7 +150,7 @@ async fn a_work_that_lost_its_login_can_go_on_with_one() {
     stage.until_phase(id, Phase::Doing(Step::Open)).await;
     assert_asked(&stage, id, "nobody was logged in to GitHub").await;
 
-    stage.wish(id, Wish::GoAs(ME.into())).await;
+    stage.wish(id, go_as(&stage, id, ME)).await;
 
     stage.until_phase(id, Phase::Clean).await;
     assert_eq!(stage.saved(id).beside.earlier, Vec::<String>::new());
@@ -161,7 +171,26 @@ async fn another_question_is_no_place_to_change_the_login() {
     assert_eq!(stage.until_held(ids[0]).await, Hold::AskPush);
     let before = stage.saved(ids[0]);
 
-    let result = stage.works.wish(ids[0], Wish::GoAs("b2".into())).await;
+    let wish = go_as(&stage, ids[0], "b2");
+    let result = stage.works.wish(ids[0], wish).await;
+
+    assert_eq!(result, Err(super::super::drive::NOTHING_CHANGED.into()));
+    assert_eq!(stage.saved(ids[0]), before);
+}
+
+/// The user has read another one than the work asks by now.
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_an_earlier_question_changes_no_login() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_phase(ids[0], Phase::Doing(Step::Open)).await;
+    stage.world.truth().plan.has_other_login = true;
+    assert_asked(&stage, ids[0], "as somebody else now").await;
+    let late = go_as(&stage, ids[0], "b2");
+    stage.wish(ids[0], Wish::Go).await;
+    assert_asked(&stage, ids[0], "as somebody else now").await;
+    let before = stage.saved(ids[0]);
+
+    let result = stage.works.wish(ids[0], late).await;
 
     assert_eq!(result, Err(super::super::drive::NOTHING_CHANGED.into()));
     assert_eq!(stage.saved(ids[0]), before);

@@ -36,8 +36,8 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
 /// With the login that the user goes on as, if they were asked about that.
 pub(super) fn with_login(beside: Beside, before: &Work, event: Option<&Event>) -> Beside {
     let mut beside = beside;
-    if let Some(Event::User(Wish::GoAs(me))) = event
-        && before.may_change_login()
+    if let Some(Event::User(Wish::GoAs { me, seen })) = event
+        && before.may_change_login(*seen)
     {
         beside.act_for(me);
     }
