@@ -31,7 +31,8 @@ pub(super) enum Answered {
 /// The login that the work began with. It acts for no other one.
 pub(super) fn me(saved: &SavedWork) -> Result<String, Failure> {
     saved.beside.me.clone().ok_or_else(|| Failure {
-        why: "nobody was logged in to GitHub when it started".into(),
+        why: "nobody knows which GitHub login it began with. Drop it and hand the story over again"
+            .into(),
         again: false,
     })
 }
@@ -59,13 +60,10 @@ pub(super) async fn ask(
 /// Fails unless cruisectl still has the login that the work began with. Git has a login of
 /// its own, which nobody can ask for its name, but whoever changes one often changes both.
 pub(super) async fn same_login(hub: &Hub, saved: &SavedWork) -> Result<(), Failure> {
-    // Without one, the next step asks.
-    let Some(me) = &saved.beside.me else {
-        return Ok(());
-    };
+    let me = me(saved)?;
     let about = hub.outside.github.about_repo(&saved.work.repo).await;
     let now = about.map_err(|error| github_failed(&error))?.me;
-    if now.id == *me {
+    if now.id == me {
         return Ok(());
     }
     Err(Failure {

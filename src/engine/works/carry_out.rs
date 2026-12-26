@@ -186,12 +186,13 @@ impl Task {
             }
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
-                same_login(&self.hub, &self.saved).await?;
                 extra.story = tokio::select! {
                     biased;
                     () = self.stop.cancelled() => return Ok(Cut::Stopped),
                     story = self.hub.outside.script.look_again(&self.saved) => story,
                 };
+                // Not before the look, which can take a while.
+                same_login(&self.hub, &self.saved).await?;
                 folders.push(place, &commit).await?;
                 Yield::Pushed(commit)
             }
