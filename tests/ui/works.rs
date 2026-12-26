@@ -120,6 +120,12 @@ fn after_three_red_runs_it_says_what_was_kept_from_the_tests() {
     }
     ui.size = (80, 90);
     assert!(ui.shows("error: no route to host"), "{}", ui.text());
+    // Before what matters less for the answer.
+    assert!(
+        line_of(&ui, "Last tests") < line_of(&ui, "Branch"),
+        "{}",
+        ui.text()
+    );
 }
 
 #[test]
@@ -196,6 +202,31 @@ fn an_end_that_nobody_knows_is_not_called_fine() {
     let ui = open_work(one(|x| x.hold = Some(Hold::Paused)), page);
     assert!(ui.shows("? building the story"), "{}", ui.text());
     assert!(!ui.shows("● building"), "{}", ui.text());
+}
+
+/// The engine ended in the middle of the first one, and nobody has seen what became of it.
+#[test]
+fn only_the_newest_step_can_be_the_one_that_runs() {
+    let page = WorkPage {
+        steps: vec![past(1, Step::Build, None), past(2, Step::Build, None)],
+        ..WorkPage::default()
+    };
+    let ui = open_work(one(|x| x.step = Some(Step::Build)), page);
+
+    let running = line_of(&ui, "● building the story");
+    assert!(
+        running < line_of(&ui, "? building the story"),
+        "{}",
+        ui.text()
+    );
+    assert_eq!(ui.places_of("● building").len(), 1, "{}", ui.text());
+}
+
+#[test]
+fn trouble_is_named_on_the_page_of_the_work() {
+    let stuck = one(|x| x.trouble = Some("The disk is full.".into()));
+    let ui = open_work(stuck, WorkPage::default());
+    assert!(ui.shows("! The disk is full."), "{}", ui.text());
 }
 
 #[test]
@@ -307,6 +338,7 @@ fn what_cant_be_read_is_not_empty() {
         "{}",
         ui.text()
     );
+    assert!(!ui.shows("No step"), "{}", ui.text());
 }
 
 /// Otherwise the page of a work could be 20 seconds older than its question.

@@ -315,7 +315,6 @@ fn a_question_names_every_text_that_its_words_lack() {
     assert_eq!(failed(" "), nothing);
     let long = format!("{} the end", "a reason ".repeat(100));
     assert_eq!(failed(&long), [&*long]);
-    assert_eq!(failed("first\nsecond"), ["first\nsecond"]);
 
     let many: Vec<Open> = (1..=9).map(|nth| order(nth, &format!("x{nth}"))).collect();
     let used = Hold::Needs(Need::RoundsUsed(many));

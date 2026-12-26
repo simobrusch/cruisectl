@@ -108,6 +108,17 @@ async fn red_tests_show_what_was_blocked_and_how_they_ended() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn tests_that_took_too_long_say_so() {
+    let (stage, id) = office(red(), four_turns()).await;
+    stage.until_held(id).await;
+    stage.damage(r#"UPDATE proofs SET json = replace(json, '_time_up":false', '_time_up":true')"#);
+
+    let page = page(&stage, id).await;
+
+    assert_eq!(page.tests.expect("tests").how, TestsEnd::TimeUp);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_step_that_runs_has_no_end_yet() {
     let (stage, id) = office(plan(), [Turn::plans()]).await;
     stage.until_step(id, Step::Plan).await;
@@ -175,9 +186,12 @@ async fn the_texts_of_a_page_are_safe_to_show() {
     };
     let (stage, id) = office(plan, four_turns()).await;
     stage.until_held(id).await;
+    stage.damage(r"UPDATE work_steps SET json = replace(json, 'Add a form', 'Add\u001b[2J')");
 
     let page = page(&stage, id).await;
 
+    let plan = &page.plan.as_ref().expect("a plan").text;
+    assert!(plan.contains("[2J"), "{plan}");
     let json = serde_json::to_string(&page).expect("json");
     assert!(!json.contains("\\u001b"), "{json}");
 }
