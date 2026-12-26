@@ -336,3 +336,24 @@ fn a_review_without_any_words_leaves_none_out() {
     let told = reviewed(&review, Shown::Places, &|text| text.to_string());
     assert!(!told.text.contains("stays with"), "{}", told.text);
 }
+
+/// The path is in the change, and only the line can be wrong.
+#[test]
+fn a_file_of_the_change_is_named_without_a_line_that_nobody_found() {
+    for (found, expected) in [
+        (Found::Yes, "* `src/pay.rs`, line 3. Open.\n"),
+        (Found::NoLine, "* `src/pay.rs`. Open.\n"),
+        (Found::Unread, "* `src/pay.rs`. Open.\n"),
+        (Found::NoFile, "* No place in the change. Open.\n"),
+    ] {
+        let mut one = finding(FindingState::Open, None);
+        one.place = Some(Place {
+            path: "src/pay.rs".into(),
+            line: Some(3),
+            found,
+        });
+        let review = answer(vec![one]);
+        let told = reviewed(&review, Shown::Places, &|text| text.to_string());
+        assert!(told.text.contains(expected), "{found:?}: {}", told.text);
+    }
+}

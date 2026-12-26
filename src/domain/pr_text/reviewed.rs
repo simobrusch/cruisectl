@@ -160,13 +160,15 @@ fn state<'a>(finding: &'a AiFinding, count: &mut Count) -> Option<State<'a>> {
     }
 }
 
-/// Where a finding is, if the change really has this place. An agent could write anything
-/// into another one.
+/// Where a finding is, as far as the change really has this place. An agent could write
+/// anything into the name of another file.
 fn seen_place(finding: &AiFinding) -> String {
     let place = finding.place.as_ref();
-    match place.filter(|place| place.found == Found::Yes) {
+    match place.filter(|place| place.found != Found::NoFile) {
         Some(place) => {
-            let line = place.line.map(|line| format!(", line {line}"));
+            // Nobody has seen the line in a large file, for example.
+            let line = place.line.filter(|_| place.found == Found::Yes);
+            let line = line.map(|line| format!(", line {line}"));
             let path = span(&without_secrets(&place.path));
             format!("{path}{}", line.unwrap_or_default())
         }
