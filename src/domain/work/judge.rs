@@ -12,7 +12,7 @@ pub enum Verdict {
     Wait(Why),
     /// Somebody has to give a reason for these, or they have to go.
     Weakened(Vec<WeakId>),
-    /// Our reviewer hasn't read this commit.
+    /// Our reviewer hasn't read this commit, or has to read it once more.
     Review,
     /// Starts a run again that has got as far as this attempt.
     Rerun {
@@ -63,8 +63,22 @@ pub fn judge(work: &Work, facts: &Facts) -> Verdict {
         Some(verdict @ (Verdict::Rerun { .. } | Verdict::Wait(_))) => verdict,
         _ if !open.is_empty() => fix(work, facts, open),
         Some(verdict) => verdict,
-        None => without_points(work, e, &flaws, gaps),
+        None if facts.wants_review => Verdict::Review,
+        None => match disputes(work, facts) {
+            disputes if disputes.is_empty() => without_points(work, e, &flaws, gaps),
+            disputes => Verdict::Ask(Need::Disputed(disputes)),
+        },
     }
+}
+
+/// What only the user can settle. A finding that counts although the agent has rejected it
+/// belongs to these: it would be left out of every fix, and nobody would notice.
+fn disputes(work: &Work, facts: &Facts) -> Vec<Open> {
+    let findings = facts.findings.iter().flatten().cloned().map(Open::Finding);
+    let rejected = findings.filter(|point| is_rejected(work, point));
+    let mut all = facts.disputes.clone();
+    all.extend(rejected.filter(|point| !facts.disputes.contains(point)));
+    all
 }
 
 /// Why it is too early to say anything, if the gap may close soon.

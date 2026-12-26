@@ -126,6 +126,13 @@ fn question(need: &Need) -> String {
             "The change was reviewed {REVIEWS} times without an end. \
              Go on for more reviews, or take over."
         ),
+        Need::Disputed(open) => {
+            let points = count(open.len(), "point", "points");
+            format!(
+                "The agent and the reviewer disagree about {points}. Decide each one: have it \
+                 fixed, or leave it for a reason. You can also take over."
+            )
+        }
         Need::NotFinished { left, points } => {
             let rest = rest(left, points);
             format!(

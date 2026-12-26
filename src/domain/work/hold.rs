@@ -72,6 +72,9 @@ pub enum Need {
     MergesUsed,
     /// Our reviewer read as many commits as it may without the user.
     ReviewsUsed,
+    /// The agent has rejected these, and our reviewer still holds them up. The user decides
+    /// about each.
+    Disputed(Vec<Open>),
     /// People can read the pull request now, but there is still something to do
     /// for it. The user can have it finished or leave it out.
     NotFinished {

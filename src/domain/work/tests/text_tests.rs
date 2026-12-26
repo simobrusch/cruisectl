@@ -54,6 +54,10 @@ fn questions() -> Vec<(Need, &'static str)> {
             "The main branch was merged 5 times and conflicts again. Go on to merge it once more, or take over.",
         ),
         (
+            Need::Disputed(open()),
+            "The agent and the reviewer disagree about 2 points. Decide each one: have it fixed, or leave it for a reason. You can also take over.",
+        ),
+        (
             Need::RoundsUsed(Vec::new()),
             "3 rounds are used up and the tests fail. Go on for 3 more, or take over.",
         ),

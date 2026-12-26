@@ -422,6 +422,8 @@ impl Script for Words {
         Facts {
             evidence,
             findings: None,
+            disputes: Vec::new(),
+            wants_review: false,
             weakened: Vec::new(),
             errors: Vec::new(),
             since_push: SignedDuration::ZERO,
