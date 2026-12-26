@@ -145,6 +145,8 @@ pub struct Fake {
     pub quick: Mutex<Vec<String>>,
     /// Whether everybody can see the repos, if GitHub tells.
     pub is_public: Mutex<Option<bool>>,
+    /// How long it takes to say something about a repo.
+    pub about_takes: Mutex<Duration>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -223,6 +225,7 @@ impl Fake {
             github_ask: Mutex::default(),
             quick: Mutex::default(),
             is_public: Mutex::default(),
+            about_takes: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -992,6 +995,8 @@ impl GitHub for Fake {
     }
 
     async fn about_repo(&self, _: &str) -> Result<AboutRepo, PortError> {
+        let takes = *self.about_takes.lock().expect("lock");
+        sleep(takes).await;
         let is_public = *self.is_public.lock().expect("lock");
         Ok(AboutRepo {
             me: Person {

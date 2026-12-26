@@ -162,6 +162,7 @@ async fn an_open_pr_of_the_branch_is_taken() {
         state: State::Open,
         part: None,
         asked: Vec::new(),
+        is_edited: false,
     });
 
     stage.until_phase(ids[0], Phase::Clean).await;
@@ -174,10 +175,11 @@ async fn an_open_pr_of_the_branch_is_taken() {
     assert!(pr.part.is_some(), "cruisectl adds its own part");
 }
 
-/// Whether somebody closed it before we could see it.
+/// Somebody closed it before we could see it, and the clock of GitHub can be behind ours.
 #[tokio::test(start_paused = true)]
 async fn a_closed_pr_of_the_branch_is_a_question() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    let closed = stage.world.time() - SignedDuration::from_mins(4);
     let id = PrId {
         repo: "shop/pay".into(),
         number: 9,
@@ -185,11 +187,12 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
     stage.world.truth().prs.push(FakePr {
         id: id.clone(),
         branch: "feat/pay-1".into(),
-        title: "An earlier try".into(),
+        title: "My own".into(),
         body: String::new(),
-        state: State::Closed(fixtures::at(1)),
+        state: State::Closed(closed),
         part: None,
         asked: Vec::new(),
+        is_edited: false,
     });
 
     let hold = stage.until_held(ids[0]).await;
@@ -198,6 +201,29 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
     let truth = stage.world.truth();
     assert_eq!(truth.prs.len(), 1);
     assert_eq!(truth.deeds, ["push start+form"], "nothing on a closed one");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pr_that_was_closed_before_the_work_is_not_about_it() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    let closed = stage.world.time() - SignedDuration::from_mins(6);
+    stage.world.truth().prs.push(FakePr {
+        id: PrId {
+            repo: "shop/pay".into(),
+            number: 9,
+        },
+        branch: "feat/pay-1".into(),
+        title: "An earlier try".into(),
+        body: String::new(),
+        state: State::Closed(closed),
+        part: None,
+        asked: Vec::new(),
+        is_edited: false,
+    });
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    assert_eq!(stage.world.truth().prs.len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

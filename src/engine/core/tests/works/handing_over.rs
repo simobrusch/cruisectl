@@ -54,6 +54,21 @@ async fn a_public_branch_does_not_tell_the_title_of_the_story() {
     }
 }
 
+/// Without an answer of GitHub, the repo counts as public.
+#[tokio::test(start_paused = true)]
+async fn a_story_does_not_wait_long_for_github() {
+    let office = Office::open(Plan::default()).await;
+    *office.t.fake.is_public.lock().expect("lock") = Some(false);
+    *office.t.fake.about_takes.lock().expect("lock") = Duration::from_secs(60 * 60);
+    office.set(Ok("branch = \"{type}/{key}-{title}\""));
+    let began = tokio::time::Instant::now();
+
+    office.begin().await;
+
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(office.works()[0].branch, "feat/PAY-155");
+}
+
 /// An agent may only do what the user has seen and allowed.
 #[tokio::test(start_paused = true)]
 async fn nothing_begins_if_something_is_in_the_way() {

@@ -236,7 +236,7 @@ impl Truth {
             check: "build".into(),
             text: "no fix".into(),
         };
-        let pr = self.prs.iter().find(|pr| pr.branch == work.branch);
+        let pr = self.prs.iter().rfind(|pr| pr.branch == work.branch);
         Facts {
             evidence: Evidence {
                 head: remote.sha.clone(),
