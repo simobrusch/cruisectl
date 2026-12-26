@@ -18,6 +18,9 @@ use crate::store::{Program, SavedSession, Store};
 /// How many ended ones stay, of agents and of shells.
 const MAX_ENDED: [usize; 2] = [100, 20];
 
+const BESIDE_AN_AGENT: &str = "An agent works in this folder. Don't switch branches or commit here \
+     before it has ended, or cruisectl stops it.";
+
 /// Oldest first.
 #[derive(Default)]
 pub struct Own(Vec<OwnSession>);
@@ -31,6 +34,8 @@ pub struct OwnSession {
     is_claimed: bool,
     /// As in [`Told`].
     unwatched_since: Option<Timestamp>,
+    /// Why the engine stops it, if it does. Then this is also what its state says.
+    stopped_for: Option<String>,
     /// What the engine has to say about its folder and its login right now.
     remarks: Vec<String>,
 }
@@ -42,6 +47,7 @@ impl OwnSession {
             news: Some(news),
             is_claimed: false,
             unwatched_since: None,
+            stopped_for: None,
             remarks: Vec::new(),
         }
     }
@@ -118,9 +124,15 @@ impl Own {
             folder: x.saved.folder.clone(),
             state: x.saved.state.clone(),
             since: x.saved.since,
-            notes: x.notes(),
+            notes: x.notes().into_iter().chain(self.beside(x)).collect(),
         };
         shells.map(shell).collect()
+    }
+
+    /// The agent may have come after the shell, and it may have ended by now.
+    fn beside(&self, shell: &OwnSession) -> Option<String> {
+        let is_there = shell.news.is_some() && self.has_agent_at_work_in(&shell.saved.folder);
+        is_there.then(|| BESIDE_AN_AGENT.into())
     }
 
     /// Whether an agent worked in this folder, or in one inside or around it.
@@ -131,7 +143,7 @@ impl Own {
     }
 
     /// Whether an agent works in this folder or in one above it right now.
-    pub fn has_agent_at_work_in(&self, folder: &Path) -> bool {
+    fn has_agent_at_work_in(&self, folder: &Path) -> bool {
         let mut running = self.0.iter().filter(|x| x.news.is_some());
         running.any(|x| x.saved.program != Program::Shell && folder.starts_with(&x.saved.folder))
     }
@@ -228,6 +240,7 @@ impl State {
                 news: None,
                 is_claimed: false,
                 unwatched_since: None,
+                stopped_for: None,
                 remarks: Vec::new(),
             });
         }
@@ -306,8 +319,20 @@ impl State {
         true
     }
 
-    /// The same, but for good: it also stays after the next start.
+    /// The engine is about to stop it for this reason.
+    pub fn stops(&mut self, id: Uuid, why: &str) {
+        if let Some(session) = self.own.find(id) {
+            session.stopped_for = Some(why.into());
+        }
+    }
+
+    /// The same as [`State::remark`], but for good: it also stays after the next start.
     pub fn note(&mut self, id: Uuid, notes: Vec<String>) {
+        self.note_anew(id, |_| false, notes);
+    }
+
+    /// The same in place of the notes that are `old`.
+    pub fn note_anew(&mut self, id: Uuid, old: impl Fn(&str) -> bool, notes: Vec<String>) {
         // What it still has to tell would take the place of these notes.
         self.take_news(id);
         let Some(session) = self.own.find(id) else {
@@ -315,6 +340,7 @@ impl State {
         };
         session.remarks.clear();
         let known = &mut session.saved.notes;
+        known.retain(|note| !old(note));
         for note in notes {
             if !known.contains(&note) {
                 known.push(note);
@@ -355,7 +381,12 @@ impl State {
             return;
         };
         let itself = Actor::Agent(agent.clone());
+        let session = self.own.find(saved.id);
+        let stopped_for = session.and_then(|session| session.stopped_for.take());
         match &saved.state {
+            SessionState::Failed(why) if stopped_for.as_ref() == Some(why) => {
+                self.log_agent(Actor::Engine, "stop", saved, &format!("Stopped: {why}"));
+            }
             SessionState::Failed(why) => {
                 self.log_agent(itself, "end", saved, &format!("Failed: {why}"));
             }

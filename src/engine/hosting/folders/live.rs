@@ -12,7 +12,7 @@ use crate::clean::clean;
 use crate::domain::Sha;
 use crate::domain::work::WorkPlace;
 use crate::engine::works::{Failure, Folders};
-use crate::git::{AgentGit, Created, Imported, Trashed, WorkFolder, WorkFolders};
+use crate::git::{AgentGit, Created, GitError, Imported, Trashed, WorkFolder, WorkFolders};
 
 /// Names in a text for the user.
 const MOST_NAMES: usize = 3;
@@ -69,8 +69,8 @@ impl LiveFolders for GitFolders {
     async fn open(&self, work: &WorkPlace) -> Result<Opening, Failure> {
         let folders = self.linked.folders(&work.repo).await?;
         let found = folders.find(&work.branch).await.map_err(failed)?;
-        let (folders, folder, mut notes) = if let Some(folder) = found {
-            (folders, folder, Vec::new())
+        let (folders, folder, news) = if let Some(folder) = found {
+            (folders, folder, None)
         } else {
             self.make_or_adopt(work).await?
         };
@@ -84,8 +84,14 @@ impl LiveFolders for GitFolders {
             });
         }
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
-        let git = folders.prepare_agent(&folder).await.map_err(failed)?;
-        notes.extend(left_behind(&folders, &folder, &git).await);
+        let git = match folders.prepare_agent(&folder).await {
+            Ok(git) => git,
+            Err(error) => return Err(self.refused(work, &folders, &folder, error).await),
+        };
+        let lacks = folders.look_again(&folder).await.map_err(failed)?;
+        let left = left_behind(&folders, &folder, &git).await;
+        let notes = news.into_iter().chain(missing_in(&lacks));
+        let notes = notes.chain(left).collect();
         let commit = folders.checked_out(&folder).await.map_err(failed)?;
         let commit = commit.ok_or_else(|| question("Another branch was just checked out here"))?;
         let temp = self.temps.create().await?;
@@ -167,23 +173,57 @@ impl GitFolders {
     async fn make_or_adopt(
         &self,
         work: &WorkPlace,
-    ) -> Result<(WorkFolders, WorkFolder, Vec<String>), Failure> {
+    ) -> Result<(WorkFolders, WorkFolder, Option<String>), Failure> {
         let folders = self.linked.newest(&work.repo).await?;
         let is_known = folders.store().tip(&work.branch).await.map_err(failed)?;
-        let mut notes = Vec::new();
-        let created = if is_known.is_some() {
-            notes.push(format!(
+        let news = is_known.is_some().then(|| {
+            format!(
                 "The branch {} was on GitHub already, so the agent goes on with it.",
                 work.branch
-            ));
+            )
+        });
+        let created = if news.is_some() {
             folders.adopt(&work.branch).await
         } else {
             let main = main_of(&folders).await?;
             folders.create(&work.branch, &main).await
         };
         let created = created.map_err(failed)?;
-        notes.extend(missing_in(&created));
-        Ok((folders, created.folder, notes))
+        Ok((folders, created.folder, news))
+    }
+
+    /// Why no agent may start in a folder, with a step that helps.
+    async fn refused(
+        &self,
+        work: &WorkPlace,
+        folders: &WorkFolders,
+        folder: &WorkFolder,
+        error: GitError,
+    ) -> Failure {
+        let (place, branch) = (folder.path().display(), folder.branch());
+        let own = folders.agent_folder(folder);
+        let own = own.display();
+        match error {
+            GitError::OtherHead => question(format!(
+                "Another branch or commit is checked out in the work folder {place}. Run \"git \
+                 switch {branch}\" there, then start the agent again"
+            )),
+            // It also gives the user a name for these commits.
+            GitError::AgentWork => match LiveFolders::take_over(self, work).await {
+                Ok(Some(what)) => question(format!(
+                    "The agent before has left commits. {what} The folder for that is {place}. If \
+                     you have removed these commits on purpose, move {own} away instead. Then \
+                     start the agent again"
+                )),
+                Ok(None) => question(format!(
+                    "The agent before has left something in its own Git folder that isn't on the \
+                     branch {branch}. Start the agent again after you have moved {own} away. What \
+                     is in there stays there"
+                )),
+                Err(failure) => failure,
+            },
+            error => failed(error),
+        }
     }
 }
 
@@ -219,17 +259,17 @@ impl LiveFolders for Beside<GitFolders> {
     }
 }
 
-/// What a new work folder lacks.
-fn missing_in(created: &Created) -> Vec<String> {
-    let filters = created.has_filters.then(|| {
-        "Some files belong to a filter such as Git LFS. They are there only as the repo stores \
-         them."
+/// What a work folder lacks for an agent. The user may have loaded files since.
+fn missing_in(found: &Created) -> Vec<String> {
+    let filters = found.has_filters.then(|| {
+        "Some files belong to a filter such as Git LFS. cruisectl doesn't load them, so they may \
+         be there only as the repo stores them."
             .into()
     });
-    let submodules = (!created.submodules.is_empty()).then(|| {
+    let submodules = (!found.submodules.is_empty()).then(|| {
         format!(
-            "Other repos inside of this one stay empty: {}.",
-            names(created.folder.path(), &created.submodules)
+            "Other repos inside of this one are empty for the agent: {}.",
+            names(found.folder.path(), &found.submodules)
         )
     });
     filters.into_iter().chain(submodules).collect()

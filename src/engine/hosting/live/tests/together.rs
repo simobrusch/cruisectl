@@ -9,6 +9,7 @@ use super::stage::*;
 use crate::domain::fixtures::key;
 use crate::domain::work::{HandOver, WorkRequest};
 use crate::domain::{AgentAnswer, How, JiraAccount, SessionState};
+use crate::engine::hosting::folders::Look;
 use crate::protocol::ActionOutcome;
 use crate::store::{Program, SavedSession};
 
@@ -257,6 +258,94 @@ async fn what_can_not_be_taken_over_after_the_start_is_said() {
     let session = stage.until_session(ids[0], is_noted).await;
     let why = "Its commits could not be taken over: The disk is away. They are kept.";
     assert!(session.notes[0].starts_with(why), "{:?}", session.notes);
+}
+
+/// A folder that nobody looks at could make the user's Git run what the agent has written.
+#[tokio::test]
+async fn a_take_over_after_the_start_looks_at_the_folder_and_says_only_how_it_ended() {
+    let mut stage = Stage::new().await;
+    let id = stage.lost(&[(STORY, SessionState::Working)]).await[0];
+    {
+        let mut now = stage.fake.now();
+        now.before = Ok(Some("feat/PAY-155".into()));
+        now.takes_over = Err(failure("The disk is full"));
+        now.looks = Ok(Look {
+            commit: Some(commit()),
+            remarks: vec!["There is another repo.".into()],
+        });
+    }
+    stage.run().await;
+    let has_failed = |x: &crate::domain::Session| x.notes.len() == 2;
+    let session = stage.until_session(id, has_failed).await;
+    assert_eq!(session.notes[0], "There is another repo.");
+    let not_taken = "Its commits could not be taken over: ";
+    let why = &session.notes[1];
+    assert!(why.starts_with(&format!("{not_taken}The disk is full.")));
+
+    stage.stop().await;
+    stage.fake.now().takes_over = Err(failure("The disk is away"));
+    stage.next_engine().await;
+    stage.run().await;
+    let is_away = format!("{not_taken}The disk is away.");
+    let is_new = |x: &crate::domain::Session| x.notes.iter().any(|x| x.starts_with(&is_away));
+    let session = stage.until_session(id, is_new).await;
+    assert_eq!(session.notes.len(), 2, "{:?}", session.notes);
+
+    stage.stop().await;
+    stage.fake.now().takes_over = Ok(Some("Its commits are on the branch.".into()));
+    stage.next_engine().await;
+    stage.run().await;
+    let session = stage.until_put_away(id).await;
+    let files = stage.files_are_there();
+    let all = [
+        "There is another repo.",
+        "Its commits are on the branch.",
+        &files,
+    ];
+    assert_eq!(session.notes, all);
+}
+
+/// A work that goes on by itself could be at it in the same folder.
+#[tokio::test]
+async fn nothing_is_taken_over_while_nobody_knows_who_else_works_there() {
+    let mut stage = Stage::new().await;
+    let id = stage.lost(&[(STORY, SessionState::Working)]).await[0];
+    stage.fake.now().before = Ok(Some("feat/PAY-155".into()));
+    let database = rusqlite::Connection::open(stage.dir.path().join("data.db"));
+    let database = database.expect("a database");
+    database
+        .execute_batch("ALTER TABLE works RENAME TO away")
+        .expect("rename");
+
+    stage
+        .engine
+        .take_over_left(&stage.engine.host().expect("a host"))
+        .await;
+
+    let session = stage.until_session(id, |x| !x.notes.is_empty()).await;
+    let why = "Its commits could not be taken over: The database can't be read.";
+    assert!(session.notes[0].starts_with(why), "{:?}", session.notes);
+    assert_eq!(stage.fake.did(), [""; 0]);
+}
+
+/// Otherwise its folder and its login would be left behind.
+#[tokio::test]
+async fn the_engine_ends_only_after_an_agent_on_its_way_is_there_or_not() {
+    let stage = Stage::new().await;
+    let start = stage.seen().await;
+    stage.fake.now().opens_slowly = true;
+    let mut starting = std::pin::pin!(stage.begin_with(start));
+    let is_early = timeout(Duration::from_millis(100), &mut starting).await;
+    assert!(is_early.is_err(), "it didn't wait");
+
+    let mut stopping = std::pin::pin!(stage.stop());
+    let is_early = timeout(Duration::from_millis(300), &mut stopping).await;
+    assert!(is_early.is_err(), "it left the start alone");
+    stage.fake.go_on.notify_one();
+    let (answer, ()) = tokio::join!(starting, stopping);
+
+    assert!(matches!(answer, AgentAnswer::Failed(_)), "{answer:?}");
+    assert_eq!(stage.fake.did().last(), Some(&"leave".into()));
 }
 
 /// A script plays the agent of the demo, which has no host.

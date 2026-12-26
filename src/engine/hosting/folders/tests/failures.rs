@@ -29,7 +29,7 @@ async fn a_repo_without_a_name_can_be_away_too() {
     site.write_settings("[[repos]]\npath = \"/away/pay\"\n".into());
     let failure = site.folders.tree(&place()).await.expect_err("no");
     let text = "Your settings have no repo shop/pay any more, or its folder is missing. Bring it \
-         back, or drop this work";
+         back to go on";
     assert_eq!((&*failure.why, failure.again), (text, false));
 }
 

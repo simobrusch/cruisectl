@@ -1,7 +1,7 @@
 //! An agent in a terminal: what it gets, and what becomes of its login.
 
 use super::*;
-use crate::agent::live::{Brief, LiveAgents, LiveJob, Opened};
+use crate::agent::live::{Brief, LiveAgents, LiveJob, NotOpened, Opened};
 use crate::ai::{Choice, Program};
 use crate::domain::samples::details;
 use crate::domain::work::Conversation;
@@ -27,8 +27,14 @@ fn live_job() -> LiveJob {
 }
 
 impl Stage {
-    async fn open(&self) -> Result<Opened, String> {
+    async fn open(&self) -> Result<Opened, NotOpened> {
         self.runner.open(&self.place(), live_job()).await
+    }
+
+    /// How many works have a home of their own.
+    fn works(&self) -> usize {
+        let works = self.data.join("agent-homes/claude/works");
+        works.read_dir().map_or(0, Iterator::count)
     }
 
     fn task(&self) -> PathBuf {
@@ -149,16 +155,16 @@ async fn without_a_login_the_user_hears_what_to_run() {
     let stage = Stage::new();
     fs::remove_file(stage.login()).expect("remove");
 
-    let why = stage.open().await.err().expect("a refusal");
+    let refused = stage.open().await.err().expect("a refusal");
 
-    assert!(
-        why.starts_with(
-            "There is no login for agents yet. Run this in a terminal, then start it again: cd '"
-        ),
-        "{why}"
-    );
-    assert!(why.ends_with("claude auth login"), "{why}");
+    let NotOpened::NeedsLogin { why, command } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(why, "There is no login for agents yet.");
+    assert!(command.starts_with("cd '"), "{command}");
+    assert!(command.ends_with("claude auth login"), "{command}");
     assert!(!stage.task().exists());
+    assert_eq!(stage.works(), 0, "nothing was said in it");
 }
 
 /// An agent before it could have put something there.
@@ -169,11 +175,9 @@ async fn a_task_that_can_not_be_saved_leaves_no_login_behind() {
 
     let why = stage.open().await.err().expect("a refusal");
 
-    assert_eq!(
-        why,
-        "The task for the agent can't be saved: entity already exists."
-    );
-    assert_eq!(stage.copies(), 0);
+    let expected = "The task for the agent can't be saved: entity already exists.";
+    assert_eq!(why, NotOpened::Failed(expected.into()));
+    assert_eq!((stage.copies(), stage.works()), (0, 0));
     let text = fs::read_to_string(stage.task()).expect("a file");
     assert_eq!(text, "from somebody else");
 }
@@ -188,6 +192,41 @@ async fn a_program_without_a_home_of_its_own_does_not_start() {
         job.choice.allowed = vec![program];
         let opened = stage.runner.open(&stage.place(), job).await;
         let why = opened.err().expect("a refusal");
-        assert!(why.contains("has no home yet"), "{why}");
+        assert!(
+            matches!(&why, NotOpened::Failed(why) if why.contains("has no home yet")),
+            "{why:?}"
+        );
     }
+}
+
+#[tokio::test]
+async fn an_agent_that_never_ran_leaves_no_home_but_one_that_did_keeps_its_own() {
+    let stage = Stage::new();
+    let opened = stage.open().await.expect("opens");
+    assert_eq!(stage.works(), 1);
+    opened.login.finish().await;
+    assert_eq!(stage.works(), 0);
+
+    fs::remove_file(stage.task()).expect("a file");
+    let opened = stage.open().await.expect("opens");
+    let own = stage.data.join("agent-homes/claude/works");
+    let own = own.join(CONVERSATION.to_string());
+    let said = own.join(CONVERSATION.to_string()).join("history.jsonl");
+    write(&said, "{}");
+    opened.login.finish().await;
+    assert_eq!(fs::read_to_string(said).expect("it stays"), "{}");
+}
+
+/// What became of the login of a step that a crash cut off is said to whoever is there.
+#[tokio::test]
+async fn the_end_of_a_live_agent_also_tells_about_the_logins_of_others() {
+    let stage = Stage::new();
+    let opened = stage.open().await.expect("opens");
+    let left = crate::agent::about::About::Renewed;
+    let text = left.text();
+    *stage.runner.about_left.lock().expect("no panic") = Some(left);
+
+    let about = opened.login.finish().await;
+
+    assert_eq!(about.as_deref(), Some(&*text));
 }

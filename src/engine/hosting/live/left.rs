@@ -2,10 +2,13 @@
 
 use std::collections::HashSet;
 
-use super::follow::{not_taken, put_away};
+use uuid::Uuid;
+
+use super::follow::{is_not_taken, not_taken, put_away, unknown};
 use crate::domain::work::{WorkId, WorkPlace};
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
+use crate::engine::hosting::folders::LiveFolders;
 use crate::engine::works::Book;
 use crate::store::Program;
 
@@ -35,7 +38,7 @@ impl Engine {
             }
             // One of them could be at work in the same folder.
             let Ok(works) = &works else {
-                self.change(|state| state.note(session.id, vec![not_taken(NO_WORKS)]));
+                self.note_left(session.id, vec![not_taken(NO_WORKS)]);
                 continue;
             };
             let branch = live.folders.branch_at(&repo, &session.folder).await;
@@ -43,7 +46,7 @@ impl Engine {
                 Ok(Some(branch)) => branch,
                 Ok(None) => continue,
                 Err(failure) => {
-                    self.change(|state| state.note(session.id, vec![not_taken(&failure.why)]));
+                    self.note_left(session.id, vec![not_taken(&failure.why)]);
                     continue;
                 }
             };
@@ -62,16 +65,30 @@ impl Engine {
                 repo,
                 branch,
             };
+            let mut about = remarks(&*live.folders, &work).await;
             match live.folders.take_over(&work).await {
                 Ok(what) => {
-                    let about = what.into_iter().chain([put_away(&session.folder)]);
-                    self.change(|state| state.note(session.id, about.collect()));
+                    about.extend(what);
+                    about.push(put_away(&session.folder));
                 }
                 // The next engine tries it again.
-                Err(failure) => {
-                    self.change(|state| state.note(session.id, vec![not_taken(&failure.why)]));
-                }
+                Err(failure) => about.push(not_taken(&failure.why)),
             }
+            self.note_left(session.id, about);
         }
+    }
+
+    /// The last try may have failed for another reason.
+    fn note_left(&self, session: Uuid, notes: Vec<String>) {
+        self.change(|state| state.note_anew(session, is_not_taken, notes));
+    }
+}
+
+/// What the user should know about the folder. The look also keeps their Git away from
+/// what the agent has put there.
+async fn remarks(folders: &dyn LiveFolders, work: &WorkPlace) -> Vec<String> {
+    match folders.look(work).await {
+        Ok(look) => look.remarks,
+        Err(failure) => vec![unknown(&failure.why)],
     }
 }

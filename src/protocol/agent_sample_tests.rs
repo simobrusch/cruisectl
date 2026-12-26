@@ -12,6 +12,7 @@ fn check_that_the_sample_has_all_variants() {
             AgentAnswer::Offer(_)
             | AgentAnswer::Changed(_)
             | AgentAnswer::Started(_)
+            | AgentAnswer::NeedsLogin { .. }
             | AgentAnswer::Failed(_) => {}
         }
     };
@@ -79,6 +80,10 @@ pub fn to_ui() -> Vec<ToUi> {
         AgentAnswer::Offer(Box::new(offer())),
         AgentAnswer::Changed(Box::new(offer())),
         AgentAnswer::Started(Uuid::nil()),
+        AgentAnswer::NeedsLogin {
+            why: "There is no login.".into(),
+            command: "claude auth login".into(),
+        },
         AgentAnswer::Failed("Not now.".into()),
     ];
     let tell = |answer| ToUi::Agent {

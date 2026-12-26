@@ -155,6 +155,14 @@ fn repos(config: &Config, story: &Story) -> Vec<AgentRepo> {
     found
 }
 
+/// What the settings say of this agent there now.
+pub(super) fn agent_now(config: &Config, repo: &str, id: &str) -> Option<AgentKind> {
+    let is_it = |of: &&RepoConfig| of.github.as_deref() == Some(repo);
+    let of = config.repos.iter().find(is_it)?;
+    let mut agents = agents(config, of, repo).into_iter();
+    agents.find(|agent| agent.id == id)
+}
+
 /// All that a folder of the repo names, the ones that can start first.
 fn agents(config: &Config, repo: &RepoConfig, name: &str) -> Vec<AgentKind> {
     let mut ids: Vec<&str> = Vec::new();

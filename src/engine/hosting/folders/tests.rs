@@ -330,7 +330,7 @@ async fn a_repo_is_only_used_as_long_as_the_settings_have_it() {
     site.write_settings(String::new());
     let failure = site.folders.tree(&place()).await.expect_err("no");
     let text = "Your settings have no repo shop/pay any more, or its folder is missing. Bring it \
-         back, or drop this work";
+         back to go on";
     assert_eq!((&*failure.why, failure.again), (text, false));
 }
 

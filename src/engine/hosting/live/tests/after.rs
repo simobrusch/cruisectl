@@ -1,7 +1,7 @@
 //! What the engine does while an agent runs, and when it has ended.
 
 use super::stage::*;
-use crate::domain::{How, Session, SessionState, Sha};
+use crate::domain::{Actor, How, Session, SessionState, Sha};
 use crate::engine::hosting::folders::Look;
 
 fn has_said(part: &str) -> impl Fn(&Session) -> bool + '_ {
@@ -74,6 +74,11 @@ async fn another_commit_in_its_folder_stops_the_agent_with_the_reason() {
             panic!("{session:?}");
         };
         assert!(why.starts_with("Another branch or commit"), "{why}");
+        let now = stage.snapshot();
+        let mut log = now.log.iter();
+        let stop = log.find(|entry| entry.result.contains("Another branch or commit"));
+        let stop = stop.expect("the log says it");
+        assert_eq!((&stop.actor, &*stop.what), (&Actor::Engine, "stop claude"));
         let did = stage.fake.did();
         assert!(did.iter().any(|what| what.starts_with("take over")));
     }

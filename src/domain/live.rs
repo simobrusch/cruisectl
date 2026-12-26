@@ -68,6 +68,12 @@ pub enum AgentAnswer {
     Changed(Box<AgentOffer>),
     /// The ID of its session.
     Started(Uuid),
+    /// Nothing has started, because the user has to log in for agents first.
+    NeedsLogin {
+        why: String,
+        /// To be run in a terminal.
+        command: String,
+    },
     /// Nothing has started. For the user.
     Failed(String),
 }

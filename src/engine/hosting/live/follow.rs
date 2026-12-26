@@ -105,6 +105,7 @@ impl Engine {
     }
 
     fn stop_agent(&self, session: Uuid, why: String) {
+        self.lock().stops(session, &why);
         // An error means that it has ended by now.
         let _ = self.terminals().stop_because(session, why);
     }
@@ -129,13 +130,20 @@ pub(super) fn put_away(folder: &Path) -> String {
 }
 
 /// Never as if there was nothing to say.
-fn unknown(why: &str) -> String {
+pub(super) fn unknown(why: &str) -> String {
     format!("Nobody knows whether Git is safe to use in its folder: {why}.")
+}
+
+const NOT_TAKEN: &str = "Its commits could not be taken over: ";
+
+/// Whether this note is from [`not_taken`].
+pub(super) fn is_not_taken(note: &str) -> bool {
+    note.starts_with(NOT_TAKEN)
 }
 
 pub(super) fn not_taken(why: &str) -> String {
     format!(
-        "Its commits could not be taken over: {why}. They are kept. Start an agent for the story \
+        "{NOT_TAKEN}{why}. They are kept. Start an agent for the story \
          again, and cruisectl tries it first."
     )
 }

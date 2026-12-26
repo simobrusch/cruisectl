@@ -77,16 +77,111 @@ async fn the_user_hears_what_a_new_folder_lacks() {
         .git_in("repo", &["update-index", "--add", "--cacheinfo", &link]);
     site.main_moves("logo.bin", "a pointer\n");
 
-    let notes = site.open().await.notes;
+    let first = site.open().await;
+    // The first agent may not have started, and the second one lacks the same.
+    let second = site.open().await;
 
-    let [filters, repos] = &notes[..] else {
-        panic!("{notes:?}");
+    let [filters, repos] = &first.notes[..] else {
+        panic!("{:?}", first.notes);
     };
     assert!(filters.contains("Git LFS"), "{filters}");
     assert_eq!(
         repos,
-        "Other repos inside of this one stay empty: libs/tax."
+        "Other repos inside of this one are empty for the agent: libs/tax."
     );
+    assert_eq!(second.notes, first.notes);
+}
+
+/// The failure of a start that the user can do something about.
+async fn refused(site: &Site) -> String {
+    let refused = LiveFolders::open(&site.folders, &place()).await;
+    let failure = refused.expect_err("a refusal");
+    assert!(!failure.again, "{failure:?}");
+    failure.why
+}
+
+/// What stands between these words.
+fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
+    let part = text
+        .split_once(before)
+        .and_then(|(_, rest)| rest.split_once(after));
+    let Some((part, _)) = part else {
+        panic!("{text}");
+    };
+    part
+}
+
+/// The agent of before was stopped for it, so the user reads this right after that.
+#[tokio::test]
+async fn after_another_checkout_the_user_hears_how_an_agent_can_start_again() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let opening = site.open().await;
+    let git = |words: &[&str]| site.user_git(&opening.place, words);
+    git(&["checkout", "--quiet", "-b", "another"]);
+
+    let why = refused(&site).await;
+
+    let folder = opening.place.folder.display().to_string();
+    assert_eq!(between(&why, "in the work folder ", ". Run"), folder);
+    let command = between(&why, "Run \"git ", "\" there");
+    git(&command.split(' ').collect::<Vec<_>>());
+    site.open().await;
+}
+
+#[tokio::test]
+async fn after_commits_of_both_the_user_hears_how_an_agent_can_start_again() {
+    for wants_them in [true, false] {
+        let site = Site::new().await;
+        if !has_sandbox(&site.world.git) {
+            return;
+        }
+        let opening = site.open().await;
+        site.world.agent_work(&git_of(&opening.place), "agent.rs");
+        let git = |words: &[&str]| site.user_git(&opening.place, words);
+        fs::write(opening.place.folder.join("own.rs"), "own\n").expect("write");
+        git(&["add", "own.rs"]);
+        git(&["commit", "--quiet", "-m", "own"]);
+
+        let why = refused(&site).await;
+
+        let folder = opening.place.folder.display().to_string();
+        assert_eq!(between(&why, "The folder for that is ", ". If"), folder);
+        if wants_them {
+            let command = between(&why, "with: git ", ". ");
+            fs::remove_file(opening.place.folder.join("agent.rs")).expect("remove");
+            git(&command.split(' ').collect::<Vec<_>>());
+        } else {
+            let own = between(&why, "on purpose, move ", " away");
+            fs::rename(own, site.world.path("aside")).expect("move");
+        }
+        site.open().await;
+        let has_it = git(&["log", "--format=%s"]).contains("agent.rs");
+        assert_eq!(has_it, wants_them);
+    }
+}
+
+/// Such as a branch of its own.
+#[tokio::test]
+async fn after_other_work_of_an_agent_the_user_hears_how_the_next_one_can_start() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let opening = site.open().await;
+    let agent = git_of(&opening.place);
+    let ask = |words: &[&str]| site.world.agent_git(&agent, words);
+    ask(&["checkout", "--quiet", "-b", "spare"]);
+    site.world.agent_work(&agent, "spare.rs");
+    ask(&["checkout", "--quiet", BRANCH]);
+
+    let why = refused(&site).await;
+
+    let own = between(&why, "after you have moved ", " away");
+    fs::rename(own, site.world.path("aside")).expect("move");
+    site.open().await;
 }
 
 /// Also files that nobody has committed: the user sees them there and goes on with them.

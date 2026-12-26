@@ -10,8 +10,10 @@ use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use super::support::*;
+use crate::engine::sessions::Told;
 use crate::engine::sessions::begin::Start;
 use crate::protocol::ToUi;
+use crate::pty::network_tests::{HOST, ask};
 use crate::pty::tests::fake::{Fake, has_sandbox};
 use crate::terminal::Colors;
 
@@ -77,6 +79,45 @@ async fn the_user_hears_which_login_an_agent_did_not_get() {
     let expected =
         "The agent doesn't use your proxy in HTTPS_PROXY, so it may not reach its service.";
     assert_eq!(notes, [expected]);
+}
+
+/// Otherwise a missing package looks like a mistake of the agent. It is said at once, and
+/// it stays after the end.
+#[tokio::test]
+async fn the_user_hears_what_an_agent_wanted_to_reach() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let go = fake.folder.join("go");
+    let script = format!(
+        "{}; while test ! -e go; do sleep 0.05; done; {}",
+        ask("evil.example", "evil.example"),
+        ask("other.example", "other.example")
+    );
+    let mut launch = fake.launch(&script, fake.agent_with(&[HOST], None));
+    launch.program = "/bin/bash".into();
+    let start = Start {
+        id: Uuid::new_v4(),
+        is_agent: true,
+        launch,
+        size: SIZE,
+        colors: Colors::default(),
+    };
+    let world = World::new();
+    let mut news = world.terminals.start(start).await.expect("starts");
+
+    let said = "It could not reach everything: evil.example isn't on the list of allowed hosts.";
+    let is_said = |told: &Told| told.notes == [said];
+    let waiting = timeout(Duration::from_secs(20), news.wait_for(is_said)).await;
+    drop(waiting.expect("it is said").expect("it still runs"));
+    fs::write(go, "").expect("write");
+
+    let told = news.wait_for(|told| told.state.is_over()).await;
+    let notes = told.expect("an end").notes.clone();
+    let both = "It could not reach everything: evil.example isn't on the list of allowed hosts, \
+                other.example isn't on the list of allowed hosts.";
+    assert_eq!(notes, [both]);
 }
 
 /// The engine stops while the program is on its way.

@@ -1,6 +1,7 @@
 //! What the user sees before an agent starts, and when none starts.
 
 use super::stage::*;
+use crate::agent::live::NotOpened;
 use crate::ai::Program;
 use crate::domain::fixtures::key;
 use crate::domain::{AgentAnswer, AgentRequest, AgentStart, JiraAccount};
@@ -219,7 +220,6 @@ async fn nothing_is_shown_or_started_for_another_account() {
     assert_eq!(stage.fake.did(), [""; 0]);
 }
 
-/// Opening the folder can take minutes.
 /// The answer of Jira is about the story of the account before.
 #[tokio::test]
 async fn an_account_that_changes_while_jira_answers_gets_no_offer() {
@@ -232,6 +232,7 @@ async fn an_account_that_changes_while_jira_answers_gets_no_offer() {
     assert!(why.starts_with("The account changed"), "{why}");
 }
 
+/// Opening the folder can take minutes.
 #[tokio::test]
 async fn an_account_that_changes_meanwhile_starts_nothing_and_leaves_nothing() {
     let stage = Stage::new().await;
@@ -262,7 +263,7 @@ async fn what_fails_on_the_way_leaves_nothing_behind() {
     assert_eq!(stage.fake.did(), [&*opened]);
 
     stage.fake.now().opens = Ok(());
-    stage.fake.now().login_opens = Err("There is no login.".into());
+    stage.fake.now().login_opens = Err(NotOpened::Failed("There is no login.".into()));
     let why = failed(stage.begin_with(start.clone()).await);
     assert_eq!(why, "There is no login.");
     assert_eq!(stage.fake.did()[1..], [&*opened, "login", "leave"]);
@@ -277,4 +278,59 @@ async fn what_fails_on_the_way_leaves_nothing_behind() {
     stage.fake.now().program = "/bin/sh".into();
     let answer = stage.begin_with(start).await;
     assert!(matches!(answer, AgentAnswer::Started(_)), "{answer:?}");
+}
+
+/// The next start finds the folder and has nothing to say about it.
+#[tokio::test]
+async fn what_was_new_about_the_folder_is_also_said_if_no_agent_starts() {
+    let stage = Stage::new().await;
+    let start = stage.seen().await;
+    stage.fake.now().notes = vec!["The branch was on GitHub already.".into()];
+
+    stage.fake.now().login_opens = Err(NotOpened::Failed("The disk is full.".into()));
+    let why = failed(stage.begin_with(start.clone()).await);
+    assert_eq!(why, "The disk is full. The branch was on GitHub already.");
+
+    stage.fake.now().login_opens = Err(NotOpened::NeedsLogin {
+        why: "There is no login.".into(),
+        command: "claude auth login".into(),
+    });
+    let answer = stage.begin_with(start.clone()).await;
+    let needs_login = AgentAnswer::NeedsLogin {
+        why: "There is no login. The branch was on GitHub already.".into(),
+        command: "claude auth login".into(),
+    };
+    assert_eq!(answer, needs_login);
+
+    stage.fake.now().login_opens = Ok(());
+    stage.fake.now().program = "/missing/claude".into();
+    let why = failed(stage.begin_with(start).await);
+    assert!(why.contains("Could not find the program"), "{why}");
+    assert!(why.ends_with(" The branch was on GitHub already."), "{why}");
+}
+
+/// Making the folder can take minutes, and then the user may not want it any more.
+#[tokio::test]
+async fn an_agent_that_leaves_the_settings_meanwhile_does_not_start() {
+    let kept = of_repo("");
+    for later in [
+        kept.replace("\"claude\"", ""),
+        kept.replace("claude", "claude: opus"),
+        String::new(),
+        "repos = 1".into(),
+    ] {
+        let stage = Stage::new().await;
+        let start = stage.seen().await;
+        let before = stage.snapshot().sessions.clone();
+        let settings = stage.settings.clone();
+        stage.fake.now().meanwhile = Some(Box::new(move || {
+            *settings.lock().expect("no panic") = later;
+        }));
+
+        failed(stage.begin_with(start).await);
+
+        let did = stage.fake.did();
+        assert_eq!(did[1..], ["login", "login back", "leave"]);
+        assert_eq!(stage.snapshot().sessions, before);
+    }
 }

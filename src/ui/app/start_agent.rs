@@ -269,6 +269,12 @@ impl App {
         let is_awaited = self
             .starting()
             .is_some_and(|starting| starting.waits_for.is_some_and(|(its, _)| its == ask));
+        let answer = match answer {
+            AgentAnswer::NeedsLogin { why, command } => AgentAnswer::Failed(format!(
+                "{why} Run this in a terminal, then start it again: {command}"
+            )),
+            answer => answer,
+        };
         match answer {
             AgentAnswer::Offer(offer) if is_awaited => self.show_offer(*offer),
             AgentAnswer::Changed(offer) if is_awaited => {
@@ -292,7 +298,7 @@ impl App {
             AgentAnswer::Failed(why) if asked.starts => self
                 .messages
                 .fail(&format!("No agent has started for {}. {why}", asked.story)),
-            AgentAnswer::Offer(_) | AgentAnswer::Changed(_) | AgentAnswer::Failed(_) => {}
+            AgentAnswer::Offer(_) | AgentAnswer::Changed(_) | AgentAnswer::Failed(_) | AgentAnswer::NeedsLogin { .. } => {}
         }
     }
 

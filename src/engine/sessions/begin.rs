@@ -1,9 +1,11 @@
 //! The start and the end of one session.
 
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::{mpsc, watch};
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use super::pace::Turn;
@@ -23,6 +25,10 @@ use crate::terminal::{Colors, Screen, Size};
 const SCROLLBACK: usize = 5_000;
 /// What may wait for a session that is busy.
 const MAX_COMMANDS: usize = 32;
+/// Between two looks at what a program could not reach.
+const PAUSE: Duration = Duration::from_secs(1);
+/// So many of these are named. The program chooses their names.
+const MOST_BLOCKED: usize = 3;
 
 const TOO_MANY: &str = "32 sessions are running already. End one of them first.";
 const ENDING: &str = "The engine is stopping, so no session starts any more.";
@@ -83,10 +89,11 @@ pub async fn begin(place: Place, start: Start) -> Result<watch::Receiver<Told>, 
     let notes = running.left_out().iter().map(|name| {
         format!("The agent doesn't use your proxy in {name}, so it may not reach its service.")
     });
+    let notes: Vec<String> = notes.collect();
     let told = Told {
         state: SessionState::Running { quiet_since: None },
         since: Timestamp::now(),
-        notes: notes.collect(),
+        notes: notes.clone(),
         unwatched_since: None,
     };
     let (told, news) = watch::channel(told);
@@ -135,6 +142,7 @@ pub async fn begin(place: Place, start: Start) -> Result<watch::Receiver<Told>, 
     let ending = Ending {
         id,
         running,
+        notes,
         told,
         stopped,
         shared: Arc::downgrade(&shared),
@@ -147,6 +155,8 @@ pub async fn begin(place: Place, start: Start) -> Result<watch::Receiver<Told>, 
 struct Ending {
     id: Uuid,
     running: Arc<Running>,
+    /// What was said at its start.
+    notes: Vec<String>,
     told: Arc<watch::Sender<Told>>,
     stopped: Arc<OnceLock<SessionState>>,
     /// The thread ends when nobody else has it.
@@ -155,7 +165,13 @@ struct Ending {
 
 impl Ending {
     async fn follow(self, worker: Worker) {
-        let ended: Result<End, _> = tokio::spawn(worker.run()).await;
+        let mut work = tokio::spawn(worker.run());
+        let ended: Result<End, _> = loop {
+            tokio::select! {
+                ended = &mut work => break ended,
+                () = sleep(PAUSE) => self.tell_blocked(),
+            }
+        };
         let (state, view) = match ended {
             Ok((state, view)) => (state, Some(view)),
             Err(_) => (SessionState::Failed(CRASHED.into()), None),
@@ -165,6 +181,7 @@ impl Ending {
             Stopped::Gone => Vec::new(),
             Stopped::Left { processes } => vec![left_note(&processes)],
         };
+        self.tell_blocked();
         let state = self.stopped.get().cloned().unwrap_or(state);
         let tell = || {
             self.told.send_modify(|told| {
@@ -177,6 +194,31 @@ impl Ending {
             None => tell(),
         }
     }
+}
+
+impl Ending {
+    /// A program that can't reach a server often says something else, or nothing.
+    fn tell_blocked(&self) {
+        let blocked = blocked_note(&self.running.blocked());
+        self.told.send_if_modified(|told| {
+            let notes: Vec<_> = self.notes.iter().cloned().chain(blocked).collect();
+            let is_new = told.notes != notes;
+            told.notes = notes;
+            is_new
+        });
+    }
+}
+
+fn blocked_note(blocked: &[String]) -> Option<String> {
+    let mut all = blocked
+        .iter()
+        .take(MOST_BLOCKED)
+        .cloned()
+        .collect::<Vec<_>>();
+    if blocked.len() > MOST_BLOCKED {
+        all.push(format!("{} more", blocked.len() - MOST_BLOCKED));
+    }
+    (!all.is_empty()).then(|| format!("It could not reach everything: {}.", all.join(", ")))
 }
 
 /// A program chooses the name of its process.

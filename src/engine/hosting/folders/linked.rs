@@ -214,7 +214,7 @@ fn not_there(config: &Config, repo: &str) -> Failure {
         },
         None => question(format!(
             "Your settings have no repo {name} any more, or its folder is missing. Bring it \
-             back, or drop this work"
+             back to go on"
         )),
     }
 }

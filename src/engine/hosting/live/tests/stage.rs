@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::agent::live::{LiveAgents, LiveJob, LiveLogin, Opened};
+use crate::agent::live::{LiveAgents, LiveJob, LiveLogin, NotOpened, Opened};
 use crate::agent::{AgentPlace, Logins};
 use crate::config::Config;
 use crate::domain::fixtures::key;
@@ -62,11 +62,13 @@ pub struct Now {
     pub before: Result<Option<String>, Failure>,
     pub notes: Vec<String>,
     pub opens: Result<(), Failure>,
-    pub login_opens: Result<(), String>,
+    pub login_opens: Result<(), NotOpened>,
     pub looks: Result<Look, Failure>,
     pub takes_over: Result<Option<String>, Failure>,
     pub about_login: Option<String>,
     pub is_slow: bool,
+    /// The same for the making of the folder.
+    pub opens_slowly: bool,
     pub program: PathBuf,
     /// Is done while the login is opened.
     pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
@@ -98,6 +100,7 @@ impl Fake {
             takes_over: Ok(None),
             about_login: None,
             is_slow: false,
+            opens_slowly: false,
             program: "/bin/sh".into(),
             meanwhile: None,
         };
@@ -152,6 +155,10 @@ impl LiveFolders for Fake {
 
     async fn open(&self, work: &WorkPlace) -> Result<Opening, Failure> {
         self.note(format!("open {}", on(work)));
+        let is_slow = self.now().opens_slowly;
+        if is_slow {
+            self.go_on.notified().await;
+        }
         let now = self.now();
         now.opens.clone()?;
         Ok(Opening {
@@ -190,7 +197,7 @@ impl LiveFolders for Fake {
 
 #[async_trait]
 impl LiveAgents for Arc<Fake> {
-    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, String> {
+    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, NotOpened> {
         self.note("login");
         self.jobs.lock().expect("no panic").push(job);
         let mut now = self.now();

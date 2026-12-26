@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use super::{LiveJob, LiveStart, Places, live_start};
 use crate::agent::about::About;
 use crate::agent::copy::StepCopy;
-use crate::agent::home::{HomeError, login_command};
+use crate::agent::home::{Folders, HomeError, delete_unused, login_command};
 use crate::agent::keeper::Keeper;
 use crate::agent::refusal::Refusal;
 use crate::agent::run::with_left;
@@ -27,6 +28,17 @@ const NO_TASK: &str = "The task for the agent can't be saved";
 pub struct Opened {
     pub launch: Launch,
     pub login: Box<dyn LiveLogin>,
+}
+
+/// Why nothing can start, for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotOpened {
+    /// Until the user has run this command in a terminal.
+    NeedsLogin {
+        why: String,
+        command: String,
+    },
+    Failed(String),
 }
 
 /// The copy of the login that an agent in a terminal has. Whoever has it calls
@@ -46,21 +58,21 @@ pub trait LiveLogin: Send {
 /// Prepares agents for terminals.
 #[async_trait]
 pub trait LiveAgents: Send + Sync {
-    /// Nothing runs yet when this returns. The error is for the user.
-    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, String>;
+    /// Nothing runs yet when this returns.
+    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, NotOpened>;
 }
 
 #[async_trait]
 impl LiveAgents for Runner {
-    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, String> {
+    async fn open(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, NotOpened> {
         let program = job.choice.program;
         let opened = self.open_live(place, job).await;
         opened.map_err(|refusal| match &refusal {
-            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => {
-                let command = login_command(&self.data_dir, program);
-                format!("{refusal} Run this in a terminal, then start it again: {command}")
-            }
-            _ => refusal.to_string(),
+            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => NotOpened::NeedsLogin {
+                why: refusal.to_string(),
+                command: login_command(&self.data_dir, program),
+            },
+            _ => NotOpened::Failed(refusal.to_string()),
         })
     }
 }
@@ -70,10 +82,22 @@ impl Runner {
         let (program, conversation) = (job.choice.program, job.conversation.id);
         // It is the only conversation of this home, so its name says it all.
         let work = WorkId(conversation);
-        let (home, copy) = self.open_home(&work, program, conversation).await?;
+        let own = OwnHome {
+            folders: Folders::new(&self.data_dir, program),
+            conversation,
+        };
+        let opened = self.open_home(&work, program, conversation).await;
+        let (home, copy) = match opened {
+            Ok(opened) => opened,
+            Err(refusal) => {
+                own.delete_unused().await;
+                return Err(refusal);
+            }
+        };
         let login = Login {
             keeper: self.keeper(copy),
             about_left: Arc::clone(&self.about_left),
+            own,
         };
         match self.describe_live(home, place, job).await {
             Ok(launch) => Ok(Opened {
@@ -82,6 +106,7 @@ impl Runner {
             }),
             Err(refusal) => {
                 login.keeper.finish().await;
+                login.own.delete_unused().await;
                 Err(refusal)
             }
         }
@@ -136,6 +161,27 @@ struct Login {
     keeper: Keeper,
     /// What is still to be told about the logins of others.
     about_left: Arc<Mutex<Option<About>>>,
+    own: OwnHome,
+}
+
+/// Where the program keeps what belongs to its conversation.
+struct OwnHome {
+    folders: Folders,
+    conversation: Uuid,
+}
+
+impl OwnHome {
+    /// Deletes it, unless the program has written something there.
+    async fn delete_unused(self) {
+        let Self {
+            folders,
+            conversation,
+        } = self;
+        let work = WorkId(conversation);
+        let deleting = spawn_blocking(move || delete_unused(&folders, &work, conversation));
+        // An empty folder that stays does no harm.
+        let _ = deleting.await;
+    }
 }
 
 #[async_trait]
@@ -153,6 +199,7 @@ impl LiveLogin for Login {
     async fn finish(self: Box<Self>) -> Option<String> {
         let finished = self.keeper.finish().await;
         let text = finished.verdict.text(finished.was_renewed);
+        self.own.delete_unused().await;
         with_left(&self.about_left, text)
     }
 }
