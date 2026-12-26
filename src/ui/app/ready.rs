@@ -106,7 +106,7 @@ impl App {
             |mark: &StoryMark| mark.holds == Holds::Yes && !mark.answer.questions.is_empty();
         let check = match self.check_under_way(&story.key) {
             Some(_) => Some(entry(ReadyCmd::Check, STOP)),
-            None => is_open.then(|| entry(ReadyCmd::Check, CHECK)),
+            None => (is_open || mark.is_some()).then(|| entry(ReadyCmd::Check, CHECK)),
         };
         let word = match is_mine {
             true => Some(entry(ReadyCmd::No, NO)),

@@ -34,7 +34,7 @@ impl App {
         let kind = PostKind::Comment;
         let heading = title(&key.0, &kind);
         let effects = self.open_post(PostRequest::Start { key, kind }, &heading);
-        if let Some(posting) = self.posting().filter(|_| !effects.is_empty()) {
+        if let Some(posting) = self.posting() {
             posting.prefilled = Some(questions);
         }
         effects

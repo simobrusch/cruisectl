@@ -166,6 +166,10 @@ fn a_selection_is_not_checked_by_halves() {
     assert_eq!(ui.command(":ready"), []);
 
     assert!(ui.shows("Only one story at a time"), "{}", ui.text());
+    ui.size = (100, 45);
+    ui.right_click("PAY-155");
+    assert!(ui.shows("Type a command ("), "{}", ui.text());
+    assert!(!ui.shows("Check if it's ready"), "{}", ui.text());
 }
 
 #[test]
@@ -308,10 +312,35 @@ fn a_comment_of_the_user_is_sent_as_before() {
 #[test]
 fn old_questions_and_no_questions_open_no_form() {
     let mut old = tab(with_questions(Holds::Changed), story(142), "2");
+    old.size = (100, 45);
+    old.right_click("Acceptance criteria");
+    assert!(old.shows("Check if it's ready"), "{}", old.text());
+    assert!(!old.shows("Ask its open questions"), "{}", old.text());
+    old.key(ESC);
     assert_eq!(old.command(":ready ask"), []);
     assert!(old.shows("may have changed"), "{}", old.text());
 
     let mut none = tab(snapshot(), story(142), "2");
     assert_eq!(none.command(":ready ask"), []);
     assert!(none.shows("Nobody knows of open"), "{}", none.text());
+}
+
+#[test]
+fn a_question_brings_no_control_characters_into_the_comment() {
+    let odd = ReadyAnswer {
+        questions: vec!["Who\u{1b}[2J pays?".into()],
+        ..unclear().into()
+    };
+    let mut data = with_questions(Holds::Yes);
+    let marked = data.stories.iter_mut().find_map(|one| one.mark.as_mut());
+    let mark = marked.expect("a mark");
+    mark.answer = odd;
+    let mut ui = tab(data, story(142), "2");
+    let (ask, _) = posts::asked(&ui.command(":ready ask"));
+    let page = posts::page(PostKind::Comment);
+    posts::answer(&mut ui, ask, PostAnswer::Page(Box::new(page)));
+
+    let text = posts::typed(&ui.ctrl('s')).input.text;
+
+    assert!(!text.contains('\u{1b}'), "{text:?}");
 }

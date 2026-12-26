@@ -257,6 +257,23 @@ async fn a_word_during_a_check_beats_its_answer() {
     assert_eq!(a.mark(WHOLE).by, ReadyBy::Me);
 }
 
+/// A comment changes nothing about the user's word.
+#[tokio::test(start_paused = true)]
+async fn a_word_after_a_new_comment_beats_the_answer_too() {
+    let a = checker().await;
+    a.ai.take(60);
+    a.ai.say(answer("unclear", "Who pays?", &[]));
+    let checking = a.start(check(WHOLE)).await;
+
+    a.change(WHOLE).await;
+    a.say(WHOLE, true).await;
+
+    let text = done(checking.await.expect("no panic"));
+    assert!(text.ends_with("PAY-155 is ready, as you said."), "{text}");
+    assert_eq!(a.mark(WHOLE).by, ReadyBy::Me);
+    assert_eq!(a.w.t.story(WHOLE).readiness, Readiness::Ready);
+}
+
 #[tokio::test(start_paused = true)]
 async fn only_a_word_of_the_user_can_be_taken_back() {
     let a = checker().await;

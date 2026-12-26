@@ -10,14 +10,19 @@ use super::*;
 use crate::demo;
 use crate::domain::fixtures::{at, story};
 use crate::domain::samples;
-use crate::domain::{Block, Readiness, ReadyRecord, Status, StoryMark};
+use crate::domain::{
+    AiRequest, Block, Readiness, ReadyRecord, Status, StoryAnswer, StoryMark, StoryRequest,
+};
+use crate::engine::Desk;
 use crate::engine::state::NO_BOARD;
 use crate::engine::works::Book as _;
+use crate::paths::{Folders, Paths, Profile};
 use crate::ports::{
     AccountNow, Ask, Fetched, Jira, JiraData, PortError, Ports, RankMove, Refusal, SprintMove,
     StatusMove, Unplanned,
 };
 use crate::store::Store;
+use crate::story_draft::DraftStore;
 
 /// Jira with one story, whose text and time can change.
 struct OneStory(Mutex<StoryDetails>);
@@ -93,6 +98,19 @@ fn open(folder: &TempDir) -> Store {
     Store::open(&folder.path().join("test.db")).expect("store")
 }
 
+async fn keep_drafts(engine: &Engine, folder: &TempDir) {
+    let name = |name: &str| folder.path().join(name);
+    let folders = Folders {
+        config: name("config"),
+        data: name("data"),
+        runtime: None,
+        temp: name("temp"),
+    };
+    let paths = Paths::in_folders(&folders, 501, &Profile::demo());
+    let desk = Desk::new(DraftStore::new(&paths), None);
+    engine.keep_drafts(desk).await;
+}
+
 /// What an agent said about this state of the story.
 fn answer(story: &StoryDetails) -> SavedReady {
     let ready = Readiness::Ready.into();
@@ -120,6 +138,7 @@ impl Board {
         };
         let engine = Engine::new(ports, store, true);
         engine.sync().await;
+        keep_drafts(&engine, &folder).await;
         Self {
             jira,
             engine,
@@ -270,6 +289,27 @@ async fn a_newer_answer_is_not_replaced_by_an_old_one_with_a_new_time() {
     assert_eq!(kept, Some(newer.record));
 }
 
+/// The story changed while somebody still looked at the older text.
+#[tokio::test(start_paused = true)]
+async fn an_answer_about_an_older_text_replaces_nothing() {
+    let old = whole(10);
+    let board = Board::new(old.clone(), Some(&answer(&old))).await;
+    let now = StoryDetails {
+        description: Vec::new(),
+        ..whole(20)
+    };
+    let book = board.engine.book();
+    book.save_ready(answer(&now)).await.expect("save");
+    let mut late = answer(&old);
+    late.record.at = at(300);
+
+    let told = book.keep_ready(late.clone(), Some(answer(&old).record));
+
+    assert_eq!(told.await.expect("save"), late.record);
+    let kept = open(&board.folder).ready_record("", &key()).expect("read");
+    assert_eq!(kept, Some(answer(&now).record));
+}
+
 /// The same key means another story there.
 #[test]
 fn an_answer_about_another_site_is_no_mark() {
@@ -303,4 +343,86 @@ fn without_an_account_nobody_knows_whose_stories_these_are() {
     state.show_marks(&mut stories);
 
     assert_eq!(stories[0].mark, None);
+}
+
+/// Another account of the same site can see other parts of a story.
+#[tokio::test(start_paused = true)]
+async fn what_an_earlier_login_read_says_nothing() {
+    let story = whole(10);
+    let board = Board::new(story.clone(), Some(&answer(&story))).await;
+    let other = StoryDetails {
+        description: Vec::new(),
+        ..whole(20)
+    };
+    let login = *board.engine.logins().borrow();
+
+    board.engine.compare_mark(login + 1, &other);
+    assert_eq!(board.holds(), Some(Holds::Yes));
+
+    board.engine.compare_mark(login, &other);
+    assert_eq!(board.holds(), Some(Holds::Changed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_story_without_its_comments_is_not_checked() {
+    let board = Board::new(whole(10), None).await;
+    board
+        .jira
+        .change(|story| story.comments_problem = Some("No answer.".into()));
+    let check = AiRequest::Check {
+        id: uuid::Uuid::from_u128(1),
+        story: key(),
+        agreed: None,
+    };
+
+    let answer = board.engine.new_story(None, StoryRequest::Ai(check)).await;
+
+    let StoryAnswer::Failed(why) = answer else {
+        panic!("a failure, not {answer:?}");
+    };
+    assert!(why.contains("couldn't be read"), "{why}");
+    assert_eq!(board.mark(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_can_not_be_saved_counts_until_the_engine_ends() {
+    let board = Board::new(whole(10), None).await;
+    let file = rusqlite::Connection::open(board.folder.path().join("test.db"));
+    let is_full = "CREATE TRIGGER is_full BEFORE INSERT ON ready
+                   BEGIN SELECT RAISE(ABORT, 'full'); END";
+    file.expect("open").execute_batch(is_full).expect("trigger");
+    let word = StoryRequest::SayReady {
+        key: key(),
+        is_ready: true,
+    };
+
+    let answer = board.engine.new_story(None, word).await;
+
+    let StoryAnswer::Done(text) = answer else {
+        panic!("a result, not {answer:?}");
+    };
+    assert!(text.contains("couldn't be saved"), "{text}");
+    assert_eq!(board.story().readiness, Readiness::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_an_account_nobody_can_call_a_story_ready() {
+    let ports = Ports {
+        jira: Arc::new(OneStory(Mutex::new(whole(10)))),
+        ..demo::ports(Timestamp::UNIX_EPOCH)
+    };
+    let folder = tempfile::tempdir().expect("temp dir");
+    let engine = Engine::new(ports, open(&folder), false);
+    keep_drafts(&engine, &folder).await;
+    let word = StoryRequest::SayReady {
+        key: key(),
+        is_ready: true,
+    };
+
+    let answer = engine.new_story(None, word).await;
+
+    let StoryAnswer::Failed(why) = answer else {
+        panic!("a failure, not {answer:?}");
+    };
+    assert!(why.contains("whose stories"), "{why}");
 }

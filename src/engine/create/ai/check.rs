@@ -212,7 +212,7 @@ impl Engine {
         // Whoever reads it also tells the board whether the answer still holds.
         let now = self.details(story.key.clone(), None).await;
         let is_other = |now: &StoryDetails| {
-            now.comments_problem.is_none() && Fingerprint::of_details(now) != story.print
+            now.comments_problem.is_none() && !record.is_about(&Fingerprint::of_details(now))
         };
         if now.is_ok_and(|now| is_other(&now)) {
             text.push_str(" But somebody has changed it meanwhile. Check it again.");
