@@ -207,6 +207,20 @@ async fn the_settings_of_now_say_what_an_agent_may_use() {
     assert_eq!(means.test.as_deref(), Some("just test"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_work_of_opencode_runs_in_opencode() {
+    let model = "anthropic/claude-sonnet-5";
+    let repo = of_repo("").replace("\"claude\"", &format!("\"claude\", \"opencode: {model}\""));
+    let mut saved = saved(None);
+    saved.beside.agent = Some("opencode".into());
+
+    let choice = means(&repo, true, &saved).await.expect("means").choice;
+
+    assert_eq!(choice.program, Program::OpenCode);
+    assert_eq!(choice.allowed, [Program::OpenCode]);
+    assert_eq!(choice.model.as_deref(), Some(model));
+}
+
 /// The user can have changed them hours after they handed the story over.
 #[tokio::test(start_paused = true)]
 async fn an_agent_that_the_settings_do_not_allow_any_more_gets_nothing() {
