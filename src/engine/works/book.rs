@@ -88,6 +88,10 @@ impl Book for StoreBook {
         self.call(save).await
     }
 
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
+        self.call(move |store| store.forget_work(work)).await
+    }
+
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError> {
         self.call(move |store| store.save_queue(&queue)).await
     }

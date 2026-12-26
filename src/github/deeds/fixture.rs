@@ -84,6 +84,7 @@ pub(super) async fn found_since(
     let sent = Sent {
         since: Some(since),
         id: id.map(Into::into),
+        ..Sent::default()
     };
     let found = super::find(&Reader::new(client.for_user()), deed, &sent).await;
     assert!(changes(&fake).is_empty(), "{:?}", changes(&fake));

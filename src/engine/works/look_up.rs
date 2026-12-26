@@ -142,7 +142,11 @@ impl Look<'_> {
             Ok(asked) => asked,
             Err(failure) => return failed(&failure),
         };
-        let sent = Sent { since, id: None };
+        let sent = Sent {
+            since,
+            earlier: self.saved.beside.earlier.clone(),
+            ..Sent::default()
+        };
         let hands = &self.hub.outside.hands;
         let repo = &self.saved.work.repo;
         match hands.find_out(&asked.me, &asked.deed, &sent).await {

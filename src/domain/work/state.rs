@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Open, OrderId, RED_TESTS,
-    RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting, Why, WorkId,
+    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Need, Open, OrderId,
+    RED_TESTS, RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting,
+    Why, WorkId,
 };
 use crate::domain::{PrId, Sha, StoryKey};
 
@@ -202,6 +203,15 @@ impl Work {
     /// The commit that is only here, if there is one.
     pub fn unpushed(&self) -> Option<&Sha> {
         self.head.as_ref().filter(|_| self.head != self.pushed)
+    }
+
+    /// Whether the user is asked about a step that needs a login at GitHub, so that another
+    /// one can help.
+    pub fn may_change_login(&self) -> bool {
+        matches!(
+            &self.hold,
+            Some(Hold::Needs(Need::StepFailed { step, .. })) if step.needs_login()
+        )
     }
 
     /// Whether it is known which story and which branch it is about.

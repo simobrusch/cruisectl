@@ -80,6 +80,9 @@ pub enum Wish {
     Pause,
     /// Go on, whatever the question was. It is also the yes to a push.
     Go,
+    /// The same for a step on GitHub that failed, but from now on as this login. It is
+    /// the ID of the person who is logged in.
+    GoAs(String),
     TakeOver,
     /// The user is done in the folder, and nothing runs there any more. These
     /// are the files that it has now.
