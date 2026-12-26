@@ -47,7 +47,7 @@ const MOST_COMMENTS: usize = 50;
 /// first ones.
 const MOST_OF_COMMENTS: usize = 64 * 1024;
 /// The rest comes with the next round too.
-const MOST_CHECKS: usize = 50;
+pub const MOST_CHECKS: usize = 50;
 /// Of the files in conflict. Most of the others have marks that an agent can look for.
 const MOST_FILES: usize = 200;
 

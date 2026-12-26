@@ -4,7 +4,7 @@
 use super::deeds::no_job;
 use super::outside::{Failure, NoJob};
 use super::words::Words;
-use crate::domain::work::{MOST_JOBS, Open, Work};
+use crate::domain::work::{MOST_CHECKS, MOST_JOBS, Open, Work};
 use crate::domain::{
     Check, CheckState, Content, Failure as WhyFailed, Log, PrId, Subject, Talk, newest,
 };
@@ -18,6 +18,9 @@ pub(super) struct OnGitHub {
     /// Each check that is open for the work, and what it is now. A rerun has given its jobs
     /// new IDs, and with nothing beside it, it hasn't failed any more.
     pub checks: Vec<(Open, Vec<Open>)>,
+    /// Checks that nobody has looked at, since an order has no room for more. They come with
+    /// the next round.
+    pub later: Vec<Open>,
     pub failures: Vec<(u64, WhyFailed)>,
     pub logs: Vec<(u64, Log)>,
     /// `None` if no comment is open.
@@ -28,7 +31,8 @@ impl OnGitHub {
     /// The points to tell an agent of, instead of those that are open for the work.
     pub fn now(&self, told: &[Open]) -> Vec<Open> {
         let checks = |point: &Open| self.checks.iter().find(|(old, _)| old == point);
-        let now = told.iter().map(|point| match checks(point) {
+        let read = told.iter().filter(|point| !self.later.contains(point));
+        let now = read.map(|point| match checks(point) {
             Some((_, now)) => now.clone(),
             None => vec![point.clone()],
         });
@@ -38,6 +42,9 @@ impl OnGitHub {
     /// Those of `told` that no agent hears of if it doesn't hear of `missing`.
     pub fn not_told(&self, told: &[Open], missing: &[Open]) -> Vec<Open> {
         let is_missing = |point: &Open| {
+            if self.later.contains(point) {
+                return true;
+            }
             let mut checks = self.checks.iter();
             let all = checks.find(|(old, _)| old == point).map(|(_, now)| now);
             all.map_or(missing.contains(point), |now| {
@@ -110,17 +117,26 @@ impl Words {
             } else {
                 failed_now(&checks, name, *run, *job)
             };
-            let runs = now.iter().filter_map(|one| match one {
-                Open::Check { run, .. } => *run,
-                _ => None,
-            });
-            for run in runs {
+            let mut runs: Vec<u64> = Vec::new();
+            for one in &now {
                 // Of one that nobody may read, once is enough too.
-                if !asked.contains(&run) {
-                    asked.push(run);
-                    let attempt = newest_attempt(work, &checks, run);
-                    self.add_failure(found, work, run, attempt).await?;
+                if let Open::Check { run: Some(run), .. } = one
+                    && !asked.contains(run)
+                    && !runs.contains(run)
+                {
+                    runs.push(*run);
                 }
+            }
+            // The first check always fits, or nobody would ever be told of it.
+            if !asked.is_empty() && asked.len() + runs.len() > MOST_CHECKS {
+                found.later.push(point.clone());
+                continue;
+            }
+            runs.truncate(MOST_CHECKS);
+            for run in runs {
+                asked.push(run);
+                let attempt = newest_attempt(work, &checks, run);
+                self.add_failure(found, work, run, attempt).await?;
             }
             // Only its jobs say how the run is.
             let has_passed = is_whole_run

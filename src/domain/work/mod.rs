@@ -95,8 +95,8 @@ pub use hold::{
 pub use judge::{Verdict, judge};
 pub use next::next;
 pub use order_text::{
-    FixAnswers, FixOrder, MOST_JOBS, NO_ANSWERS, NoAnswers, NotTold, PointFacts, answers_shape,
-    fix_order, needs_code, read_answers, settle_findings,
+    FixAnswers, FixOrder, MOST_CHECKS, MOST_JOBS, NO_ANSWERS, NoAnswers, NotTold, PointFacts,
+    answers_shape, fix_order, needs_code, read_answers, settle_findings,
 };
 pub use progress::Fingerprint;
 pub use queue::may_start;
