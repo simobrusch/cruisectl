@@ -166,3 +166,16 @@ fn an_engine_that_was_started_here_is_reported_as_started() {
         engine.join().expect("engine");
     }
 }
+
+#[test]
+fn why_a_restart_failed_fits_into_a_line() {
+    let log = || "The end of its log in /logs:\nmany\nlines".to_string();
+    let told = |error| not_restarted(&LinkError::Client(error));
+
+    let failed = told(ClientError::DidNotStart(log()));
+    assert!(matches!(failed, Input::NotRestarted(why) if why == SEE_WHY));
+    let late = told(ClientError::StillStarting(log()));
+    assert!(matches!(late, Input::LateEngine));
+    let other = "The engine does not answer. Try again in a moment.";
+    assert!(matches!(told(ClientError::NoAnswer), Input::NotRestarted(why) if why == other));
+}

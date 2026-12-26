@@ -4,6 +4,7 @@ mod leaving;
 
 use super::wording::{already_gone, blocked, completed, may_not, stays_open, still_open, unclear};
 use super::{Account, BUSY, Engine, is_unknown};
+use crate::domain::sprint_name::called;
 use crate::domain::{
     Right, SprintAnswer, SprintReport, SprintState, StoryKey, is_same_name, list_name,
 };
@@ -40,10 +41,11 @@ impl Engine {
     ) -> Result<SprintAnswer, String> {
         let _turn = self.sprint_turn().try_lock().map_err(|_| BUSY)?;
         self.may_change_sprints()?;
-        let (id, name) = (seen.sprint.id, seen.sprint.name.clone());
-        if !is_same_name(typed, &name) {
+        let id = seen.sprint.id;
+        if !is_same_name(typed, &seen.sprint.name) {
             return Err(OTHER_NAME.into());
         }
+        let name = called(&self.lock().board.sprints, id, &seen.sprint.name);
         let look = self.look_into(account, id).await;
         let (now, projects) = look.map_err(|error| error.to_string())?;
         if now.sprint.state != SprintState::Active {
@@ -60,7 +62,9 @@ impl Engine {
         self.may_complete(account, &now, projects).await?;
         let logged = self.log_sprint("complete a sprint", &name).await?;
         let mut dropped = Vec::new();
-        let result = self.empty_and_close(account, &now, to, &mut dropped).await;
+        let result = self
+            .empty_and_close(account, &now, &name, to, &mut dropped)
+            .await;
         let error = result.as_ref().map_err(|failed| failed.error.clone());
         self.end_log(&logged, &error.copied());
         self.check_jira().await;
@@ -112,10 +116,10 @@ impl Engine {
         &self,
         account: &Account,
         now: &SprintReport,
+        name: &str,
         to: Option<u64>,
         dropped: &mut Vec<StoryKey>,
     ) -> Result<(), NotClosed> {
-        let name = &now.sprint.name;
         let stays = |error: PortError| NotClosed {
             text: stays_open(name, &one_line(&error.to_string())),
             error,

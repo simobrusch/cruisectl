@@ -9,7 +9,7 @@ expression: ui.text()
  Deploy production  shop/billing-api  v2.14.0                                                                                            ! waiting for approval
  6 Checks
 
-▌! Deploy production   waiting for approval   25m
+▌! Deploy production   waiting for approval   push   25m
    Waits for your approval to run deploy production.
 
    ! deploy production   waiting for approval

@@ -47,7 +47,8 @@ fn point(pane: &mut Pane, kind: MouseEventKind, (column, row): (u16, u16), area:
 /// The rows of the pane, and what is marked in them.
 fn look(pane: &Pane, area: Rect) -> (Vec<String>, String) {
     let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("a terminal");
-    let draw = |frame: &mut ratatui::Frame| pane.draw(frame, area, Theme::default(), true);
+    let draw =
+        |frame: &mut ratatui::Frame| pane.draw(frame, area, Theme::default(), true, Rect::ZERO);
     terminal.draw(draw).expect("draw");
     let buffer = terminal.backend().buffer();
     let row = |y, is_marked: bool| {

@@ -36,7 +36,8 @@ fn show(screen: &mut Screen, pane: &mut Pane) {
 /// Everything in a window of 44x10, as text.
 fn drawn(pane: &Pane) -> String {
     let mut terminal = Terminal::new(TestBackend::new(44, 10)).expect("a terminal");
-    let draw = |frame: &mut ratatui::Frame| pane.draw(frame, AREA, Theme::default(), true);
+    let draw =
+        |frame: &mut ratatui::Frame| pane.draw(frame, AREA, Theme::default(), true, Rect::ZERO);
     terminal.draw(draw).expect("draw");
     terminal.backend().to_string()
 }

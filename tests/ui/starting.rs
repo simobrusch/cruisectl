@@ -272,6 +272,10 @@ pub fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
 }
 
 fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> Ui {
+    after_a_move_told_as(&format!("Moved {STORY} to In Progress."), change, undo)
+}
+
+fn after_a_move_told_as(done: &str, change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> Ui {
     let mut data = real_snapshot();
     let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
     story.expect("a story").status = status("In Progress");
@@ -285,7 +289,7 @@ fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> 
     if let Some(undo) = undo {
         ui.app.on_message(can_undo(id, undo));
     }
-    let done = ActionOutcome::Done(format!("Moved {STORY} to In Progress."));
+    let done = ActionOutcome::Done(done.to_string());
     ui.app.on_message(outcome(id, done));
     ui
 }
@@ -345,6 +349,44 @@ fn a_long_change_that_can_be_undone_leaves_room_for_the_message_and_the_offer() 
     ui.size = (100, 24);
     assert!(offers_agent(&ui), "{}", ui.text());
     assert!(ui.shows("Moved PAY-155 to In Progress."), "{}", ui.text());
+}
+
+/// Also if it would fit into the row alone.
+#[test]
+fn a_message_of_any_length_is_whole_beside_both_offers() {
+    let words = "Moved PAY-155 to In Progress. Jira also set 3 fields that this step asks for, \
+                 and the team of the story is told about it by email.";
+    let words: Vec<&str> = words.split(' ').collect();
+    let long = "PAY-155 to In Progress ".repeat(9);
+    for (columns, undo) in [(80, UNDO), (100, UNDO), (80, &long), (100, &long)] {
+        for count in 5..=words.len() {
+            let done = words[..count].join(" ");
+            let mut ui = after_a_move_told_as(&done, |_| {}, Some(undo));
+            ui.size = (columns, 24);
+            let text = ui.text();
+            let squeezed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(squeezed.contains(&done), "{text}");
+            let last = text.lines().last().expect("a row").to_string();
+            let click = |ui: &mut Ui, label: &str| {
+                let at = last.find(label).unwrap_or_else(|| panic!("{text}"));
+                let column = last[..at].chars().count();
+                ui.mouse(LEFT, (u16::try_from(column).expect("small"), 23))
+            };
+            let (_, request) = asked(&click(&mut ui, "Start an agent"));
+            assert_eq!(request, AgentRequest::Look(StoryKey(STORY.into())));
+
+            let mut ui = after_a_move_told_as(&done, |_| {}, Some(undo));
+            ui.size = (columns, 24);
+            let sent = click(&mut ui, "Undo: PAY-155 to In Pro");
+            let is_undo = matches!(sent[..], [Effect::Send(ToEngine::Act { .. })]);
+            assert!(is_undo, "{sent:?}");
+            if done.len() > usize::from(columns) {
+                assert!(last.contains("Undo: PAY-155 to In Progress"), "{last}");
+                let is_cut = last.trim_end().ends_with('…');
+                assert_eq!(is_cut, undo == long, "{last}");
+            }
+        }
+    }
 }
 
 #[test]

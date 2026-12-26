@@ -10,6 +10,7 @@ use crate::clean::clean;
 
 pub use answers::{OwnAnswer, settles};
 pub use later::ResolvedThread;
+pub use repeats::Repeat;
 pub(super) use runs::maybe_replaced;
 use runs::runs_to_explain;
 
@@ -374,6 +375,7 @@ impl Gap {
 
 mod answers;
 mod later;
+mod repeats;
 mod runs;
 mod text;
 
@@ -385,6 +387,8 @@ mod hidden_tests;
 mod later_tests;
 #[cfg(test)]
 mod random_tests;
+#[cfg(test)]
+mod repeats_tests;
 #[cfg(test)]
 mod run_tests;
 #[cfg(test)]

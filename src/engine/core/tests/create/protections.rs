@@ -346,3 +346,25 @@ async fn throwing_an_unclear_story_away_asks_first() {
     w.ask(yes).await;
     assert_eq!((w.stages().len(), found::left(&w)), (0, 0));
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_question_says_which_of_two_sprints_with_one_name_it_is() {
+    let (w, page) = missing(0, Some(42)).await;
+    let new = crate::ports::NewSprint {
+        name: "Sprint 42".into(),
+        goal: String::new(),
+    };
+    w.t.fake.world.jira.create_sprint(&new).await.expect("made");
+    w.t.engine.sync().await;
+
+    let answer = w
+        .ask(StoryRequest::CreateAnyway {
+            id: page.id,
+            confirmed: false,
+        })
+        .await;
+
+    let question = "This story goes into the active sprint (ID 42): “Sprint 42”. The whole team \
+                    sees it at once. Create it?";
+    assert_eq!(answer, StoryAnswer::NeedsConfirmation(question.into()));
+}

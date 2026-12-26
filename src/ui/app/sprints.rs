@@ -308,8 +308,8 @@ impl App {
         match answer {
             SprintAnswer::Start { sprint, active } => {
                 let today = self.time_zone.to_datetime(self.drawn_at.get()).date();
-                let title = self.named(sprint.id, &sprint.name).start();
-                let form = SprintBox::start(title, sprint, &active, today, &self.time_zone);
+                let name = self.named(sprint.id, &sprint.name);
+                let form = SprintBox::start(&name, sprint, &active, today, &self.time_zone);
                 self.show_sprint(form);
             }
             SprintAnswer::End { report, note } => {
@@ -335,10 +335,6 @@ impl App {
                 else {
                     return;
                 };
-                // The question of the engine has only names.
-                let name = self.named(seen.id, &seen.name);
-                let about = name.needs_id().then(|| words::about(&name));
-                let text: Vec<String> = about.into_iter().chain([question]).collect();
                 let request = SprintRequest::Start {
                     seen,
                     goal,
@@ -346,7 +342,7 @@ impl App {
                     ends,
                     agreed: Some(active),
                 };
-                self.ask_sprint_question(&text, Yes::Start(Box::new(request)));
+                self.ask_sprint_question(&[question], Yes::Start(Box::new(request)));
             }
             SprintAnswer::Done(text) => {
                 self.close_sprint_box();

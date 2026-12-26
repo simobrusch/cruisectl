@@ -282,11 +282,15 @@ fn a_long_message_leaves_room_for_the_offer() {
     let why = "PAY-163: It is locked, and nobody knows why that is so.";
     ui.app.on_message(failed(1, why));
 
-    let text = ui.bottom();
+    // Both have a row, and nothing of the reason is missing.
+    let [above, text] = [22, 23].map(|row| ui.lines()[row].clone());
+    assert_eq!(above, format!(" {why}"));
+    assert!(text.starts_with(&format!(" u Undo: {names} to")), "{text}");
+    // It has the whole row then, not only half of it.
+    assert!((70..=79).contains(&text.chars().count()), "{text}");
 
-    assert!(text.starts_with(" PAY-163: It is locked, and"), "{text}");
-    assert!(text.contains(&format!("u Undo: {names}")), "{text}");
-    assert!(text.chars().count() <= 79, "{text}");
+    let effects = ui.click("u Undo");
+    assert_eq!(effects, [act(2, undo(), false)]);
 }
 
 #[test]

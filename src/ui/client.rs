@@ -20,10 +20,13 @@ use crate::engine::socket::is_mine;
 use crate::paths::{Paths, SocketTooLong};
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 
-/// How long the engine may take to start or to answer.
+/// How long the engine may take to answer, and a new one to show a first sign.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Longer than any stop takes, with time for a slow computer.
 pub const STOP_PATIENCE: Duration = LONGEST_STOP.saturating_add(PATIENCE);
+/// How long a new engine may take as long as it runs. Its first start writes a
+/// whole database, which takes a while on a slow or busy disk.
+const START_PATIENCE: Duration = Duration::from_secs(60);
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
 /// Closes files that the UI got from its own parent, such as a lock of a script
 /// around it. Not every shell can name files above 9. All files that Rust opens
@@ -56,9 +59,16 @@ pub enum ClientError {
     NoAnswer,
     #[error("The connection to the engine is gone. Start cruisectl again.")]
     Gone,
+    /// With the end of its log, if there is one.
+    #[error("{STILL_STARTING}{0}")]
+    StillStarting(String),
     #[error("The engine is still stopping. Try again in a moment.")]
     StillStopping,
 }
+
+/// It goes on, so the next try finds it.
+const STILL_STARTING: &str =
+    "The engine is still starting. The disk may be slow. Try again in a moment.";
 
 /// A connection that has been welcomed. Dropping it leaves the engine running.
 #[derive(Debug)]
@@ -170,8 +180,10 @@ impl Client {
 enum Found {
     /// No engine runs.
     Nobody,
-    /// An engine is starting, stopping or making its socket again.
+    /// An engine is stopping or making its socket again.
     NotReady,
+    /// An engine runs, but has no socket yet.
+    Starting,
     Ready(Client),
 }
 
@@ -212,13 +224,16 @@ fn cannot_connect(path: &Path) -> impl FnOnce(io::Error) -> ClientError {
     |source| ClientError::Connect { path, source }
 }
 
-async fn find(paths: &Paths) -> Result<Found, ClientError> {
+/// `patience` is for the answer of an engine that listens.
+async fn find(paths: &Paths, patience: Duration) -> Result<Found, ClientError> {
     let (run, socket) = match holder(&paths.lock)? {
         None => return Ok(Found::Nobody),
         Some(Holder {
             run: Some(run),
             socket: Some(socket),
+            ..
         }) => (run, socket),
+        Some(holder) if holder.is_starting => return Ok(Found::Starting),
         Some(_) => return Ok(Found::NotReady),
     };
     let stream = match UnixStream::connect(&socket).await {
@@ -227,7 +242,7 @@ async fn find(paths: &Paths) -> Result<Found, ClientError> {
         Err(error) if is_nobody(&error) => return Ok(Found::NotReady),
         Err(error) => return Err(cannot_connect(&socket)(error)),
     };
-    let greeted = timeout(PATIENCE, Client::greet(stream, run)).await;
+    let greeted = timeout(patience, Client::greet(stream, run)).await;
     let found = greeted.unwrap_or(Err(ClientError::NoAnswer))?;
     // Another engine may have taken over the path before this connected.
     let is_same = holder(&paths.lock)?.is_some_and(|holder| holder.run == Some(run));
@@ -235,8 +250,8 @@ async fn find(paths: &Paths) -> Result<Found, ClientError> {
 }
 
 /// Like `find`, but an engine that is just stopping is not ready.
-async fn find_staying(paths: &Paths) -> Result<Found, ClientError> {
-    let mut found = find(paths).await?;
+async fn find_staying(paths: &Paths, patience: Duration) -> Result<Found, ClientError> {
+    let mut found = find(paths, patience).await?;
     if let Found::Ready(client) = &mut found
         && !client.is_staying(paths).await?
     {
@@ -263,12 +278,16 @@ pub async fn connect(paths: &Paths) -> Result<Option<Client>, ClientError> {
 async fn connect_within(paths: &Paths, limit: Duration) -> Result<Option<Client>, ClientError> {
     let end = Instant::now() + limit;
     loop {
-        match find(paths).await? {
+        let late = match find(paths, PATIENCE).await? {
             Found::Ready(client) => return Ok(Some(client)),
             Found::Nobody => return Ok(None),
-            Found::NotReady if Instant::now() >= end => return Err(ClientError::NoAnswer),
-            Found::NotReady => sleep(RETRY_PAUSE).await,
+            Found::NotReady => ClientError::NoAnswer,
+            Found::Starting => ClientError::StillStarting(String::new()),
+        };
+        if Instant::now() >= end {
+            return Err(late);
         }
+        sleep(RETRY_PAUSE).await;
     }
 }
 
@@ -281,16 +300,21 @@ pub async fn connect_or_start(
 ) -> Result<Client, ClientError> {
     let limits = Limits {
         stop: STOP_PATIENCE,
-        start: PATIENCE,
+        start: START_PATIENCE,
+        idle: PATIENCE,
     };
     start_within(program, paths, demo, limits).await
 }
 
-/// How long to wait for an engine that cannot be reached, and for a new one.
+/// How long to wait.
 #[derive(Clone, Copy)]
 struct Limits {
+    /// For an engine that cannot be reached.
     stop: Duration,
+    /// For a new one that runs.
     start: Duration,
+    /// For any sign of a new one.
+    idle: Duration,
 }
 
 async fn start_within(
@@ -302,31 +326,55 @@ async fn start_within(
     let log = Mark::now(&paths.log_dir);
     let mut end = Instant::now() + limits.stop;
     let mut engine: Option<Child> = None;
+    // How the last one ended that found another one.
+    let mut lost: Option<ExitStatus> = None;
+    // The latest end, once an engine is starting.
+    let mut last: Option<Instant> = None;
     loop {
-        let found = find_staying(paths).await?;
+        // One that is just starting can be as slow to answer as with the rest.
+        let left = last.map(|last| last.saturating_duration_since(Instant::now()));
+        let patience = left.unwrap_or_default().max(PATIENCE);
+        let found = find_staying(paths, patience).await?;
         let ended = match &mut engine {
             Some(engine) => engine.try_wait().map_err(ClientError::Start)?,
             None => None,
         };
-        let is_late = Instant::now() >= end;
+        let is_running = engine.is_some() && ended.is_none();
+        // After one that ended for nothing, a later one could do the same. So only
+        // the lock counts for it.
+        let is_first = is_running && lost.is_none();
+        let is_starting = is_first || matches!(found, Found::Starting);
+        let now = Instant::now();
+        if is_starting {
+            let last = *last.get_or_insert(now + limits.start);
+            end = end.max(last.min(now + limits.idle));
+        }
+        let is_late = now >= end;
         match found {
             Found::Ready(client) => {
                 let is_new = engine.is_some();
                 return Ok(Client { is_new, ..client });
             }
-            Found::NotReady if is_late && engine.is_none() => return Err(ClientError::NoAnswer),
-            Found::NotReady if !is_late => {}
-            Found::Nobody if !is_late && ended.is_none_or(|status| status.success()) => {
+            _ if is_late && is_starting => return Err(still_starting(&log, paths)),
+            Found::Nobody => match ended.or(lost) {
+                Some(status) if is_late || !status.success() => {
+                    return Err(did_not_start(&log, paths, status));
+                }
+                // It doesn't hold the lock yet.
+                _ if is_running => {}
                 // An engine that ended well had found another one, which has
                 // ended as well by now.
-                if engine.is_none() {
-                    end = Instant::now() + limits.start;
-                }
-                if engine.is_none() || ended.is_some() {
+                _ => {
+                    if engine.is_none() {
+                        end = now + limits.idle;
+                        last = Some(now + limits.start);
+                    }
+                    lost = ended;
                     engine = Some(start(program, paths, demo)?);
                 }
-            }
-            _ => return Err(did_not_start(&log, paths, ended)),
+            },
+            Found::NotReady | Found::Starting if is_late => return Err(ClientError::NoAnswer),
+            Found::NotReady | Found::Starting => {}
         }
         sleep(RETRY_PAUSE).await;
     }
@@ -358,14 +406,23 @@ fn start(program: &Path, paths: &Paths, demo: bool) -> Result<Child, ClientError
         .map_err(ClientError::Start)
 }
 
-fn did_not_start(log: &Mark, paths: &Paths, ended: Option<ExitStatus>) -> ClientError {
+fn did_not_start(log: &Mark, paths: &Paths, ended: ExitStatus) -> ClientError {
+    ClientError::DidNotStart(match end_of_log(log, paths) {
+        Some(end) => format!("It ended with {ended}. {end}"),
+        None => format!("It ended with {ended} and logged nothing. Try again."),
+    })
+}
+
+fn still_starting(log: &Mark, paths: &Paths) -> ClientError {
+    let end = end_of_log(log, paths).map(|end| format!("\n{end}"));
+    ClientError::StillStarting(end.unwrap_or_default())
+}
+
+/// What the engine has logged since, if anything.
+fn end_of_log(log: &Mark, paths: &Paths) -> Option<String> {
     let folder = paths.log_dir.display();
     let lines = log.new_lines(&paths.log_dir).unwrap_or_default();
-    ClientError::DidNotStart(match ended {
-        _ if !lines.is_empty() => format!("The end of its log in {folder}:\n{lines}"),
-        Some(status) => format!("It ended with {status} and logged nothing. Try again."),
-        None => format!("It logged nothing in {folder}. Try again."),
-    })
+    (!lines.is_empty()).then(|| format!("The end of its log in {folder}:\n{lines}"))
 }
 
 #[cfg(test)]

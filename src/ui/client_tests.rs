@@ -37,10 +37,18 @@ pub(in crate::ui) fn listen(paths: &Paths) -> (UnixListener, Lock) {
     (listener, lock)
 }
 
+/// The lock of an engine that stops: it has named a socket, which is gone.
+fn stopping(paths: &Paths) -> Lock {
+    let (_, lock) = listen(paths);
+    std::fs::remove_file(&paths.socket).expect("remove");
+    lock
+}
+
 async fn failure(program: &str, paths: &Paths, limit: Duration) -> String {
     let limits = Limits {
         stop: limit,
         start: limit,
+        idle: limit,
     };
     let result = start_within(Path::new(program), paths, false, limits).await;
     result.expect_err("fails").to_string()
@@ -117,8 +125,257 @@ async fn an_engine_that_fails_at_once_is_reported_at_once() {
 async fn an_engine_that_never_listens_is_given_up() {
     let temp = TempDir::new().expect("temp dir");
 
-    let error = failure("/bin/true", &paths(&temp), Duration::from_millis(100)).await;
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(100),
+    };
+    let start = Instant::now();
 
+    let result = start_within(Path::new("/bin/true"), &paths(&temp), false, limits).await;
+
+    let error = result.expect_err("fails").to_string();
+    assert!(error.starts_with("The engine did not start."), "{error}");
+    assert!(start.elapsed() < limits.stop / 2);
+}
+
+/// Each run adds a line to `starts`. Then the script goes on, as long as its
+/// folder is there.
+fn program(temp: &TempDir, then: &str) -> PathBuf {
+    let program = temp.path().join("program");
+    let script = format!(
+        "#!/bin/sh\nhome=$(dirname \"$0\")\necho >> \"$home/starts\"\n\
+         while [ -e \"$home/starts\" ]; do\n{then}\nsleep 0.02\ndone\n"
+    );
+    std::fs::write(&program, script).expect("write");
+    let may_run = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&program, may_run).expect("should run");
+    program
+}
+
+/// A moment passes until the shell has begun and has written its line.
+fn starts(temp: &TempDir) -> usize {
+    let file = temp.path().join("starts");
+    let count = || std::fs::read_to_string(&file).unwrap_or_default().len();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while count() == 0 && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_engine_is_waited_for_as_long_as_it_runs() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "");
+    let bytes = framed(&welcome()).await;
+    let engine = async {
+        sleep(PATIENCE * 3).await;
+        let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+        sleep(PATIENCE * 3).await;
+        let listener = UnixListener::bind(&paths.socket).expect("bind");
+        lock.announce(&paths.socket).expect("should write");
+        // Even now, its disk can hold it up.
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        sleep(PATIENCE * 3).await;
+        stream.write_all(&bytes).await.expect("write");
+        (stream, listener, lock)
+    };
+
+    let both = async { tokio::join!(connect_or_start(&program, &paths, false), engine) };
+    let both = timeout(START_PATIENCE * 2, both).await;
+
+    let (client, _engine) = both.expect("should connect to the slow engine");
+    let client = client.expect("should connect");
+    assert!(client.is_new());
+    assert_eq!(starts(&temp), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_runs_but_is_never_ready_is_still_starting() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "");
+    std::fs::write(paths.log_dir.join("engine-2026-12-01.log"), "old\n").expect("write");
+    let start = Instant::now();
+    let logs = async {
+        sleep(PATIENCE).await;
+        let log = paths.log_dir.join("engine-2026-12-02.log");
+        std::fs::write(log, "engine started\n").expect("write");
+    };
+
+    let (result, ()) = tokio::join!(connect_or_start(&program, &paths, false), logs);
+
+    let error = result.expect_err("fails");
+    let expected = format!(
+        "The engine is still starting. The disk may be slow. Try again in a moment.\n\
+         The end of its log in {}:\nengine started",
+        paths.log_dir.display()
+    );
+    assert!(matches!(error, ClientError::StillStarting(_)), "{error}");
+    assert_eq!(error.to_string(), expected);
+    assert!(start.elapsed() >= START_PATIENCE);
+    assert_eq!(starts(&temp), 1, "no second engine");
+}
+
+#[tokio::test]
+async fn an_engine_that_fails_after_a_slow_start_is_reported_at_once() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "[ -e \"$home/fails\" ] && exit 3");
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(20),
+    };
+    let fail = async {
+        // Much longer than anything may be idle.
+        sleep(Duration::from_millis(300)).await;
+        let log = paths.log_dir.join("engine-2026-12-01.log");
+        std::fs::write(log, "engine started\n").expect("write");
+        std::fs::write(temp.path().join("fails"), "").expect("write");
+    };
+    let start = Instant::now();
+
+    let (result, ()) = tokio::join!(start_within(&program, &paths, false, limits), fail);
+
+    // The log alone doesn't say that it has ended.
+    let expected = format!(
+        "The engine did not start. It ended with exit status: 3. The end of its log in {}:\n\
+         engine started",
+        paths.log_dir.display()
+    );
+    assert_eq!(result.expect_err("fails").to_string(), expected);
+    assert!(start.elapsed() < limits.start / 2);
+}
+
+/// As for a second window, or one that is opened after the first has given up.
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_someone_else_starts_gets_the_same_time() {
+    assert!(START_PATIENCE > STOP_PATIENCE);
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let _lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let start = Instant::now();
+
+    let program = program(&temp, "");
+    let error = connect_or_start(&program, &paths, false).await;
+
+    let error = error.expect_err("fails").to_string();
+    assert_eq!(error, STILL_STARTING);
+    assert!(start.elapsed() >= START_PATIENCE);
+    assert!(!temp.path().join("starts").exists(), "no second engine");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_gets_its_full_time_after_another_one_failed_to_start() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "");
+    let bytes = framed(&welcome()).await;
+    let other = Lock::take(&paths.lock).expect("lock").expect("free");
+    let engines = async {
+        sleep(START_PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        drop(other);
+        wait_until_free(&paths.lock);
+        sleep(START_PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        let (listener, lock) = listen(&paths);
+        (answer(&listener, &bytes).await, listener, lock)
+    };
+
+    let both = async { tokio::join!(connect_or_start(&program, &paths, false), engines) };
+    let both = timeout(START_PATIENCE * 3, both).await;
+
+    let (client, _engine) = both.expect("should connect to the new engine");
+    assert!(client.expect("should connect").is_new());
+    assert_eq!(starts(&temp), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_listens_at_the_last_moment_has_time_to_answer() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let bytes = framed(&welcome()).await;
+    let engine = async {
+        sleep(START_PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        let listener = UnixListener::bind(&paths.socket).expect("bind");
+        lock.announce(&paths.socket).expect("should write");
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        sleep(PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        // It has hung up if this took too long.
+        let _ = stream.write_all(&bytes).await;
+        (stream, listener)
+    };
+
+    let missing = temp.path().join("missing");
+    let (client, _engine) = tokio::join!(connect_or_start(&missing, &paths, false), engine);
+
+    assert!(!client.expect("should connect").is_new());
+}
+
+/// As if the computer stood still just then.
+#[tokio::test]
+async fn an_engine_that_stops_at_the_last_moment_is_replaced() {
+    let temp = TempDir::new().expect("temp dir");
+
+    let error = failure("/missing", &paths(&temp), Duration::ZERO).await;
+
+    // It got as far as starting the program.
+    assert!(error.starts_with("Could not start the engine"), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_only_asks_for_an_engine_hears_that_it_is_still_starting() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let _lock = Lock::take(&paths.lock).expect("lock").expect("free");
+
+    let error = connect(&paths).await.expect_err("fails").to_string();
+
+    assert_eq!(error, STILL_STARTING);
+}
+
+/// As if another program held the lock file: the engine can't take the lock, but
+/// needs a moment to find that out. Here too, the last one just runs at the end.
+#[tokio::test]
+async fn engines_that_run_only_for_a_moment_are_given_up() {
+    for pause in ["0.2", "0.05"] {
+        let temp = TempDir::new().expect("temp dir");
+        let program = program(&temp, &format!("sleep {pause}; exit 0"));
+        let limits = Limits {
+            stop: Duration::from_secs(60),
+            start: Duration::from_secs(60),
+            idle: Duration::from_millis(500),
+        };
+        let start = Instant::now();
+
+        let result = start_within(&program, &paths(&temp), false, limits).await;
+
+        assert_eq!(
+            result.expect_err("fails").to_string(),
+            "The engine did not start. It ended with exit status: 0 and logged nothing. Try again."
+        );
+        assert!(start.elapsed() < limits.start / 2);
+        assert!(starts(&temp) > 1);
+    }
+}
+
+/// The first one loses against another engine, which is gone by then.
+#[tokio::test]
+async fn an_engine_that_hangs_after_a_lost_one_is_given_up() {
+    let temp = TempDir::new().expect("temp dir");
+    let program = program(&temp, "[ $(wc -l < \"$home/starts\") = 1 ] && exit 0");
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(500),
+    };
+
+    let starting = start_within(&program, &paths(&temp), false, limits).await;
+
+    let error = starting.expect_err("fails").to_string();
     assert!(error.starts_with("The engine did not start."), "{error}");
 }
 
@@ -259,7 +516,7 @@ fn whoever_waits_outlasts_the_longest_stop() {
 async fn a_start_waits_for_the_longest_stop_first() {
     let temp = TempDir::new().expect("temp dir");
     let paths = paths(&temp);
-    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let lock = stopping(&paths);
     let start = Instant::now();
     let stop = async {
         sleep(LONGEST_STOP).await;
@@ -281,7 +538,7 @@ async fn a_start_waits_for_the_longest_stop_first() {
 async fn asking_for_an_engine_outlasts_the_longest_stop() {
     let temp = TempDir::new().expect("temp dir");
     let paths = paths(&temp);
-    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let lock = stopping(&paths);
     let stop = async {
         sleep(LONGEST_STOP).await;
         drop(lock);
@@ -297,7 +554,7 @@ async fn asking_for_an_engine_outlasts_the_longest_stop() {
 async fn a_new_engine_gets_its_full_time_after_a_long_stop() {
     let temp = TempDir::new().expect("temp dir");
     let paths = paths(&temp);
-    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let lock = stopping(&paths);
     let start = Instant::now();
     let outcome = ToUi::Outcome {
         id: 1,

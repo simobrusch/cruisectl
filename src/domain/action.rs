@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::sprint_name::called;
 use super::{ON_BOARD, Snapshot, StatusId, Story, StoryKey};
 
 /// A question names no more stories than these and counts the rest.
@@ -185,7 +186,9 @@ fn sprint_name(id: Option<u64>, s: &Snapshot) -> String {
         Some(id) => id,
     };
     let sprint = s.sprints.iter().find(|sprint| sprint.id == id);
-    sprint.map_or("another sprint".into(), |sprint| sprint.name.clone())
+    sprint.map_or("another sprint".into(), |sprint| {
+        called(&s.sprints, id, &sprint.name)
+    })
 }
 
 /// Such as `a, b, c and 2 more`.
@@ -241,6 +244,17 @@ mod tests {
 
     fn move_story(name: &str) -> Action {
         Action::move_story(key(name), samples::status("Done").id)
+    }
+
+    #[test]
+    fn a_question_tells_sprints_with_one_name_apart() {
+        let mut s = board();
+        for sprint in &mut s.sprints {
+            sprint.name = "Same".into();
+        }
+        let question = confirmation(&set_sprint("PAY-3", Some(FUTURE)), &s);
+        let text = "Move PAY-3 to Same (ID 2)? The whole team sees this.";
+        assert_eq!(question.as_deref(), Some(text));
     }
 
     fn set_sprint(name: &str, sprint: Option<u64>) -> Action {

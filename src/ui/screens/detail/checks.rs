@@ -9,7 +9,7 @@ use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
 use super::subject::{NoChecks, Subject};
-use super::words::{age, count, duration, run_mark};
+use super::words::{age, count, duration, run_event, run_mark};
 use crate::domain::{Check, Gap, Job, MergeBlock, MergeState, Pr, Run, RunState};
 use crate::ui::screens::looks::{Looks, Reason, failure_of, missing_jobs, reasons};
 use crate::ui::text::{clean, pad, width};
@@ -86,8 +86,10 @@ fn draw_others(doc: &mut Doc, mut checks: Vec<Check>, context: &Context) {
         let mark = run_mark(check.state.into(), context.theme);
         let symbol = Span::styled(format!("{} ", mark.symbol), mark.style);
         let word = Span::styled(format!("{GAP}{}", mark.word), mark.style);
+        let by = event(doc, check.event.as_deref().unwrap_or_default());
         let at = check.at.map(|at| format!("{GAP}{}", age(context.now, at)));
-        let after = [word].into_iter().chain(at.map(|at| doc.dim(at))).collect();
+        let at = at.map(|at| doc.dim(at));
+        let after = [word].into_iter().chain(by).chain(at).collect();
         let name = Span::raw(clean(&check.name));
         doc.line_with(vec![symbol], Long::text(name), after);
     }
@@ -109,7 +111,8 @@ pub fn draw_run(doc: &mut Doc, run: &Run, looks: Option<&Looks>, context: &Conte
     let name = Span::styled(clean(&run.workflow), context.theme.title());
     let word = Span::styled(format!("{GAP}{}", mark.word), mark.style);
     let at = doc.dim(format!("{GAP}{}", age(context.now, run.at)));
-    doc.line_with(vec![symbol], Long::text(name), vec![word, at]);
+    let after = [word].into_iter().chain(event(doc, &run.event));
+    doc.line_with(vec![symbol], Long::text(name), after.chain([at]).collect());
     if run.state == RunState::WaitingForApproval {
         draw_approval(doc, run);
     }
@@ -132,6 +135,12 @@ pub fn draw_run(doc: &mut Doc, run: &Run, looks: Option<&Looks>, context: &Conte
     for job in others {
         draw_job(doc, job, names);
     }
+}
+
+/// Two runs with one name can differ only in what started them.
+fn event(doc: &Doc, event: &str) -> Option<Span<'static>> {
+    let event = run_event(event);
+    (!event.is_empty()).then(|| doc.dim(format!("{GAP}{event}")))
 }
 
 /// What goes on once you agree.

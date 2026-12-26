@@ -66,6 +66,7 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ratatui::layout::Rect;
 
 use super::hits::Hits;
 use super::key::Key;
@@ -99,7 +100,8 @@ pub enum Effect {
     Quit,
     /// Start the engine, after stopping it if it still runs, and connect again.
     /// The end of the old connection is not worth an [`App::on_disconnect`],
-    /// but tell [`App::on_failed_restart`] if it does not work.
+    /// but tell [`App::on_failed_restart`] if it does not work, or
+    /// [`App::on_late_engine`] if it isn't ready yet.
     RestartEngine,
     /// Open this address in the browser. It is safe to do so. Tell
     /// [`App::on_no_browser`] if there is none.
@@ -246,6 +248,8 @@ pub struct App {
     redraws: usize,
     /// Whether the last frame had no room for anything but a hint.
     too_small: Cell<bool>,
+    /// Where a message of several rows lies over what else is there.
+    covered: Cell<Rect>,
     /// When the last frame was drawn.
     drawn_at: Cell<Timestamp>,
     /// The frame before it, for clicks that were meant for that one.
@@ -323,6 +327,7 @@ impl App {
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
+            covered: Cell::new(Rect::ZERO),
             drawn_at: Cell::new(Timestamp::UNIX_EPOCH),
             before: RefCell::new(None),
             hits: Hits::default(),
@@ -523,6 +528,7 @@ impl App {
             (Note::HowToQuit, _) => HOW_TO_QUIT.into(),
             (Note::QuitAgain, _) => "Type :q again to quit: a text is on its way.".into(),
             (Note::NoEngine, Engine::Starting) => "The engine isn't ready yet.".into(),
+            (Note::NoEngine, Engine::Late) => self.late(""),
             (Note::NoEngine, Engine::OtherVersion) => self.other_version(),
             (Note::NoEngine, _) => {
                 let key = self.restart_key();

@@ -222,6 +222,28 @@ fn an_agent_on_a_colleagues_story_covers_my_judged_pr() {
     }
 }
 
+/// Nobody of the team has looked at it yet.
+#[test]
+fn an_approval_by_copilot_is_no_colleague() {
+    let mut pr = judged(Verdict::Approved);
+    pr.reviewers.push(Review {
+        ai: Some(AiReview {
+            effort: None,
+            first_line: String::new(),
+        }),
+        ..pr.reviewers[0].clone()
+    });
+    assert_eq!(
+        agent_on_lenas_story(pr.clone()).todo,
+        [],
+        "Lena approved too"
+    );
+
+    pr.reviewers.remove(0);
+    let list = agent_on_lenas_story(pr);
+    assert_eq!(summary(&list.todo), [(pr_ref(1), "in progress")]);
+}
+
 #[test]
 fn a_comment_or_review_still_shows_next_to_that_agent() {
     let commented = Pr {
