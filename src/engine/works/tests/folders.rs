@@ -2,6 +2,7 @@
 
 use super::world::*;
 use super::*;
+use std::path::PathBuf;
 
 /// Before the branch in the name of a copy.
 const COPY: &str = "copy of ";
@@ -13,7 +14,7 @@ fn missing() -> Failure {
     }
 }
 
-fn newest(folder: &Folder) -> &Commit {
+fn newest(folder: &world::Folder) -> &Commit {
     folder.commits.last().expect("a commit")
 }
 
@@ -53,7 +54,7 @@ fn test_run(is_fine: bool, blocked: &str) -> TestRun {
 }
 
 impl Truth {
-    fn folder(&mut self, work: &WorkPlace) -> &mut Folder {
+    fn folder(&mut self, work: &WorkPlace) -> &mut world::Folder {
         self.folders.get_mut(&work.branch).expect("a folder")
     }
 }
@@ -83,6 +84,18 @@ impl Folders for World {
         Ok(self.in_folder(work, find).await)
     }
 
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
+        let hidden = self.truth().plan.hides_folder_for;
+        if let Some(time) = hidden {
+            sleep(time).await;
+            return Err(missing());
+        }
+        // Others can work in it meanwhile.
+        let is_there = !self.truth().folder(work).commits.is_empty();
+        // The name of a folder can hold anything.
+        Ok(is_there.then(|| PathBuf::from("wo\u{202e}rk").join(&work.branch)))
+    }
+
     async fn is_quiet(&self, _: &WorkPlace) -> Result<bool, Failure> {
         let _look = self.count_look();
         sleep(SHORT).await;
@@ -102,6 +115,7 @@ impl Folders for World {
             git: "git".into(),
             covered: Vec::new(),
             reads: Vec::new(),
+            tools: Vec::new(),
             temp: "temp".into(),
             network: Network::default(),
         })
@@ -126,6 +140,7 @@ impl Folders for World {
             git: "git".into(),
             covered: Vec::new(),
             reads: Vec::new(),
+            tools: Vec::new(),
             temp: "temp".into(),
             network: Network::default(),
         })

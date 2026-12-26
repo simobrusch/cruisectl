@@ -16,12 +16,14 @@ use crate::agent::Logins;
 use crate::config::Config;
 use jiff::Timestamp;
 
+use crate::domain::Reviewer;
 use crate::domain::work::{HandOver, Hold, Phase, UserWish, WorkId, WorkRequest, WorkView};
 use crate::engine::hosting::{AgentLogins, Host};
 use crate::engine::server::Server;
 use crate::engine::works::StoreBook;
 use crate::engine::works::tests::stage::outside;
 use crate::engine::works::tests::world::{Plan, World};
+use crate::git::branch_name;
 
 /// A repo of the demo, in which claude may work.
 const REPO: &str = "shop/billing-api";
@@ -171,18 +173,50 @@ impl Office {
         works.find(|work| is_true(work)).expect("a work").clone()
     }
 
+    async fn until_held(&self) -> WorkView {
+        self.until_work("held", |work| work.hold.is_some()).await
+    }
+
     async fn until_phase(&self, phase: Phase) -> WorkView {
         let is_there = |work: &WorkView| work.phase == phase;
         self.until_work(&format!("{phase:?}"), is_there).await
     }
 
+    /// As the settings say it now, or the usual ones if they are broken.
+    fn branch(&self, of: &str) -> String {
+        let text = self.settings.lock().expect("no panic").clone();
+        let config = text.ok().and_then(|text| {
+            let home = self.home.path();
+            Config::parse(&text, Some(home)).ok()
+        });
+        let repo = config.as_ref().and_then(|config| config.repos.first());
+        let pattern = repo.map_or(crate::config::DEFAULT_BRANCH, |repo| &repo.branch);
+        let now = self.t.now();
+        let mut stories = now.stories.iter();
+        let story = stories.find(|story| story.key == key(of));
+        let story = story.expect("the story");
+        let branch = branch_name(pattern, &story.key, &story.title, &story.kind);
+        branch.expect("a branch")
+    }
+
     fn handing_over(&self) -> HandOver {
+        self.handing_over_of(STORY)
+    }
+
+    fn handing_over_of(&self, story: &str) -> HandOver {
         HandOver {
-            story: key(STORY),
+            story: key(story),
             account: self.t.now().account.clone(),
             me: Some(ME.into()),
             repo: REPO.into(),
             agent: None,
+            model: None,
+            branch: self.branch(story),
+            reviewer: Reviewer {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                model: None,
+            },
         }
     }
 

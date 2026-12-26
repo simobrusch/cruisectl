@@ -92,6 +92,10 @@ impl App {
 
     /// The user leaves the open form. What they wrote goes only after a yes.
     pub(super) fn leave_form(&mut self) {
+        if self.form().is_some_and(|form| form.form.has_unkept_text()) {
+            self.dialogs.push_front(Question::drop_answer().into());
+            return;
+        }
         let texts = self.snapshot.iter().flat_map(|snapshot| &snapshot.texts);
         let kept: Vec<Uuid> = texts.map(|text| text.id).collect();
         let has_text = self.form().is_some_and(|form| {
@@ -309,7 +313,7 @@ impl App {
     /// Whether the end of the program could lose a text. What GitHub has taken is
     /// on disk.
     pub(in crate::ui::app) fn has_text_at_risk(&self) -> bool {
-        let has_text = |form: &OpenForm| form.form.holds().is_some();
+        let has_text = |form: &OpenForm| form.form.holds().is_some() || form.form.has_unkept_text();
         // One in an open form can only be lost in a window without room.
         let mut dialogs = self.dialogs.iter();
         let is_open = dialogs.any(|dialog| matches!(dialog, Dialog::Form(form) if has_text(form)));

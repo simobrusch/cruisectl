@@ -2,6 +2,7 @@
 
 use super::subject::Subject;
 use super::talk::unsent_of;
+use crate::domain::work::WorkView;
 use crate::domain::{
     BoardKind, Column, Person, Pr, ReviewDraft, Run, Session, Sprint, Story, UnsentPost,
 };
@@ -13,6 +14,8 @@ pub struct Facts {
     story: Option<Story>,
     prs: Vec<Pr>,
     sessions: Vec<Session>,
+    works: Vec<WorkView>,
+    knows_works: bool,
     run: Option<Run>,
     /// Of each pull request: those that count, and those that were replaced.
     runs: Vec<(Vec<Run>, Vec<Run>)>,
@@ -40,6 +43,8 @@ impl Facts {
             story: subject.story.cloned(),
             prs: copies(&subject.prs),
             sessions: copies(&subject.sessions),
+            works: copies(&subject.works),
+            knows_works: subject.knows_works(),
             run: subject.run.cloned(),
             runs: runs.collect(),
             known_runs: known_runs.collect(),
@@ -51,6 +56,10 @@ impl Facts {
             posts: unsent_of(subject).cloned().collect(),
             reviews: snapshot.reviews.iter().filter(is_here).cloned().collect(),
         }
+    }
+
+    pub fn works(&self) -> &[WorkView] {
+        &self.works
     }
 }
 
@@ -64,6 +73,7 @@ mod tests {
 
     use crate::domain::fixtures::*;
     use crate::domain::samples::{repo, sprint};
+    use crate::domain::work::Phase;
     use crate::domain::{ItemRef, Repo, Run, RunState, SessionState, Snapshot, Story};
     use crate::ui::screens::detail::{Detail, Subject, Tab};
 
@@ -81,6 +91,11 @@ mod tests {
             sprints: vec![sprint()],
             runs: vec![mine],
             sessions: vec![session("PAY-1", SessionState::Working, 1)],
+            works: Some(
+                ["PAY-1", "PAY-2"]
+                    .map(|x| work(x, Phase::Checking, 1))
+                    .into(),
+            ),
             ..snapshot()
         }
     }
@@ -119,13 +134,18 @@ mod tests {
             s.runs.push(of_other);
         }));
         assert!(!is_made_anew(|s| {
+            s.works.as_mut().expect("works")[1].round = 2;
+        }));
+        assert!(!is_made_anew(|s| {
             s.sessions.push(session("PAY-2", SessionState::Working, 5));
         }));
     }
 
     #[test]
     fn news_about_the_item_change_the_rows() {
-        let changes: [fn(&mut Snapshot); 11] = [
+        let changes: [fn(&mut Snapshot); 13] = [
+            |s| s.works.as_mut().expect("works")[0].round = 2,
+            |s| s.works = None,
             |s| {
                 s.stories[0] = Story {
                     title: "New".into(),

@@ -43,6 +43,7 @@ mod ui {
     mod failing_care;
     mod first_tab;
     mod frame;
+    mod handing_over;
     mod held_keys;
     mod help;
     mod kanban;
@@ -112,4 +113,8 @@ mod ui {
     mod way_back;
     mod wheel;
     mod work;
+    mod work_answers;
+    mod work_queue;
+    mod works;
+    mod works_support;
 }

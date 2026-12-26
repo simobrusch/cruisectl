@@ -1,6 +1,7 @@
 //! What the engine of the works needs from outside, so that tests can make it up.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -149,6 +150,9 @@ pub trait Folders: Send + Sync {
 
     /// The folder with this branch, if it is there and whole.
     async fn find(&self, work: &WorkPlace) -> Result<Option<Start>, Failure>;
+
+    /// Where that folder is, if it is there. It asks no remote.
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure>;
 
     /// Whether surely no program of an earlier step runs there any more.
     async fn is_quiet(&self, work: &WorkPlace) -> Result<bool, Failure>;

@@ -115,6 +115,7 @@ impl App {
             )),
         }
         self.sent.clear();
+        self.lose_works();
         self.lose_deeds();
         self.undo = None;
         self.lose_panes();

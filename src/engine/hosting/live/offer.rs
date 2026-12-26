@@ -5,10 +5,13 @@ use crate::agent::live::{Brief, INSTRUCTIONS, LiveError};
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
-use crate::domain::{AgentKind, AgentOffer, AgentRepo, JiraAccount, Story, StoryDetails, StoryKey};
+use crate::domain::{
+    AgentKind, AgentOffer, AgentRepo, Alone, ByItself, JiraAccount, Story, StoryDetails, StoryKey,
+};
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
 use crate::engine::hosting::requests::{agent_of, folders_of, model_of};
+use crate::engine::hosting::reviewer::review_after;
 use crate::engine::text::missing;
 use crate::git::branch_name;
 
@@ -40,9 +43,16 @@ impl Engine {
             return Err(NO_REPOS.into());
         }
         for repo in &mut repos {
-            self.keep_branch(live, account, key, repo).await;
+            if let Some(branch) = self.kept_branch(live, account, key, &repo.name).await {
+                repo.branch = branch;
+            }
         }
-        self.offer_in(account, key, repos).await
+        let limits = config.of_loop;
+        let by_itself = host.closed.is_none().then_some(ByItself {
+            hours: limits.hours,
+            dollars: limits.dollars,
+        });
+        self.offer_in(account, key, repos, by_itself).await
     }
 
     /// With the story as Jira has it now.
@@ -51,41 +61,37 @@ impl Engine {
         account: Option<&JiraAccount>,
         key: &StoryKey,
         repos: Vec<AgentRepo>,
+        by_itself: Option<ByItself>,
     ) -> Result<Offer, String> {
         let details = self.details(key.clone(), None).await;
         let details = details.map_err(|unread| unread.why)?;
         self.check_account(account)?;
-        offer_of(details, repos)
+        offer_of(details, repos, by_itself)
     }
 
-    /// An agent goes on where the last one was, although the title of the story can have
-    /// changed, and the name of the branch with it.
-    async fn keep_branch(
+    /// The branch of the last agent in a terminal, or why nobody can tell. The next one goes
+    /// on there, although the title of the story can have changed, and the name of the
+    /// branch with it. `None` if there is no such branch.
+    pub(in crate::engine::hosting) async fn kept_branch(
         &self,
         live: &Live,
         account: Option<&JiraAccount>,
         key: &StoryKey,
-        repo: &mut AgentRepo,
-    ) {
+        repo: &str,
+    ) -> Option<Result<String, String>> {
         let last = {
             let state = self.lock();
-            let last = state.own.last_folder_of(account, key, &repo.name);
+            let last = state.own.last_folder_of(account, key, repo);
             last.map(std::path::Path::to_path_buf)
-        };
-        let Some(last) = last else {
-            return;
-        };
-        match live.folders.branch_at(&repo.name, &last).await {
-            Ok(Some(branch)) => repo.branch = Ok(branch),
-            // It was deleted since, so a new one begins.
-            Ok(None) => {}
-            Err(failure) => {
-                repo.branch = Err(format!(
-                    "The work folder of the last agent can't be looked at: {}.",
-                    failure.why
-                ));
-            }
-        }
+        }?;
+        // Without one, it was deleted since, so a new one begins.
+        let branch = live.folders.branch_at(repo, &last).await.transpose()?;
+        Some(branch.map_err(|failure| {
+            format!(
+                "The work folder of the last agent can't be looked at: {}.",
+                failure.why
+            )
+        }))
     }
 
     /// The story, if the user still has the account that they saw.
@@ -110,7 +116,11 @@ impl Engine {
     }
 }
 
-fn offer_of(story: Box<StoryDetails>, repos: Vec<AgentRepo>) -> Result<Offer, String> {
+fn offer_of(
+    story: Box<StoryDetails>,
+    repos: Vec<AgentRepo>,
+    by_itself: Option<ByItself>,
+) -> Result<Offer, String> {
     let brief = Brief::new(INSTRUCTIONS, &story);
     // It can be too long for any agent.
     brief.text().map_err(|error| error.to_string())?;
@@ -121,6 +131,7 @@ fn offer_of(story: Box<StoryDetails>, repos: Vec<AgentRepo>) -> Result<Offer, St
             repos,
             instructions: INSTRUCTIONS.into(),
             task: brief.task(),
+            by_itself,
         },
         story,
     })
@@ -150,6 +161,7 @@ fn repos(config: &Config, story: &Story) -> Vec<AgentRepo> {
             name: name.clone(),
             branch: branch.map_err(|error| error.to_string()),
             agents: agents(config, repo, name),
+            has_tests: repo.test.is_some(),
         });
     }
     found
@@ -183,11 +195,20 @@ fn agents(config: &Config, repo: &RepoConfig, name: &str) -> Vec<AgentKind> {
             name: program.map_or_else(|| clean(id), |program| program.name().into()),
             model,
             why_not,
+            by_itself: alone(config, repo, id),
         }
     };
     let mut kinds: Vec<_> = ids.into_iter().map(kind).collect();
     kinds.sort_by_key(|kind| kind.why_not.is_some());
     kinds
+}
+
+fn alone(config: &Config, repo: &RepoConfig, id: &str) -> Result<Alone, String> {
+    agent_of(config, repo, Some(id))?;
+    Ok(Alone {
+        model: model_of(config, repo, id)?,
+        reviewer: review_after(config, repo, id)?,
+    })
 }
 
 pub(super) fn program(id: &str) -> Option<Program> {
@@ -223,9 +244,9 @@ mod tests {
     #[test]
     fn a_story_that_is_too_long_for_an_agent_is_not_offered() {
         let mut story = details();
-        assert!(offer_of(Box::new(story.clone()), Vec::new()).is_ok());
+        assert!(offer_of(Box::new(story.clone()), Vec::new(), None).is_ok());
         story.criteria = vec!["A line of it.".into(); 20_000];
-        let why = offer_of(Box::new(story), Vec::new())
+        let why = offer_of(Box::new(story), Vec::new(), None)
             .err()
             .expect("it is too long");
         assert!(why.contains("too long for an agent"), "{why}");

@@ -143,5 +143,6 @@ fn could_know(snapshot: &Snapshot, item: &ItemRef) -> bool {
         },
         // It doesn't say of which repo it is.
         ItemRef::Run(_) => was_all_read(),
+        ItemRef::Work(_) => snapshot.works.is_some(),
     }
 }

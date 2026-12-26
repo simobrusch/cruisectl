@@ -3,7 +3,8 @@
 use jiff::Timestamp;
 
 use super::Host;
-use super::reviewer::reviewer_of;
+use super::live::is_taken;
+use super::reviewer::review_after;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
@@ -19,7 +20,8 @@ use crate::store::Beside;
 
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
-    "The account changed, so no agent has begun. Look at the story again first.";
+    "The account changed, so no agent has begun. Close the form and press s to see it again.";
+const OTHER_OFFER: &str = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s to see it again.";
 const OTHER_QUESTION: &str =
     "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
@@ -40,10 +42,14 @@ impl Engine {
             }
             WorkRequest::Tell { work, seen, what } => {
                 let is_new = what.is_answer() && host.since(work).is_some_and(|now| now != seen);
-                if is_new {
-                    Err(OTHER_QUESTION.into())
-                } else {
-                    host.pass_on(work, what).await.map(nothing_to_say)
+                let may_act = match &what {
+                    UserWish::GoAs(me) => self.lock().may_act(Some(me)),
+                    _ => Ok(()),
+                };
+                match may_act {
+                    _ if is_new => Err(OTHER_QUESTION.into()),
+                    Err(why) => Err(why.into()),
+                    Ok(()) => host.pass_on(work, seen, what).await.map(nothing_to_say),
                 }
             }
         };
@@ -58,16 +64,38 @@ impl Engine {
         let config = self.loop_settings(host).await?;
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
-        model_of(&config, repo, &agent)?;
+        let model = model_of(&config, repo, &agent)?;
         // It comes only after the push, which is too late to hear that it can't work.
-        let reviewer = reviewer_of(&config, repo, &agent)?;
-        model_of(&config, repo, &reviewer)?;
+        let reviewer = review_after(&config, repo, &agent)?;
         let story = self.story_for(&order)?;
-        let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+        let name = repo.github.clone().unwrap_or(order.repo);
+        let live = host.live.as_ref();
+        let kept = match live {
+            Some(live) => {
+                let account = order.account.as_ref();
+                self.kept_branch(live, account, &story.key, &name).await
+            }
+            None => None,
+        };
+        let usual = || {
+            let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+            branch.map_err(|error| error.to_string())
+        };
+        let branch = kept.unwrap_or_else(usual)?;
+        let is_as_seen =
+            branch == order.branch && model == order.model && reviewer == order.reviewer;
+        if !is_as_seen {
+            return Err(OTHER_OFFER.into());
+        }
+        // Whoever asks for the branch afterwards finds the work.
+        let _claim = match live.map(|live| live.claim(&name, &branch)) {
+            Some(None) => return Err(is_taken(&branch)),
+            claim => claim.flatten(),
+        };
         let new = NewWork {
             story: story.key,
-            repo: repo.github.clone().unwrap_or(order.repo),
-            branch: branch.map_err(|error| error.to_string())?,
+            repo: name,
+            branch,
             beside: Beside {
                 account: order.account,
                 agent: Some(agent.clone()),
@@ -101,11 +129,12 @@ impl Host {
         state.map(|state| state.saved.work.since)
     }
 
-    async fn pass_on(&self, work: WorkId, wish: UserWish) -> Result<(), String> {
+    async fn pass_on(&self, work: WorkId, seen: Timestamp, wish: UserWish) -> Result<(), String> {
         let wish = match wish {
             UserWish::Pause => Wish::Pause,
             UserWish::Go => Wish::Go,
             UserWish::CheckAgain => Wish::CheckAgain,
+            UserWish::GoAs(me) => Wish::GoAs { me, seen },
             UserWish::TakeOver => Wish::TakeOver,
             UserWish::HandBack => return self.works.hand_back(work).await,
             UserWish::Accept { checks, reason } => {
