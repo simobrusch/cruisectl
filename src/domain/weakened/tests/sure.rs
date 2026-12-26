@@ -8,6 +8,7 @@ mod early;
 mod forms;
 mod go;
 mod java;
+mod known;
 mod loops;
 mod more;
 mod near;
@@ -15,6 +16,7 @@ mod odd;
 mod python;
 mod rust;
 mod script;
+mod unclear;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Say {
@@ -54,4 +56,10 @@ fn check(path: &str, name: &str, cases: &[(Say, &str)]) {
         .map(|(expected, said, source)| format!("{expected:?}, not {said:?}: {source}"))
         .collect();
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n\n"));
+}
+
+/// The same for sources that a test has put together.
+fn check_made(path: &str, name: &str, cases: &[(Say, String)]) {
+    let cases = cases.iter().map(|(say, source)| (*say, source.as_str()));
+    check(path, name, &cases.collect::<Vec<_>>());
 }

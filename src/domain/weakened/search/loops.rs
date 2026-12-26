@@ -76,6 +76,8 @@ fn is_filled(scan: &Scan, open: usize, bracket: &str) -> bool {
     let spread = match scan.tongue() {
         Tongue::Script => Some("."),
         Tongue::Python => Some("*"),
+        // `[#[cfg(windows)] 1]`
+        Tongue::Rust => Some("#"),
         _ => None,
     };
     let is_made = |i: usize| matches!(scan.code(i), ";" | "for");

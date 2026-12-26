@@ -40,6 +40,21 @@ const OF_TESTS: [&str; 24] = [
     "SafeVarargs",
     "Nested",
 ];
+/// What `@Test` can be given without a change of what makes the test pass.
+const ARGS: [&str; 12] = [
+    "alwaysRun",
+    "dataProvider",
+    "dataProviderClass",
+    "dependsOnGroups",
+    "dependsOnMethods",
+    "description",
+    "enabled",
+    "groups",
+    "priority",
+    "testName",
+    "timeOut",
+    "timeout",
+];
 /// The same for classes.
 const OF_CLASSES: [&str; 23] = [
     "RunWith",
@@ -228,7 +243,12 @@ impl<'a> Java<'a> {
             name if CONDITIONS.iter().any(|start| name.starts_with(start)) => Runs::Sometimes,
             "Test" => {
                 let (from, to) = it.args.unwrap_or_default();
-                let mut args = scan.parts(from, to).into_iter();
+                let parts = scan.parts(from, to);
+                let is_known = |(from, _): &Range| ARGS.contains(&scan.code(*from));
+                if self.early.sure().is_other("Test") || !parts.iter().all(is_known) {
+                    return OTHER_ANNOTATION;
+                }
+                let mut args = parts.into_iter();
                 let enabled = args.find(|(from, _)| scan.code(*from) == "enabled");
                 enabled.map_or(Runs::Always, |(from, to)| {
                     match condition(scan, (from + 2, to)) {

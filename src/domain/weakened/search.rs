@@ -17,7 +17,8 @@
 //! - A skip that is neither in the test nor for its groups or its file: in a helper, in
 //!   `beforeEach`, or in a `TestMain` of another file. The runs show it.
 //! - What other files say about this one: `#[cfg(any())] mod pay;`, a file of Rust that
-//!   no `mod` names, or settings of the runner that leave it out. The runs show it too.
+//!   no `mod` names, a base class or `conftest.py` that runs the tests in its own way, or
+//!   settings of the runner that leave it out. The runs show it too.
 //! - Whether a condition of a skip or of the build is ever true, and whether a table has
 //!   rows. A test that is only there under another condition is unsure.
 //! - Tests in files that don't look like tests and are in a language without rules
@@ -30,6 +31,7 @@ mod go;
 mod go_build;
 mod inner;
 mod java;
+mod known;
 mod loops;
 mod made;
 mod place;
@@ -40,6 +42,7 @@ mod rust;
 mod script;
 mod script_names;
 mod sure;
+mod unclear;
 
 use std::collections::{HashMap, HashSet};
 

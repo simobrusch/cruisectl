@@ -25,10 +25,9 @@ fn the_checks_of_rust_are_known() {
             "assert_eq!(b(), 1);",
             "assert_eq!(b(), 1)",
             "assert_ne! { b(), 1 }",
-            "assert_matches!(b(), Some(_));",
             "std::assert_matches!(b(), Some(_));",
             "insta::assert_snapshot!(b());",
-            "assert_debug_snapshot!(b());",
+            "insta::assert_debug_snapshot!(b());",
             "pretty_assertions::assert_eq!(b(), 1);",
             "panic!(\"no\");",
             "unreachable!();",
@@ -37,12 +36,17 @@ fn the_checks_of_rust_are_known() {
             "check_card(b());",
             "assert_paid(b());",
             "assert_paid!(b());",
+            // Without an import, it is one of the project.
+            "assert_matches!(b(), Some(_));",
+            "assert_debug_snapshot!(b());",
             "cards::assert_eq!(b(), 1);",
             "debug_assert!(b());",
             "let up = check_docker(); if up { assert_eq!(1, 2); }",
             "let x = b(|| assert!(c()));",
             "let x = X { run: Box::new(1), f: || { assert_eq!(1, 2); } };",
             "b(assert!(c()));",
+            "assert!(b()).c();",
+            "assert = (b());",
             "let () = assert!(b());",
             "b().unwrap();",
             "assert!(b(), \"{}\", if c() { return } else { 1 });",
@@ -116,6 +120,9 @@ fn the_checks_of_go_are_known() {
             "err.Error()",
             "x.t.Error(1)",
             "cards.Equal(t, 1, b())",
+            "assert.Equal(c, 1, b())",
+            "assert.Equal(t.c, 1, b())",
+            "t, Error(1)",
             "assert.New(t)",
             "assert.Equal(t, 1, b()).c()",
             "t.Error(1).c()",
@@ -163,15 +170,17 @@ fn the_checks_of_javascript_are_known() {
             "expect(b()).to.equal(1);",
             "expect(b()).to.be.true;",
             "expect(b()).to.have.property('c').that.is.a('string');",
-            "expect(b()).toBePaid();",
+            "await expect(b()).toBePaid();",
             "await expect(b()).resolves.toBe(1);",
             "return expect(b()).rejects.toThrow();",
         ],
         &[
             "expect(b());",
+            "expect(b()).toBePaid();",
             "expect(b()).to.be;",
             "expect(b()).to.equal;",
             "expect(b()).total(1);",
+            "await expect(b()).total(1);",
             "expect(b()), toBe(1);",
             "expect(b()).withContext('c');",
             "expect(b()).resolves.toBe(1);",
@@ -314,7 +323,11 @@ fn a_return_in_a_group_before_the_test_is_a_doubt() {
 
 #[test]
 fn the_checks_of_python_are_known() {
-    let around = ("import pytest\ndef test_a(self):\n    b()\n    ", "\n");
+    let around = (
+        "import pytest, unittest\nclass PTest(unittest.TestCase):\n  def test_a(self):\n    \
+         b()\n    ",
+        "\n",
+    );
     lines(
         "test_p.py",
         "test_a",
@@ -327,7 +340,6 @@ fn the_checks_of_python_are_known() {
             "self.assertEqual(1, b())",
             "self.fail('no')",
             "pytest.fail('no')",
-            "pytest.raises(ValueError, b)",
             "with pytest.raises(ValueError):\n        b()",
             "with pytest.raises(ValueError, match='c') as why:\n        b()",
             "with self.assertRaises(ValueError):\n        b()",
@@ -343,6 +355,8 @@ fn the_checks_of_python_are_known() {
             "self.assertRaises(ValueError)",
             "cards.assertEqual(1, b())",
             "pytest.raises(ValueError)",
+            // Without a `with`, the second one can be `None`.
+            "pytest.raises(ValueError, b)",
             "pytest.raises(ValueError, match='c')",
             "self.assertRaises(ValueError, msg='c')",
             "pytest.approx(1)",
@@ -356,7 +370,7 @@ fn the_checks_of_python_are_known() {
     );
     let test = "def test_a():\n  pytest.fail(b())\n";
     let with = |before: &str| format!("{before}\n{test}");
-    let own = "class TestB(TestCase):\n  def assertEqual(self, a, b):\n    pass\n  \
+    let own = "from unittest import TestCase\nclass TestB(TestCase):\n  def assertEqual(self, a, b):\n    pass\n  \
                def test_a(self):\n    self.assertEqual(1, 2)\n";
     check(
         "test_p.py",
@@ -391,7 +405,6 @@ fn the_checks_of_java_are_known() {
             "fail(\"no\");",
             "assertThat(b()).isEqualTo(1);",
             "assertThat(b()).as(\"c\").hasSize(1).contains(2);",
-            "assertThat(b(), is(1));",
             "if (c()) b(); else assertEquals(1, 2);\n  assertEquals(1, b());",
         ],
         &[
@@ -399,6 +412,7 @@ fn the_checks_of_java_are_known() {
             "cards.assertEquals(1, b());",
             "Cards.assertEquals(1, b());",
             "assertThat(b());",
+            "assertThat(b(), is(1));",
             "assertThat(b()).as(\"c\");",
             "assertThat(b()).c = d.isEmpty();",
             "assertThat(b()).usingRecursiveComparison();",
@@ -479,7 +493,7 @@ fn only_the_test_itself_can_skip_or_fail_before_a_return() {
         format!("test('a', t => {{ if (!up) {{ {line} return; }} expect(1).toBe(2); }});")
     };
     for (expected, line) in [
-        (Runs, "t.skip();"),
+        (Unsure, "t.skip();"),
         (Unsure, "controller.abort();"),
         (Unsure, "cards.skip(1);"),
         (Unsure, "c.t.skip();"),
@@ -522,9 +536,10 @@ fn what_stands_beside_a_sure_check_changes_nothing() {
             "loop { if c() { break; } }",
             "let x = c().map(|x| { if x { return 1; } 2 });",
             "let x = c().unwrap_or_else(|| 1) + 2;",
-            "let x = |x: u8| -> Result<u8, E> { return Ok(x); };",
         ],
         &[
+            // Its type stands between its head and its code.
+            "let x = |x: u8| -> Result<u8, E> { return Ok(x); };",
             "loop { if c() { return; } }",
             "let x = c().unwrap_or_else(|| 1) + if d() { return } else { 2 };",
             "let x = (c(|| 1), if d() { return } else { 2 });",

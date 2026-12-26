@@ -1,145 +1,133 @@
 //! Functions in the code of a test: closures, callbacks and those with a name. What
 //! ends them doesn't end the test.
+//!
+//! Only what is between the braces of a function is left out. Its head, and one that is
+//! only a value, are read like all other code: `|x| return` is a doubt.
 
 use super::super::scan::{Scan, Tongue};
-use super::runs::{Range, back, on_level};
+use super::runs::{back, on_level};
 
 /// How many tokens can stand between what a function is given and its code.
 const MAX_TYPES: usize = 64;
+/// Words before a round bracket that belongs to no function.
+const HEADS: [&str; 10] = [
+    "await",
+    "catch",
+    "for",
+    "if",
+    "return",
+    "switch",
+    "synchronized",
+    "try",
+    "while",
+    "with",
+];
 
-/// What follows the function that starts here, if one does. `code` is around it.
-pub(super) fn end_of_function(scan: &Scan, i: usize, (from, to): Range) -> Option<usize> {
-    let mut at = i;
-    while matches!(scan.code(at), "async" | "move" | "static") && at + 1 < to {
-        at += 1;
+/// Words of Go that never belong to a type.
+const OF_GO: [&str; 8] = [
+    "case", "else", "for", "go", "if", "range", "return", "switch",
+];
+
+/// What follows a function whose code starts here.
+pub(super) fn end_of_function(scan: &Scan, i: usize) -> Option<usize> {
+    if scan.tongue() == Tongue::Python {
+        return (scan.code(i) == "def").then(|| python(scan, i));
     }
-    let start = match scan.tongue() {
-        Tongue::Rust if scan.code(i) == "fn" => block(scan, i, to),
-        Tongue::Rust => rust(scan, i, at, to),
-        Tongue::Script => script(scan, at, to).or_else(|| method(scan, i, from)),
-        Tongue::Go => go(scan, i, to),
-        Tongue::Java if is_label(scan, i) => None,
-        Tongue::Java => arrow(scan, i, to, "-").or_else(|| method(scan, i, from)),
-        Tongue::Python if scan.code(i) == "def" => return Some(python(scan, i, to)),
-        Tongue::Python => None,
-    };
-    let start = start.filter(|start| *start < to)?;
-    if scan.code(start) == "{" && scan.partner(start).is_some() {
-        return Some(scan.skip(start));
-    }
-    // One value: `|| 1` in `cards.unwrap_or_else(|| 1) + 2`.
-    let close = scan.outer(i).and_then(|open| scan.partner(open));
-    let to = close.map_or(to, |close| close.min(to));
-    let mut tokens = on_level(scan, (start, to));
-    let end = tokens.find(|&i| matches!(scan.code(i), "," | ";"));
-    Some(end.unwrap_or(to))
-}
-
-/// Whether this belongs to `case 1, 2 -> { ... }`, which looks like a function of Java.
-fn is_label(scan: &Scan, i: usize) -> bool {
-    let mut words = std::iter::successors(Some(i), |&i| back(scan, i));
-    let start = words
-        .find(|&i| matches!(scan.code(i), "case" | "default" | ";" | "{") || scan.before(i) == "}");
-    start.is_some_and(|start| matches!(scan.code(start), "case" | "default"))
-}
-
-/// The brace behind the head of a function.
-fn block(scan: &Scan, i: usize, to: usize) -> Option<usize> {
-    let mut behind = on_level(scan, (i, to)).take(MAX_TYPES);
-    behind.find(|&i| scan.code(i) == "{")
-}
-
-/// The brace of `{ pays() { ... } }`, and not the one of `if (paid) { ... }`.
-fn method(scan: &Scan, i: usize, from: usize) -> Option<usize> {
-    if scan.code(i) != "{" || scan.before(i) != ")" || scan.is_first(i) {
-        return None;
-    }
-    let name = scan.partner(i - 1)?.checked_sub(1)?;
-    let heads = [
-        "catch",
-        "for",
-        "if",
-        "switch",
-        "synchronized",
-        "try",
-        "while",
-        "with",
-        "await",
-    ];
-    let is_name = scan.is_word(name) && !heads.contains(&scan.code(name));
-    (is_name && name >= from).then_some(i)
+    let is_function = scan.code(i) == "{"
+        && match scan.tongue() {
+            Tongue::Rust => rust(scan, i),
+            Tongue::Script => !scan.is_first(i) && (is_arrow(scan, i, "=") || script(scan, i)),
+            Tongue::Go => go(scan, i),
+            Tongue::Java => java(scan, i) || method(scan, i),
+            Tongue::Python => false,
+        };
+    (is_function && scan.partner(i).is_some()).then(|| scan.skip(i))
 }
 
 /// All lines of a function lie deeper than its first one.
-fn python(scan: &Scan, i: usize, to: usize) -> usize {
+fn python(scan: &Scan, i: usize) -> usize {
     let column = scan.column(i);
     let is_behind = |at: &usize| scan.is_first(*at) && scan.column(*at) <= column;
-    on_level(scan, (i + 1, to)).find(is_behind).unwrap_or(to)
+    let end = scan.tokens.len();
+    on_level(scan, (i + 1, end)).find(is_behind).unwrap_or(end)
 }
 
-/// `|x| ...`, `move || { ... }` and `async { ... }`
-fn rust(scan: &Scan, i: usize, at: usize, to: usize) -> Option<usize> {
-    if scan.code(at) == "{" {
-        return (at > i && scan.code(i) == "async").then_some(at);
-    }
-    let before = i.saturating_sub(1);
-    // `a | b` and `Some(1) | None`
-    let is_operator =
-        scan.is_word(before) || matches!(scan.code(before), ")" | "]" | "}" | "?" | "|");
-    if scan.code(at) != "|" || at == i && is_operator {
-        return None;
-    }
-    let mut behind = on_level(scan, (at + 1, to));
-    let close = behind.find(|&i| scan.code(i) == "|")?;
-    let has_type = scan.code(close + 1) == "-" && scan.code(close + 2) == ">";
-    if !has_type {
-        return Some(close + 1);
-    }
-    let mut behind = on_level(scan, (close, to)).take(MAX_TYPES);
-    behind.find(|&i| scan.code(i) == "{")
+/// The tokens before a brace on its level, from the last to the first.
+fn before<'s>(scan: &'s Scan, open: usize) -> impl Iterator<Item = usize> + 's {
+    let tokens = std::iter::successors(back(scan, open), |&i| back(scan, i));
+    tokens.take(MAX_TYPES)
 }
 
-/// `x => ...`, `(x) => { ... }`, `function (x) { ... }`
-fn script(scan: &Scan, i: usize, to: usize) -> Option<usize> {
-    if scan.code(i) != "function" {
-        return arrow(scan, i, to, "=");
+/// `|x| {`, `async move {` and `fn pays() -> u8 {`
+fn rust(scan: &Scan, open: usize) -> bool {
+    if scan.before(open) == "|" {
+        // `a || {` and `A | B => {` look the same, so only what surely starts a value
+        // counts.
+        let start = before(scan, open).skip(1).find(|&i| scan.code(i) == "|");
+        return start
+            .is_some_and(|i| matches!(scan.before(i), "(" | "," | "=" | "&" | "move" | "static"));
     }
-    block(scan, i, to)
+    let word = open - usize::from(scan.before(open) == "move");
+    if scan.before(word) == "async" {
+        // `r#async` is only a name.
+        return !scan.source[..scan.tokens[word - 1].start].ends_with('#');
+    }
+    let mut head = before(scan, open);
+    let start = head.find(|&i| matches!(scan.code(i), "fn" | ";" | "{" | "="));
+    // `let check: fn(u8) -> bool` has no name there.
+    start.is_some_and(|i| scan.code(i) == "fn" && scan.is_word(i + 1))
 }
 
-fn arrow(scan: &Scan, i: usize, to: usize, line: &str) -> Option<usize> {
-    let is_arrow = |i: usize| scan.code(i) == line && scan.code(i + 1) == ">" && i < to;
-    let end = match scan.code(i) {
-        "(" => scan.skip(i),
-        _ if scan.is_word(i) => i + 1,
-        _ => return None,
+/// `=> {` and `-> {`
+fn is_arrow(scan: &Scan, open: usize, line: &str) -> bool {
+    open > 1 && scan.before(open) == ">" && scan.code(open - 2) == line
+}
+
+/// `function (x) {`, `async function* pays(x) {` and `{ pays() { ... } }`
+fn script(scan: &Scan, open: usize) -> bool {
+    let Some(given) = back(scan, open).filter(|&i| scan.code(i) == "(") else {
+        return false;
     };
-    if is_arrow(end) {
-        return Some(end + 2);
-    }
-    // `(x): Promise<void> => ...`
-    if scan.code(i) != "(" || scan.code(end) != ":" {
-        return None;
-    }
-    let mut types = on_level(scan, (end, to)).take(MAX_TYPES);
-    let arrow = types.find(|&i| is_arrow(i) || matches!(scan.code(i), ";" | "," | "?"))?;
-    is_arrow(arrow).then_some(arrow + 2)
+    matches!(scan.before(given), "function" | "*") || method(scan, open)
 }
 
-/// `func(x int) (int, error) { ... }`
-fn go(scan: &Scan, i: usize, to: usize) -> Option<usize> {
-    if scan.code(i) != "func" || scan.code(i + 1) != "(" {
-        return None;
-    }
-    let mut at = scan.skip(i + 1);
-    for _ in 0..MAX_TYPES {
-        match scan.code(at) {
-            "interface" | "struct" if scan.code(at + 1) == "{" => at = scan.skip(at + 1),
-            "{" => return Some(at),
-            "," | ";" | "=" | "" => return None,
-            _ if scan.is_first(at) || at >= to => return None,
-            _ => at = scan.skip(at),
+/// The brace of `pays() {`, and not the one of `if (paid) {`.
+fn method(scan: &Scan, open: usize) -> bool {
+    let given = back(scan, open).filter(|&i| scan.code(i) == "(");
+    let name = given.and_then(|given| given.checked_sub(1));
+    name.is_some_and(|name| {
+        scan.is_word(name) && !HEADS.contains(&scan.code(name)) && !scan.is_first(open)
+    })
+}
+
+/// `x -> {` and `(x, y) -> {`, but not `case 1 -> {`
+fn java(scan: &Scan, open: usize) -> bool {
+    let start = open.checked_sub(2).and_then(|arrow| back(scan, arrow));
+    let Some(start) = start.filter(|_| is_arrow(scan, open, "-")) else {
+        return false;
+    };
+    let is_argument = matches!(scan.before(start), "(" | ",")
+        && scan
+            .outer(start)
+            .is_some_and(|around| scan.code(around) == "(");
+    is_argument || scan.before(start) == "="
+}
+
+/// `func(x int) (int, error) {`
+fn go(scan: &Scan, open: usize) -> bool {
+    let mut later = open;
+    for i in before(scan, open) {
+        if scan.is_first(later) {
+            return false;
         }
+        match scan.code(i) {
+            "func" => return scan.code(i + 1) == "(",
+            "{" if matches!(scan.before(i), "interface" | "struct") => {}
+            "(" | "[" | "*" | "." | "<" | "-" => {}
+            word if scan.is_word(i) && !OF_GO.contains(&word) => {}
+            _ => return false,
+        }
+        later = i;
     }
-    None
+    false
 }

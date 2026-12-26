@@ -18,11 +18,11 @@ fn the_plain_tests_of_python_are_sure() {
             ),
             (
                 Runs,
-                "class Cards(unittest.TestCase):\n  def test_a(self):\n    self.assertTrue(b())",
+                "import unittest\nclass Cards(unittest.TestCase):\n  def test_a(self):\n    self.assertTrue(b())",
             ),
             (
                 Runs,
-                "class Base(TestCase):\n  pass\nclass Cards(Base):\n  def test_a(self):\n    self.assertTrue(b())",
+                "from django.test import TestCase\nclass Cards(TestCase):\n  def test_a(self):\n    self.assertTrue(b())",
             ),
             (
                 Runs,
@@ -461,8 +461,8 @@ fn a_class_that_changes_later_is_a_doubt() {
 #[test]
 fn a_file_that_only_unittest_reads_needs_its_classes() {
     let plain = "def test_a():\n  assert b()";
-    let own = "class PayTest(unittest.TestCase):\n  def test_a(self):\n    self.assertTrue(b())";
-    let of_django = "class PayTest(APITestCase):\n  def test_a(self):\n    self.assertTrue(b())";
+    let own = "import unittest\nclass PayTest(unittest.TestCase):\n  def test_a(self):\n    self.assertTrue(b())";
+    let of_django = "class PayTest(APITestCase):\n  def test_a(self):\n    assert b()";
     let other = "class TestPay:\n  def test_a(self):\n    assert b()";
     for path in ["testing.py", "pay/tests.py"] {
         let cases = [

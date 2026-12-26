@@ -201,7 +201,7 @@ fn a_test_of_java_that_never_runs_is_skipped() {
                 "class PTest { @Test(timeout = 5) public void a() { assertTrue(b()); } }",
             ),
             (
-                Runs,
+                Unsure,
                 "class PTest { @Test(expected = E.class) public void a() { assertTrue(b()); } }",
             ),
             (

@@ -373,7 +373,11 @@ impl<'a> Python<'a> {
         if (from..to).any(is_yield) {
             return YIELDS;
         }
-        let mut runs = self.early.whole((from, to), &|_| false);
+        let scope = self.scope(line).map(|scope| self.lines[scope].from);
+        let is_case = scope.is_some_and(|class| self.early.sure().is_case(class));
+        let mut runs = self
+            .early
+            .whole((from, to), &|name| name == "self" && is_case);
         for (count, i) in (from..to).filter(|&i| self.is_skip(i)).enumerate() {
             if count == MAX_SKIPS {
                 return runs.and(TOO_MANY);

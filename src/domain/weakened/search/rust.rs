@@ -60,6 +60,35 @@ const HARMLESS: [&str; 33] = [
     "values",
     "warn",
 ];
+/// Crates whose attributes these are. One of another crate could do anything.
+const CRATES: [&str; 26] = [
+    "actix_rt",
+    "actix_web",
+    "async_std",
+    "case",
+    "clippy",
+    "core",
+    "futures_test",
+    "googletest",
+    "ntest",
+    "quickcheck_macros",
+    "rstest",
+    "rstest_reuse",
+    "rustfmt",
+    "serial_test",
+    "smol_potat",
+    "sqlx",
+    "std",
+    "test_case",
+    "test_log",
+    "test_matrix",
+    "tokio",
+    "tracing",
+    "tracing_test",
+    "values",
+    "wasm_bindgen_test",
+    "future",
+];
 /// Macros that leave the tests in them as they are.
 const MACROS: [&str; 1] = ["proptest"];
 
@@ -172,8 +201,15 @@ impl<'a> Rust<'a> {
         };
         let name = attribute.name;
         let args = attribute.args.unwrap_or_default();
+        let has_crate = scan.code(span.0 + 1) == ":";
+        let is_other = if has_crate {
+            !CRATES.contains(&scan.code(span.0))
+        } else {
+            self.early.sure().is_other(name)
+        };
         match name {
             _ if depth > MAX_DEPTH => all.runs = all.runs.and(TOO_DEEP),
+            _ if is_other => all.runs = all.runs.and(says(OTHER_ATTRIBUTE)),
             "cfg_attr" => {
                 let parts = scan.parts(args.0, args.1);
                 let Some((asked, inner)) = parts.split_first() else {

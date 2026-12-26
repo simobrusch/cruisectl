@@ -4,7 +4,12 @@
 use super::*;
 
 /// The same in the code of a test.
-fn in_test(path: &str, name: &str, (before, behind): (&str, &str), cases: &[(Say, &str)]) {
+pub(super) fn in_test(
+    path: &str,
+    name: &str,
+    (before, behind): (&str, &str),
+    cases: &[(Say, &str)],
+) {
     let sources: Vec<_> = cases
         .iter()
         .map(|(said, code)| (*said, format!("{before}{code}{behind}")))
@@ -16,16 +21,16 @@ fn in_test(path: &str, name: &str, (before, behind): (&str, &str), cases: &[(Say
     check(path, name, &sources);
 }
 
-fn rust(cases: &[(Say, &str)]) {
+pub(super) fn rust(cases: &[(Say, &str)]) {
     in_test("tests/a.rs", "a", ("#[test]\nfn a() {\n", "\n}"), cases);
 }
 
-fn go(cases: &[(Say, &str)]) {
+pub(super) fn go(cases: &[(Say, &str)]) {
     let around = ("package p\nfunc TestA(t *testing.T) {\n", "\n}");
     in_test("p_test.go", "TestA", around, cases);
 }
 
-fn script(cases: &[(Say, &str)]) {
+pub(super) fn script(cases: &[(Say, &str)]) {
     in_test(
         "a.test.js",
         "a",
@@ -34,11 +39,11 @@ fn script(cases: &[(Say, &str)]) {
     );
 }
 
-fn python(cases: &[(Say, &str)]) {
+pub(super) fn python(cases: &[(Say, &str)]) {
     in_test("test_a.py", "test_a", ("def test_a():\n", "\n"), cases);
 }
 
-fn java(cases: &[(Say, &str)]) {
+pub(super) fn java(cases: &[(Say, &str)]) {
     let around = ("class ATest {\n @Test\n void a() {\n", "\n }\n}");
     in_test("ATest.java", "a", around, cases);
 }
@@ -175,12 +180,13 @@ fn only_a_return_of_the_test_itself_counts_in_rust() {
             "let all = b().filter(|x| { if x.old { return false; } x.new });\nassert_eq!(all.count(), 1);",
         ),
         (
-            Runs,
+            Unsure,
             "let all = b().filter(|x| -> bool { return x.old });\nassert_eq!(all.count(), 1);",
         ),
+        (Unsure, "let all = b(|| return 1);\nassert_eq!(all, 1);"),
         (
             Runs,
-            "let all = b(|| return 1, move |x, y| { return 2; });\nassert_eq!(all, 1);",
+            "let all = b(|| { return 1; }, move |x, y| { return 2; });\nassert_eq!(all, 1);",
         ),
         (
             Runs,

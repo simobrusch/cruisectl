@@ -12,12 +12,12 @@
 //!   if others stand under a condition.
 //! - Functions that end the whole program, or that skip the test. The runs show both.
 //! - A panic of another reason in a test with `#[should_panic]`.
+//! - What only another file says about the name of a check, see [`known`], and a mock
+//!   that replaces a check while the tests run.
 //!
+//! [`known`]: super::known
 //! [`loops`]: super::loops
 //! [`sure`]: super::sure
-
-use std::cell::OnceCell;
-use std::collections::HashMap;
 
 use super::super::scan::{Scan, Tongue};
 use super::super::statements::statements;
@@ -25,65 +25,17 @@ use super::inner::end_of_function;
 use super::loops::code_of_loop;
 use super::runs::{Range, Runs, on_level};
 use super::sure::{Sure, is_plain_end};
+use super::unclear::Unclear;
 
 const RETURNS: Runs = Runs::Unknown("it may end before it checks anything");
 const UNCHECKED: Runs = Runs::Unknown("no check that is known here surely runs in it");
-
-/// Macros of Rust that never leave the code around them, except by a failure.
-const MACROS: [&str; 45] = [
-    "anyhow",
-    "assert",
-    "assert_debug_snapshot",
-    "assert_eq",
-    "assert_json_snapshot",
-    "assert_matches",
-    "assert_ne",
-    "assert_snapshot",
-    "assert_yaml_snapshot",
-    "bail",
-    "cfg",
-    "column",
-    "concat",
-    "dbg",
-    "debug_assert",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "ensure",
-    "env",
-    "eprint",
-    "eprintln",
-    "file",
-    "format",
-    "format_args",
-    "include_bytes",
-    "include_str",
-    "json",
-    "line",
-    "matches",
-    "module_path",
-    "option_env",
-    "panic",
-    "print",
-    "println",
-    "prop_assert",
-    "prop_assert_eq",
-    "prop_assert_ne",
-    "stringify",
-    "thread_local",
-    "todo",
-    "unimplemented",
-    "unreachable",
-    "vec",
-    "write",
-    "writeln",
-];
+const UNCLEAR: Runs = Runs::Unknown("only a parser could tell its texts from its code");
 
 /// Looks for early ends in the tests of one file.
 pub(super) struct Early<'a> {
     scan: &'a Scan<'a>,
     sure: Sure<'a>,
-    /// The macros of the file, and whether each can leave the code around it.
-    macros: OnceCell<HashMap<&'a str, bool>>,
+    unclear: Unclear,
 }
 
 /// The names that stand for a test in its own code, as `t` in Go.
@@ -94,7 +46,7 @@ impl<'a> Early<'a> {
         Self {
             scan,
             sure: Sure::new(scan),
-            macros: OnceCell::new(),
+            unclear: Unclear::of(scan),
         }
     }
 
@@ -110,7 +62,7 @@ impl<'a> Early<'a> {
             is_checked |= self.is_check(*group, is_last, own);
         }
         if is_checked {
-            Runs::Always
+            self.clear((from, to))
         } else if groups.last().is_some_and(|last| self.may_leave(*last, own)) {
             RETURNS
         } else {
@@ -121,10 +73,24 @@ impl<'a> Early<'a> {
     /// The same for a test whose code is one value: `() => expect(1).toBe(2)`.
     pub(super) fn value(&self, value: Range, own: Own) -> Runs {
         if self.sure.is_check(value, true, own) {
-            Runs::Always
+            self.clear(value)
         } else {
             UNCHECKED
         }
+    }
+
+    /// What it means that nothing speaks against some code.
+    fn clear(&self, code: Range) -> Runs {
+        if self.unclear.is_in(code) {
+            UNCLEAR
+        } else {
+            Runs::Always
+        }
+    }
+
+    /// What the file says about the names of its checks.
+    pub(super) fn sure(&self) -> &Sure<'a> {
+        &self.sure
     }
 
     /// Whether some code surely gets to the token `part` in it.
@@ -140,7 +106,7 @@ impl<'a> Early<'a> {
         if before.any(leaves) {
             RETURNS
         } else {
-            Runs::Always
+            self.clear((from, part))
         }
     }
 
@@ -178,8 +144,11 @@ impl<'a> Early<'a> {
         let Some(open) = head.find(|&i| scan.code(i) == "{") else {
             return false;
         };
-        // With an `&&`, the first half can say that there is nothing to check.
-        let is_split = on_level(scan, (from, open)).any(|i| scan.code(i) == "&");
+        // With an `&&` or a `!(...)`, a part of it can say that there is nothing to check.
+        let is_split = (from..open).any(|i| {
+            let signs = (scan.code(i), scan.code(i + 1));
+            matches!(signs, ("&", "&") | ("!", "("))
+        });
         let start = on_level(scan, (from, open)).filter(|&i| scan.code(i) == ";");
         let start = start.last().unwrap_or(from) + 1;
         if is_split || super::super::statements::fixed(scan, start, open).is_some() {
@@ -203,7 +172,7 @@ impl<'a> Early<'a> {
         let mut i = from;
         std::iter::from_fn(move || {
             while i < to {
-                match end_of_function(scan, i, (from, to)) {
+                match end_of_function(scan, i) {
                     Some(end) => i = end.max(i + 1),
                     None => {
                         i += 1;
@@ -218,15 +187,16 @@ impl<'a> Early<'a> {
     /// Whether something in some code can end the test, so that it passes.
     fn may_leave(&self, code: Range, own: Own) -> bool {
         let scan = self.scan;
-        self.words(code).any(|i| {
-            is_end(scan, i) && !self.is_shown(i, own)
-                || scan.tongue() == Tongue::Rust && self.is_leaving_macro(i)
-        })
+        self.words(code)
+            .any(|i| is_end(scan, i) && !self.is_shown(i, own) || self.sure.is_leaving_macro(i))
     }
 
     /// Whether a run shows this `return`, as in `t.Skip(); return`.
     fn is_shown(&self, i: usize, own: Own) -> bool {
         let scan = self.scan;
+        if scan.tongue() != Tongue::Go {
+            return false;
+        }
         let end = i - usize::from(scan.before(i) == ";");
         let close = end.checked_sub(1).filter(|_| scan.code(i) == "return");
         let open = close.and_then(|close| scan.partner(close));
@@ -235,31 +205,6 @@ impl<'a> Early<'a> {
         };
         let is_alone = scan.is_first(start) || matches!(scan.before(start), "{" | ";" | "}");
         is_alone && self.sure.is_shown((start, end), own)
-    }
-
-    /// `docker!()`, which could have a `return` in it.
-    fn is_leaving_macro(&self, i: usize) -> bool {
-        let scan = self.scan;
-        let is_call = |i: usize| {
-            scan.is_word(i)
-                && scan.code(i + 1) == "!"
-                && matches!(scan.code(i + 2), "(" | "[" | "{")
-        };
-        if !is_call(i) {
-            return false;
-        }
-        let macros = self.macros.get_or_init(|| {
-            let is_macro = |i: &usize| scan.code(*i) == "macro_rules";
-            let leaves = |i: usize| {
-                let (from, to) = scan.inside(i + 3);
-                (from..to).any(|i| is_end(scan, i) || is_call(i) && !MACROS.contains(&scan.code(i)))
-            };
-            let all = (0..scan.tokens.len()).filter(is_macro);
-            all.map(|i| (scan.code(i + 2), leaves(i))).collect()
-        });
-        let name = scan.code(i);
-        let own = macros.get(name).copied();
-        own.unwrap_or_else(|| !MACROS.contains(&name))
     }
 }
 

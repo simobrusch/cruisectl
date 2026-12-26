@@ -40,7 +40,7 @@ fn the_plain_tests_of_rust_are_sure() {
             ),
             (
                 Runs,
-                "proptest! {\n #![proptest_config(c())]\n #[test]\n fn a(b in c()) { prop_assert!(b); }\n}",
+                "use proptest::prelude::*;\nproptest! {\n #![proptest_config(c())]\n #[test]\n fn a(b in c()) { prop_assert!(b); }\n}",
             ),
             (Runs, "#![cfg(test)]\n#[test] fn a() { assert!(b()); }"),
             (
