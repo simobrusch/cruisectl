@@ -332,14 +332,20 @@ async fn go_on_anyway_counts_until_the_story_changes() {
     stage.wish(first, Wish::Go).await;
     assert_eq!(stage.until_held(first).await, planned());
     assert_eq!(records(&stage)[0].by, ReadyBy::Me);
-    // A comment doesn't take the user's word back.
-    team(&stage).change_story(|story| story.comments.push(comment("Hurry")));
+    // A comment doesn't take the user's word back, also if nobody can read it.
+    team(&stage).change_story(|story| {
+        story.comments.push(comment("Hurry"));
+        story.comments_problem = Some("You're offline.".into());
+    });
 
     let second = once_more(&stage, first, 2).await;
 
     assert_eq!(stage.until_held(second).await, planned());
     assert_eq!(asked(&stage), (1, 2));
-    team(&stage).change_story(|story| story.description = text("Buyers pay by invoice."));
+    team(&stage).change_story(|story| {
+        story.description = text("Buyers pay by invoice.");
+        story.comments_problem = None;
+    });
     let third = once_more(&stage, second, 3).await;
     assert_eq!(stage.until_held(third).await, not_ready());
     assert_eq!(asked(&stage), (2, 2));
@@ -675,8 +681,6 @@ async fn what_the_check_costs_counts_for_the_story() {
         StepPart::Ended { .. } => false,
     };
     assert!(stage.steps(id).iter().any(is_check));
-    let prices: Vec<_> = beside.prices.iter().map(|(_, price)| *price).collect();
-    assert_eq!(prices, [crate::agent::PriceBefore::Known(700)]);
     let spent = work.spent;
     assert_eq!(spent.micro_dollars, Some(700));
     assert!(spent.seconds >= LONG.as_secs());

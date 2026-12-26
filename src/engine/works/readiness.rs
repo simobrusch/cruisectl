@@ -118,7 +118,7 @@ pub(super) async fn look(
         spent: end.spent_since(task.price),
     };
     Outcome {
-        price: Some((conversation.id, end.price_before_next())),
+        // No other step goes on with its conversation, so nobody has to know its price.
         run: Some(run_notes(step, &end)),
         ..event.into()
     }
