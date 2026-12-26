@@ -7,11 +7,22 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+use tokio::task::JoinSet;
 
 use super::fake::{PATIENCE, wait_until};
 use super::*;
 
 const HOME: &str = "CRUISECTL_TEST_AI_HOME";
+
+/// Tries all at once, since each mostly waits. Each also starts programs and
+/// searches for them in the end, so more than a few disturb each other.
+async fn side_by_side<T, F>(cases: impl IntoIterator<Item = T>, one: impl Fn(T) -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let all: JoinSet<()> = cases.into_iter().map(one).collect();
+    all.join_all().await;
+}
 
 /// Cancels once the program runs.
 async fn cancel_running(fake: &Fake) -> AiError {
@@ -59,18 +70,20 @@ async fn a_program_may_end_by_itself_but_its_children_are_stopped() {
 
 #[tokio::test]
 async fn a_slow_program_is_stopped() {
-    for kind in Kind::ALL {
+    side_by_side(Kind::ALL, |kind| async move {
         let program = kind.program();
         let mut fake = Fake::new(kind);
         fake.set("behavior", "stubborn");
-        fake.limits.answer = Duration::from_secs(2);
+        // Long enough to start on a busy machine.
+        fake.limits.answer = Duration::from_secs(6);
 
         let error = ask(&fake).await.expect_err("too slow");
 
         assert_eq!(error, AiError::TooSlow(program));
         assert_eq!(fake.running(), 0, "{kind:?}");
         assert_eq!(fake.folders(), 0);
-    }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -143,8 +156,8 @@ async fn a_program_that_reads_nothing_and_writes_too_much_is_stopped() {
 
 #[tokio::test]
 async fn a_program_that_answers_but_does_not_end_is_stopped() {
-    for kind in Kind::ALL {
-        for behavior in ["lingering", "half-closed"] {
+    for behavior in ["lingering", "half-closed"] {
+        side_by_side(Kind::ALL, |kind| async move {
             let fake = Fake::new(kind);
             fake.set("behavior", behavior);
 
@@ -153,7 +166,8 @@ async fn a_program_that_answers_but_does_not_end_is_stopped() {
             let reply = reply.unwrap_or_else(|error| panic!("{behavior}: {error:?}"));
             assert_eq!(reply.answer, Answer::Checked(answer()), "{kind:?}");
             assert_eq!(fake.running(), 0, "{kind:?}");
-        }
+        })
+        .await;
     }
 }
 

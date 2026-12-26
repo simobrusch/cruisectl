@@ -24,6 +24,16 @@ pub(super) async fn pack(
     wanted: &str,
     more: Option<&str>,
 ) -> Result<PathBuf, GitError> {
+    pack_with(stand_in, wanted, more, |call| call).await
+}
+
+/// `see` can tell Git of more places with objects.
+pub(super) async fn pack_with(
+    stand_in: &StandIn<'_>,
+    wanted: &str,
+    more: Option<&str>,
+    see: impl Fn(Call) -> Call,
+) -> Result<PathBuf, GitError> {
     let words = [
         "pack-objects",
         "--revs",
@@ -38,7 +48,7 @@ pub(super) async fn pack(
     let call = more.iter().fold(stand_in.call(words), Call::path);
     let call = call.long().output(output);
     let call = call.input(stand_in.list(wanted.as_bytes())?);
-    stand_in.ask(&call).await?;
+    stand_in.ask(&see(call)).await?;
     Ok(path)
 }
 

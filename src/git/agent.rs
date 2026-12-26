@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use jiff::Timestamp;
 use super::call::{Call, Settings};
 use super::deadline::Deadline;
 use super::error::GitError;
-use super::files::{on_disk, private_folder, rename};
+use super::files::{is_missing, on_disk, private_folder, read_small, rename};
 use super::import::{Imported, WAITING, drop_ref};
 use super::layout::{Layout, core, quoted};
 use super::lost::lost_commits;
@@ -29,7 +30,12 @@ use super::submodules::index;
 use super::transfer::{pack, unpack};
 use super::walk::Place;
 use super::work_folder::{WorkFolder, WorkFolders, name_of};
+use crate::files::replace;
 use crate::pty::{AgentHome, Limits, Network};
+
+/// Lies in the work folder's Git folder as long as the agent there is one that nobody
+/// watches. That one can't reach it.
+const UNATTENDED: &str = "cruisectl-unattended";
 
 /// What the sandbox of an agent has to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +83,21 @@ impl WorkFolders {
     /// [`WorkFolders::import`] and [`WorkFolders::put_agent_aside`]. No agent
     /// may still be running here.
     pub async fn prepare_agent(&self, folder: &WorkFolder) -> Result<AgentGit, GitError> {
+        self.prepare(folder, false).await
+    }
+
+    /// The same for an agent that nobody watches. It may only change files: its commits
+    /// are never taken over, so their messages reach nobody. They stay in one of
+    /// [`WorkFolders::old_agents`].
+    pub async fn prepare_unattended(&self, folder: &WorkFolder) -> Result<AgentGit, GitError> {
+        self.prepare(folder, true).await
+    }
+
+    async fn prepare(
+        &self,
+        folder: &WorkFolder,
+        is_unattended: bool,
+    ) -> Result<AgentGit, GitError> {
         if !self.store.git.has_sandbox() {
             return Err(GitError::NoSandbox);
         }
@@ -103,6 +124,8 @@ impl WorkFolders {
         let new = self.build_agent(folder, &own, &tip).await?;
         drop_ref(&own, WAITING).await?;
         self.set_aside(&folder.branch).await?;
+        // Now, while there is none that it could be about.
+        mark_unattended(&folder.data(), is_unattended).await?;
         rename(&new.path, &git).await?;
         Ok(AgentGit {
             folder: folder.path.clone(),
@@ -129,18 +152,44 @@ impl WorkFolders {
                 lock
             }
         };
-        self.set_aside(branch).await
+        self.set_aside(branch).await.map(drop)
     }
 
-    /// Also called for a branch whose work folder is gone.
-    pub(super) async fn set_aside(&self, branch: &str) -> Result<(), GitError> {
-        let git = self.agent_of(branch);
-        if !git.exists() {
+    /// Leaves the commits of an agent that nobody watched where nobody looks for new ones.
+    /// If it can have a stash, that is an error this one time, or its work would be missing
+    /// in the files without a word.
+    pub(super) async fn leave_unattended(&self, folder: &WorkFolder) -> Result<(), GitError> {
+        if !folder.data().join(UNATTENDED).exists() {
             return Ok(());
         }
+        let git = self.agent_of(&folder.branch);
+        let has_stash = on_disk(move || Ok(may_have_stash(&git))).await?;
+        match self.set_aside(&folder.branch).await? {
+            Some(old) if has_stash => {
+                let folder = folder.path.clone();
+                Err(GitError::Stash { folder, old })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Also called for a branch whose work folder is gone. Returns where the folder is now.
+    pub(super) async fn set_aside(&self, branch: &str) -> Result<Option<PathBuf>, GitError> {
+        let git = self.agent_of(branch);
+        if !git.exists() {
+            return Ok(None);
+        }
         let place = private_folder(&self.place("git/old"))?;
-        let now = Timestamp::now().as_millisecond();
-        rename(&git, &place.join(format!("{now}~{}", name_of(branch)))).await
+        let name = name_of(branch);
+        let mut now = Timestamp::now().as_millisecond();
+        let mut old = place.join(format!("{now}~{name}"));
+        // Two can be put aside within a millisecond. The next free one keeps their order.
+        while old.exists() {
+            now += 1;
+            old = place.join(format!("{now}~{name}"));
+        }
+        rename(&git, &old).await?;
+        Ok(Some(old))
     }
 
     /// Fails if the last agent has begun something, or has submodules or commits
@@ -178,6 +227,25 @@ impl WorkFolders {
         tip: &Commit,
     ) -> Result<Arc<Temp>, GitError> {
         let temp = Arc::new(self.store.scratch.folder()?);
+        // Also files that are only in the index so far.
+        let wanted = format!("{tip}\n{}", self.store.without_known().await?);
+        let packed = pack(own, &wanted, Some("--indexed-objects")).await?;
+        self.fill_repo(folder, &temp.path, tip, &packed, Some(&temp))
+            .await?;
+        self.copy_index(folder, own, &temp.path).await?;
+        Ok(temp)
+    }
+
+    /// Makes a repo in this empty folder: with the branch at `tip`, and with the objects
+    /// that are in the pack. `kept` stays as long as Git writes there.
+    pub(super) async fn fill_repo(
+        &self,
+        folder: &WorkFolder,
+        data: &Path,
+        tip: &Commit,
+        packed: &Path,
+        kept: Option<&Arc<Temp>>,
+    ) -> Result<(), GitError> {
         let refs = format!("{tip} refs/heads/{}\n", folder.branch);
         let layout = Layout {
             config: core(false, self.store.format) + &self.who_commits(folder).await?,
@@ -185,18 +253,14 @@ impl WorkFolders {
             borrows_from: Some(&self.objects()),
             refs: refs.as_bytes(),
         };
-        let written = layout.write(&temp.path);
-        written.map_err(|error| GitError::file(&temp.path, &error))?;
-        // Also files that are only in the index so far.
-        let wanted = format!("{tip}\n{}", self.store.without_known().await?);
-        let packed = pack(own, &wanted, Some("--indexed-objects")).await?;
+        let written = layout.write(data);
+        written.map_err(|error| GitError::file(data, &error))?;
         let call = |words: [&str; 4]| {
-            let call = Call::new(Settings::Ours, words).with("GIT_DIR", &temp.path);
-            call.keep(&temp)
+            let call = Call::new(Settings::Ours, words).with("GIT_DIR", data);
+            kept.into_iter().fold(call, Call::keep)
         };
-        self.store.git.ask(&unpack(call, &packed)?).await?;
-        self.copy_index(folder, own, &temp.path).await?;
-        Ok(temp)
+        let unpacked = self.store.git.ask(&unpack(call, packed)?).await;
+        unpacked.map(drop)
     }
 
     /// In one piece, although the user may have split it.
@@ -237,6 +301,41 @@ impl WorkFolders {
         }
         Ok(text)
     }
+}
+
+/// Whether an agent has put work into a stash, as far as its files tell without Git. What
+/// can't be read could name one.
+fn may_have_stash(git: &Path) -> bool {
+    let is_there = match fs::symlink_metadata(git.join("refs/stash")) {
+        Ok(_) => true,
+        Err(error) => !is_missing(&error),
+    };
+    let names_it = |list: &[u8]| {
+        let mut lines = list.split(|byte| *byte == b'\n');
+        lines.any(|line| line.ends_with(b" refs/stash"))
+    };
+    let is_packed = match read_small(&git.join("packed-refs")) {
+        Ok(list) => list.is_some_and(|list| names_it(&list)),
+        Err(_) => true,
+    };
+    is_there || is_packed
+}
+
+/// Notes whose commits the next Git folder of an agent will have.
+pub(super) async fn mark_unattended(data: &Path, is_unattended: bool) -> Result<(), GitError> {
+    let mark = data.join(UNATTENDED);
+    on_disk(move || {
+        let done = if is_unattended {
+            replace(&mark, "")
+        } else {
+            match fs::remove_file(&mark) {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                gone => gone,
+            }
+        };
+        done.map_err(|error| GitError::file(&mark, &error))
+    })
+    .await
 }
 
 /// The full paths of these folders, with no link on the way: the sandbox would

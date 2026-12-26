@@ -15,7 +15,7 @@ use crate::domain::weakened::{Agreed, SeenChange, WeakId};
 use crate::domain::work::{
     Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
 };
-use crate::domain::{JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
+use crate::domain::{Fingerprint, JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
 
 mod beside;
 mod notes;
@@ -65,10 +65,40 @@ pub struct Beside {
     /// The deed that was sent last, or is about to be.
     pub sent: Option<SentDeed>,
     pub last_run: Option<RunNotes>,
+    /// The story as an agent has read it last.
+    pub told: Option<ToldStory>,
     /// The weakened checks as the newest inspection has found them. The work itself
     /// only knows their IDs. `None` if nobody knows them, which isn't the same as none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weakened: Option<Vec<SeenChange>>,
+}
+
+/// The place of a work of which nobody knows how far it came, or if it is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LostWork {
+    pub repo: String,
+    pub branch: String,
+}
+
+/// What an agent was told about its story, which can change in Jira meanwhile.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldStory {
+    pub title: String,
+    pub print: Fingerprint,
+    /// When we saw last that somebody had changed it since the agent read it. The agent
+    /// was told so then, and the user has to hear it too.
+    #[serde(default)]
+    pub changed: Option<Timestamp>,
+}
+
+/// Without the title, which is confidential.
+impl fmt::Debug for ToldStory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ToldStory")
+            .field("print", &self.print)
+            .field("changed", &self.changed)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Beside {
@@ -229,6 +259,21 @@ impl Store {
         });
         let problems = skipped.into_iter().chain(lost.problems()).collect();
         Ok(Loaded { items, problems })
+    }
+
+    /// Where the works are that [`Self::works`] skips.
+    pub fn lost_works(&self) -> Result<Vec<LostWork>, StoreError> {
+        let sql = "SELECT id, story, repo, branch FROM works";
+        let mut query = self.conn.prepare(sql)?;
+        let mut rows = query.query([])?;
+        let mut lost = Vec::new();
+        while let Some(row) = rows.next()? {
+            if place(row)?.is_none() {
+                let (repo, branch) = (text(row, 2)?, text(row, 3)?);
+                lost.push(LostWork { repo, branch });
+            }
+        }
+        Ok(lost)
     }
 
     /// The steps of a work, the oldest first.

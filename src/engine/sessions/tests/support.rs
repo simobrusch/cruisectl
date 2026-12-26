@@ -127,13 +127,17 @@ pub struct Looker {
 
 impl Looker {
     pub fn new(world: &World, session: Uuid) -> Self {
+        Self::of(world.terminals.clone(), session)
+    }
+
+    pub fn of(terminals: Terminals, session: Uuid) -> Self {
         let client = Client {
             id: Uuid::new_v4(),
             desk: Desk::default(),
             colors: Arc::default(),
         };
         Self {
-            terminals: world.terminals.clone(),
+            terminals,
             client,
             session,
             shown: View::default(),

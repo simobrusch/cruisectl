@@ -294,7 +294,7 @@ impl App {
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
             Dialog::Post(posting) => posting.lose_engine(),
-            Dialog::Ideas(_) | Dialog::Form(_) => true,
+            Dialog::Ideas(_) | Dialog::Form(_) | Dialog::Agent(_) => true,
             _ => false,
         });
         if is_unsaved {

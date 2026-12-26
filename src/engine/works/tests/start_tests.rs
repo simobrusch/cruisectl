@@ -90,3 +90,24 @@ async fn a_damaged_note_beside_a_work_leaves_its_login() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     stage.until_phase(ids[0], Phase::Clean).await;
 }
+
+/// Nobody knows what is on its branch, or whether its agent has pushed something.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_can_not_be_read_keeps_its_branch() {
+    let (mut stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Plan).await;
+    stage.works.close().await;
+    stage.damage("UPDATE works SET id = 'x'");
+    stage.kill();
+    let problems = stage.works.start().await.expect("start");
+    assert_eq!(problems, ["Could not read 1 work, so it was skipped."]);
+
+    let mut again = new_work(1);
+    again.repo = "Shop/Pay".into();
+    let text = "An earlier work on the branch feat/pay-1 of Shop/Pay can't be read, so nobody \
+        knows how far it came. Look at that branch. If you want to begin anew, set another \
+        \"branch\" for this repo in your settings.";
+    assert_eq!(stage.works.add(again).await, Err(text.into()));
+
+    stage.works.add(new_work(2)).await.expect("another branch");
+}
