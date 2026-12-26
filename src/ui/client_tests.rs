@@ -362,6 +362,23 @@ async fn engines_that_run_only_for_a_moment_are_given_up() {
     }
 }
 
+/// The first one loses against another engine, which is gone by then.
+#[tokio::test]
+async fn an_engine_that_hangs_after_a_lost_one_is_given_up() {
+    let temp = TempDir::new().expect("temp dir");
+    let program = program(&temp, "[ $(wc -l < \"$home/starts\") = 1 ] && exit 0");
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(500),
+    };
+
+    let starting = start_within(&program, &paths(&temp), false, limits).await;
+
+    let error = starting.expect_err("fails").to_string();
+    assert!(error.starts_with("The engine did not start."), "{error}");
+}
+
 #[tokio::test]
 async fn anything_but_a_welcome_is_no_answer() {
     let temp = TempDir::new().expect("temp dir");
