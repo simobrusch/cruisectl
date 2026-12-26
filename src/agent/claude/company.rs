@@ -4,51 +4,120 @@
 //! together with ours. What it sets on its own server comes with the login and isn't in
 //! these files, so nobody can look at that here.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::agent::company::Company;
+use crate::agent::company::{Company, Stop};
 
-/// With a `managed-mcp.json`, Claude Code refuses our `--strict-mcp-config` and ends at
-/// once. So that isn't harmless either.
 pub(in crate::agent) const COMPANY: Company = Company {
     folder: "claude-code",
     files: &["managed-settings.json"],
     more_files: Some("managed-settings.d"),
     // Only words for the agent.
     harmless_files: &["CLAUDE.md"],
+    // Claude Code then refuses our `--strict-mcp-config` and ends at once, also if the
+    // file names no server.
+    unfit_files: &["managed-mcp.json"],
     placeholders: &[],
-    is_harmless,
+    stop: |key, value| stop("", key, value),
 };
 
-fn is_harmless(key: &str, value: &Value) -> bool {
-    match key {
-        // Who may log in, which version may run, and which models, servers, shops for
-        // plugins and addresses are left.
-        "$schema"
-        | "claudeMd"
-        | "forceLoginMethod"
-        | "forceLoginOrgUUID"
+/// These hold more settings.
+const GROUPS: [&str; 4] = [
+    "permissions",
+    "sandbox",
+    "sandbox.filesystem",
+    "sandbox.network",
+];
+
+/// They only forbid, but too much for us. With the first, Claude Code ignores our
+/// `--allowedTools`, so a step can do nothing, and older versions soon forget our
+/// `--disallowedTools` as well. With the other, it is unclear whether an agent in a
+/// terminal can still read its task, which lies outside of the work folder.
+const UNFIT: [&str; 2] = [
+    "allowManagedPermissionRulesOnly",
+    "permissions.blockReadsOutsideWorkingDirectories",
+];
+
+fn stop(group: &str, key: &str, value: &Value) -> Option<Stop> {
+    let name = format!("{group}{key}");
+    // Only our own names of settings in a group have a dot.
+    if key.contains('.') {
+        return Some(Stop::More(name));
+    }
+    if name == "sandbox" && !still_asks(value) {
+        return Some(Stop::More("sandbox.enabled".into()));
+    }
+    if let Value::Object(settings) = value
+        && GROUPS.contains(&&*name)
+    {
+        let group = format!("{name}.");
+        let mut settings = settings.iter();
+        return settings.find_map(|(key, value)| stop(&group, key, value));
+    }
+    if is_harmless(&name, value) {
+        None
+    } else if UNFIT.contains(&&*name) && value == true {
+        Some(Stop::Unfit(name))
+    } else {
+        Some(Stop::More(name))
+    }
+}
+
+/// Its own sandbox around commands is one more lock, unless they then run without a
+/// question. Older versions do that if nobody forbids it.
+fn still_asks(sandbox: &Value) -> bool {
+    let is_on = sandbox.get("enabled").is_some_and(|on| on != false);
+    !is_on || sandbox["autoAllowBashIfSandboxed"] == false
+}
+
+/// Whether this setting allows and starts nothing that ours don't. Most of them only
+/// forbid more.
+fn is_harmless(name: &str, value: &Value) -> bool {
+    let is_empty = || {
+        value.as_array().is_some_and(Vec::is_empty) || value.as_object().is_some_and(Map::is_empty)
+    };
+    match name {
+        // Only words.
+        "$schema" | "attribution" | "claudeMd" | "companyAnnouncements" | "includeCoAuthoredBy"
+        // Who may log in, which version may run, and which models, services, servers, shops
+        // for plugins and addresses are left.
+        | "allowedHttpHookUrls"
+        | "allowedMcpServers"
         | "allowedProviders"
-        | "requiredMinimumVersion"
-        | "requiredMaximumVersion"
+        | "autoUpdatesChannel"
         | "availableModels"
         | "availableModelsMatch"
-        | "deniedModels"
-        | "maxEffortLevel"
-        | "allowedMcpServers"
-        | "deniedMcpServers"
-        | "disabledMcpjsonServers"
-        | "strictKnownMarketplaces"
         | "blockedMarketplaces"
-        | "strictPluginOnlyCustomization"
-        | "allowedHttpHookUrls"
+        | "deniedMcpServers"
+        | "deniedModels"
+        | "disabledMcpjsonServers"
+        | "forceLoginMethod"
+        | "forceLoginOrgUUID"
         | "httpHookAllowedEnvVars"
-        | "sshHostAllowlist" => true,
-        "disableAllHooks"
-        | "allowManagedHooksOnly"
+        | "maxEffortLevel"
+        | "minimumVersion"
+        | "requiredMaximumVersion"
+        | "requiredMinimumVersion"
+        | "sshHostAllowlist"
+        | "strictKnownMarketplaces"
+        | "strictPluginOnlyCustomization"
+        // What we forbid stays forbidden if a company asks for it. A rule with a `!` only
+        // takes something out of the company's own rules.
+        | "permissions.ask"
+        | "permissions.deny"
+        // What isn't in its sandbox needs the same questions as without one.
+        | "sandbox.excludedCommands"
+        | "sandbox.filesystem.allowRead"
+        | "sandbox.filesystem.allowWrite"
+        | "sandbox.filesystem.denyRead"
+        | "sandbox.filesystem.denyWrite"
+        | "sandbox.network.allowedDomains"
+        | "sandbox.network.deniedDomains" => true,
+        "env" | "hooks" | "permissions.additionalDirectories" | "permissions.allow" => is_empty(),
+        "allowManagedHooksOnly"
         | "allowManagedMcpServersOnly"
-        | "allowManagedPermissionRulesOnly"
         | "disableAgentView"
+        | "disableAllHooks"
         | "disableArtifact"
         | "disableBrowserExternalNavigation"
         | "disableBundledSkills"
@@ -65,68 +134,37 @@ fn is_harmless(key: &str, value: &Value) -> bool {
         | "enforceAnthropicSignIn"
         | "enforceAvailableModels"
         | "fastModePerSessionOptIn"
-        | "isolatePeerMachines" => value == true,
+        | "forceRemoteSettingsRefresh"
+        | "isolatePeerMachines"
+        | "permissions.blockWritesOutsideWorkingDirectories"
+        | "permissions.denyInsteadOfPrompting"
+        | "sandbox.filesystem.allowManagedReadPathsOnly"
+        | "sandbox.network.allowManagedDomainsOnly"
+        | "sandbox.network.strictAllowlist" => value == true,
         "allowAllClaudeAiMcps"
         | "allowClaudeInChromeWithManagedMcp"
+        | "allowManagedPermissionRulesOnly"
         | "channelsEnabled"
         | "enableAllProjectMcpServers"
         | "enableArtifact"
         | "enableWorkflows"
+        | "permissions.blockReadsOutsideWorkingDirectories"
         | "remoteControlAtStartup"
+        | "sandbox.allowUnsandboxedCommands"
+        | "sandbox.autoAllowBashIfSandboxed"
         | "syncClaudeAiPlugins"
         | "syncClaudeAiSkills"
         | "useAutoModeDuringPlan" => value == false,
-        "disableAutoMode" | "disableDeepLinkRegistration" => value == "disable",
+        "sandbox.enabled" | "sandbox.failIfUnavailable" => value.is_boolean(),
+        "disableAutoMode"
+        | "disableDeepLinkRegistration"
+        | "permissions.disableAutoMode"
+        | "permissions.disableBypassPermissionsMode" => value == "disable",
         "crossSessionInbound" => value == "hold" || value == "refuse",
-        "permissions" => all(value, is_stricter),
-        "sandbox" => only_locks_in(value),
-        _ => false,
-    }
-}
-
-fn all(settings: &Value, fits: fn(&str, &Value) -> bool) -> bool {
-    let settings = settings.as_object();
-    settings.is_some_and(|settings| settings.iter().all(|(key, value)| fits(key, value)))
-}
-
-/// What we forbid stays forbidden if a company asks for it. A rule with a `!` only takes
-/// something out of the company's own rules.
-fn is_stricter(key: &str, value: &Value) -> bool {
-    match key {
-        "deny" | "ask" => true,
-        "allow" => value.as_array().is_some_and(Vec::is_empty),
         // We name the mode ourselves, and that counts more. These ask at least as much.
-        "defaultMode" => ["default", "manual", "plan", "dontAsk"]
-            .iter()
-            .any(|mode| value == mode),
-        "disableBypassPermissionsMode" | "disableAutoMode" => value == "disable",
-        "blockReadsOutsideWorkingDirectories"
-        | "blockWritesOutsideWorkingDirectories"
-        | "denyInsteadOfPrompting" => value == true,
+        "permissions.defaultMode" => {
+            ["default", "manual", "plan", "dontAsk"].iter().any(|mode| value == mode)
+        }
         _ => false,
     }
-}
-
-/// Its own sandbox around commands is one more lock, unless they then run without a
-/// question. Older versions do that if nobody forbids it.
-fn only_locks_in(sandbox: &Value) -> bool {
-    let is_on = sandbox.get("enabled").is_some_and(|on| on != false);
-    (!is_on || sandbox["autoAllowBashIfSandboxed"] == false)
-        && all(sandbox, |key, value| match key {
-            "enabled" | "failIfUnavailable" => value.is_boolean(),
-            "allowUnsandboxedCommands" | "autoAllowBashIfSandboxed" => value == false,
-            // What isn't in the sandbox needs the same questions as without one.
-            "excludedCommands" => true,
-            "filesystem" => all(value, |key, value| match key {
-                "allowRead" | "allowWrite" | "denyRead" | "denyWrite" => true,
-                "allowManagedReadPathsOnly" => value == true,
-                _ => false,
-            }),
-            "network" => all(value, |key, value| match key {
-                "allowedDomains" | "deniedDomains" => true,
-                "allowManagedDomainsOnly" | "strictAllowlist" => value == true,
-                _ => false,
-            }),
-            _ => false,
-        })
 }

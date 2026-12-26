@@ -2,7 +2,6 @@
 
 use std::os::unix::fs::{PermissionsExt, symlink};
 
-use super::super::home::{open, prepare};
 use super::*;
 use crate::ai::Program;
 
@@ -52,12 +51,12 @@ async fn a_link_to_the_data_is_followed_once() {
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);
 }
 
-#[test]
-fn the_rules_of_a_company_can_be_read() {
+#[tokio::test]
+async fn the_rules_of_a_company_can_be_read() {
     let stage = Stage::new();
-    let folders = prepare(&stage.data, Program::Claude).expect("folders");
-    let (home, _) = open(&folders, &WORK, CONVERSATION).expect("a home");
-    assert_eq!(home.reads, [PathBuf::from("/etc/claude-code")]);
+    let opened = stage.runner.open_home(&WORK, Program::Claude, CONVERSATION);
+    let (home, _) = opened.await.ok().expect("a home");
+    assert_eq!(home.reads, [stage.runner.company_folder(Program::Claude)]);
 }
 
 #[tokio::test]

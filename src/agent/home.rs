@@ -79,11 +79,6 @@ const FIXED: [(&str, &str); 6] = [
     ("policy-limits.json", "{}"),
 ];
 
-/// Where a company says what Claude Code may do on this computer. That counts
-/// for an agent as well. It can read all of it, like each user of the computer, so
-/// a key in there is no secret.
-const COMPANY: &str = "/etc/claude-code";
-
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum HomeError {
     /// The user has to log in first.
@@ -220,7 +215,6 @@ pub(super) fn open(
             .collect(),
         empty: EMPTY.into(),
         fixed: fixed.map(|(name, file, _)| (name, file)).into(),
-        reads: vec![COMPANY.into()],
         lock: Some(copy.lock()),
         ..AgentHome::new(home)
     };

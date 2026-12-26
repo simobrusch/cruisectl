@@ -233,9 +233,13 @@ impl Runner {
     ) -> Result<(AgentHome, StepCopy), Refusal> {
         let (folders, _) = self.settle_left(program).await?;
         let work = *work;
+        let company = self.company_folder(program);
         let seen = self.seen.clone();
         let opening = spawn_blocking(move || {
-            let (home, copy) = home::open(&folders, &work, conversation)?;
+            let (mut home, copy) = home::open(&folders, &work, conversation)?;
+            // What a company has set counts for an agent as well. It can read all of it,
+            // like each user of the computer, so a key in there is no secret.
+            home.reads = vec![company];
             // One that can't be read could not be found in a result later, and the
             // program can't use it either.
             let Ok(values) = leak::in_use_of(&copy.login) else {

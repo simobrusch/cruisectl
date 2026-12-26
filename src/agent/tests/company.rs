@@ -23,16 +23,20 @@ impl Stage {
         self.runner.why_company_stops(program).await
     }
 
-    /// Whether these settings stop agents, and the file and the setting are named.
-    async fn is_stopped_by(&self, program: Program, file: &str, key: &str, value: Value) -> bool {
-        let settings = json!({"$schema": "x", key: value});
+    /// Whether this setting stops agents, and is named together with the file. A dot in its
+    /// name stands for a group.
+    async fn is_stopped_by(&self, program: Program, file: &str, name: &str, value: Value) -> bool {
+        let settings = name
+            .rsplit('.')
+            .fold(value, |value, key| json!({key: value}));
         let file = self.of_company(program, file, &settings.to_string());
         let Some(why) = self.why(program).await else {
             return false;
         };
-        let name = format!("{:?} in {} can allow more", clean(key), file.display());
+        let name = format!("and {:?} in {} can allow more", clean(name), file.display());
         assert!(why.contains(&name), "{why}");
         assert!(why.contains(program.name()), "{why}");
+        assert!(why.contains("ask whoever manages this computer"), "{why}");
         true
     }
 }
@@ -161,147 +165,167 @@ async fn a_placeholder_of_opencode_stops_it() {
 #[tokio::test]
 async fn what_can_allow_claude_more_stops_it() {
     let stage = Stage::new();
-    for (key, value) in [
+    for (name, value) in [
         ("hooks", json!({"SessionStart": []})),
-        ("permissions", json!({"allow": ["Bash(npm test)"]})),
-        ("permissions", json!({"deny": [], "allow": "Bash"})),
-        ("permissions", json!({"defaultMode": "acceptEdits"})),
-        ("permissions", json!({"additionalDirectories": ["/"]})),
-        (
-            "permissions",
-            json!({"disableBypassPermissionsMode": "enable"}),
-        ),
-        ("permissions", json!([])),
         ("env", json!({"ANTHROPIC_BASE_URL": "https://example.com"})),
         ("apiKeyHelper", json!("key")),
         ("policyHelper", json!({})),
         ("enabledPlugins", json!({})),
-        ("sandbox", json!({"enabled": true})),
-        ("sandbox", json!({"enabled": "yes"})),
-        (
-            "sandbox",
-            json!({"enabled": true, "autoAllowBashIfSandboxed": true}),
-        ),
-        ("sandbox", json!({"autoAllowBashIfSandboxed": true})),
-        ("sandbox", json!({"allowUnsandboxedCommands": true})),
-        ("sandbox", json!({"failIfUnavailable": 1})),
-        ("sandbox", json!({"bwrapPath": "/x"})),
-        ("sandbox", json!({"network": {"httpProxyPort": 1}})),
-        ("sandbox", json!({"network": {"strictAllowlist": false}})),
-        ("sandbox", json!({"filesystem": {"disabled": true}})),
-        (
-            "sandbox",
-            json!({"filesystem": {"allowManagedReadPathsOnly": false}}),
-        ),
-        ("sandbox", json!(true)),
         ("statusLine", json!({})),
         ("managedMcpServers", json!({})),
-        ("permissions", json!({"denyInsteadOfPrompting": false})),
         ("allowManagedHooksOnly", json!(false)),
         ("disableAllHooks", json!(false)),
         ("enableWorkflows", json!(true)),
         ("disableAutoMode", json!("enable")),
         ("crossSessionInbound", json!("accept")),
-        // It says that there are settings on a server, which nobody can look at here.
-        ("forceRemoteSettingsRefresh", json!(true)),
+        ("permissions", json!([])),
+        ("permissions.allow", json!(["Bash(npm test)"])),
+        ("permissions.allow", json!("Bash")),
+        ("permissions.additionalDirectories", json!(["/"])),
+        ("permissions.defaultMode", json!("acceptEdits")),
+        ("permissions.denyInsteadOfPrompting", json!(false)),
+        ("permissions.disableBypassPermissionsMode", json!("enable")),
+        ("permissions.new", json!(true)),
+        ("sandbox", json!(true)),
+        ("sandbox.enabled", json!(true)),
+        ("sandbox.enabled", json!("yes")),
+        ("sandbox.autoAllowBashIfSandboxed", json!(true)),
+        ("sandbox.allowUnsandboxedCommands", json!(true)),
+        ("sandbox.failIfUnavailable", json!(1)),
+        ("sandbox.bwrapPath", json!("/x")),
+        ("sandbox.filesystem.disabled", json!(true)),
+        ("sandbox.filesystem.allowManagedReadPathsOnly", json!(false)),
+        ("sandbox.network.httpProxyPort", json!(1)),
+        ("sandbox.network.strictAllowlist", json!(false)),
+        ("new\u{1b}[31m", json!(1)),
     ] {
         let text = value.to_string();
         for file in ["managed-settings.json", "managed-settings.d/10-a.json"] {
-            let is_stopped = stage.is_stopped_by(Program::Claude, file, key, value.clone());
-            assert!(is_stopped.await, "{key} {text}");
+            let is_stopped = stage.is_stopped_by(Program::Claude, file, name, value.clone());
+            assert!(is_stopped.await, "{name} {text}");
             let file = stage.runner.company_folder(Program::Claude).join(file);
             fs::remove_file(file).expect("remove");
         }
     }
+    let on = json!({"sandbox": {"enabled": true, "autoAllowBashIfSandboxed": true}});
+    stage.of_company(Program::Claude, "managed-settings.json", &on.to_string());
+    let why = stage.why(Program::Claude).await.expect("a reason");
+    assert!(why.contains("\"sandbox.enabled\" in"), "{why}");
+    // Not one of ours that is only written in another way.
+    let odd = r#"{"permissions.deny": [], "$schema": "x"}"#;
+    stage.of_company(Program::Claude, "managed-settings.json", odd);
+    let why = stage.why(Program::Claude).await.expect("a reason");
+    assert!(why.contains("\"permissions.deny\" in"), "{why}");
 }
 
+/// What a company could really have there.
 #[tokio::test]
-async fn what_only_forbids_claude_more_does_not_stop_it() {
+async fn a_company_can_forbid_claude_a_lot_at_once() {
     let stage = Stage::new();
-    let rules = json!({
-        "deny": ["WebFetch"],
-        "ask": ["Bash(git push *)"],
-        "allow": [],
-        "defaultMode": "default",
-        "disableBypassPermissionsMode": "disable",
+    let settings = json!({
+        "$schema": "https://json.schemastore.org/claude-code-settings.json",
+        "companyAnnouncements": ["Be kind."],
+        "forceLoginMethod": "claudeai",
+        "availableModels": ["opus", "sonnet"],
+        "permissions": {
+            "allow": [],
+            "ask": ["Bash(git push *)"],
+            "deny": ["WebFetch", "Read(./.env)", "Read(!sample.env)"],
+            "defaultMode": "default",
+            "disableBypassPermissionsMode": "disable",
+        },
         "disableAutoMode": "disable",
-        "blockReadsOutsideWorkingDirectories": true,
-        "blockWritesOutsideWorkingDirectories": true,
-        "denyInsteadOfPrompting": true,
-    });
-    let sandbox = json!({
-        "enabled": true,
-        "failIfUnavailable": true,
-        "autoAllowBashIfSandboxed": false,
-        "allowUnsandboxedCommands": false,
-        "excludedCommands": ["docker *"],
-        "filesystem": {
-            "allowRead": ["."],
-            "allowWrite": ["/tmp"],
-            "denyRead": ["~/"],
-            "denyWrite": ["/etc"],
-            "allowManagedReadPathsOnly": true,
-        },
-        "network": {
-            "allowedDomains": ["example.com"],
-            "deniedDomains": ["example.org"],
-            "allowManagedDomainsOnly": true,
-            "strictAllowlist": true,
+        "allowManagedHooksOnly": true,
+        "disableSideloadFlags": true,
+        "strictPluginOnlyCustomization": ["hooks", "mcp"],
+        "hooks": {},
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "autoAllowBashIfSandboxed": false,
+            "allowUnsandboxedCommands": false,
+            "filesystem": {"denyRead": ["~/"], "allowRead": ["."]},
+            "network": {"allowedDomains": ["example.com"], "strictAllowlist": true},
         },
     });
-    for (key, value) in [
-        ("permissions", rules),
-        ("permissions", json!({"defaultMode": "manual"})),
-        ("permissions", json!({"defaultMode": "plan"})),
-        ("permissions", json!({"defaultMode": "dontAsk"})),
-        ("sandbox", sandbox),
-        ("sandbox", json!({"enabled": false})),
-        (
-            "sandbox",
-            json!({"network": {"deniedDomains": ["example.org"]}}),
-        ),
-        ("claudeMd", json!("Be kind.")),
-        ("forceLoginMethod", json!("claudeai")),
-        ("forceLoginOrgUUID", json!("0")),
-        ("allowedProviders", json!(["anthropic"])),
-        ("requiredMinimumVersion", json!("2.1.150")),
-        ("requiredMaximumVersion", json!("9.0.0")),
-        ("availableModelsMatch", json!("exact")),
-        ("deniedModels", json!(["opus"])),
-        ("maxEffortLevel", json!("high")),
-        ("disabledMcpjsonServers", json!(["x"])),
-        ("strictPluginOnlyCustomization", json!(["hooks"])),
-        ("allowedHttpHookUrls", json!([])),
-        ("httpHookAllowedEnvVars", json!([])),
-        ("sshHostAllowlist", json!([])),
-        ("disableDeepLinkRegistration", json!("disable")),
-        ("crossSessionInbound", json!("hold")),
-        ("crossSessionInbound", json!("refuse")),
-        ("availableModels", json!(["opus"])),
-        ("allowedMcpServers", json!([])),
-        ("deniedMcpServers", json!([])),
-        ("strictKnownMarketplaces", json!([])),
-        ("blockedMarketplaces", json!([])),
-        ("disableAllHooks", json!(true)),
-        ("allowManagedHooksOnly", json!(true)),
-        ("allowManagedMcpServersOnly", json!(true)),
-        ("disableAutoMode", json!("disable")),
-    ] {
-        for file in ["managed-settings.json", "managed-settings.d/10-a.json"] {
-            let is_stopped = stage.is_stopped_by(Program::Claude, file, key, value.clone());
-            assert!(!is_stopped.await, "{key}");
-        }
+    for file in ["managed-settings.json", "managed-settings.d/10-a.json"] {
+        stage.of_company(Program::Claude, file, &settings.to_string());
+        assert_eq!(stage.why(Program::Claude).await, None);
     }
     stage.of_company(Program::Claude, "CLAUDE.md", "Be kind.");
     assert_eq!(stage.why(Program::Claude).await, None);
 }
 
 #[tokio::test]
+async fn what_only_forbids_claude_more_does_not_stop_it() {
+    let stage = Stage::new();
+    for (name, value) in [
+        ("$schema", json!("x")),
+        ("attribution", json!({"commit": ""})),
+        ("claudeMd", json!("Be kind.")),
+        ("companyAnnouncements", json!([])),
+        ("includeCoAuthoredBy", json!(false)),
+        ("allowedHttpHookUrls", json!([])),
+        ("allowedMcpServers", json!([])),
+        ("allowedProviders", json!(["anthropic"])),
+        ("autoUpdatesChannel", json!("stable")),
+        ("availableModels", json!(["opus"])),
+        ("availableModelsMatch", json!("exact")),
+        ("blockedMarketplaces", json!([])),
+        ("deniedMcpServers", json!([])),
+        ("deniedModels", json!(["opus"])),
+        ("disabledMcpjsonServers", json!(["x"])),
+        ("forceLoginMethod", json!("claudeai")),
+        ("forceLoginOrgUUID", json!("0")),
+        ("httpHookAllowedEnvVars", json!([])),
+        ("maxEffortLevel", json!("high")),
+        ("minimumVersion", json!("2.1.150")),
+        ("requiredMaximumVersion", json!("9.0.0")),
+        ("requiredMinimumVersion", json!("2.1.150")),
+        ("sshHostAllowlist", json!([])),
+        ("strictKnownMarketplaces", json!([])),
+        ("strictPluginOnlyCustomization", json!(["hooks"])),
+        ("disableAutoMode", json!("disable")),
+        ("disableDeepLinkRegistration", json!("disable")),
+        ("crossSessionInbound", json!("hold")),
+        ("crossSessionInbound", json!("refuse")),
+        ("env", json!({})),
+        ("hooks", json!({})),
+        ("permissions.additionalDirectories", json!([])),
+        ("permissions.allow", json!([])),
+        ("permissions.ask", json!(["Bash"])),
+        ("permissions.deny", json!(["WebFetch"])),
+        ("permissions.defaultMode", json!("default")),
+        ("permissions.defaultMode", json!("manual")),
+        ("permissions.defaultMode", json!("plan")),
+        ("permissions.defaultMode", json!("dontAsk")),
+        ("permissions.disableAutoMode", json!("disable")),
+        ("permissions.disableBypassPermissionsMode", json!("disable")),
+        ("sandbox.enabled", json!(false)),
+        ("sandbox.failIfUnavailable", json!(true)),
+        ("sandbox.excludedCommands", json!(["docker *"])),
+        ("sandbox.filesystem.allowRead", json!(["."])),
+        ("sandbox.filesystem.allowWrite", json!(["."])),
+        ("sandbox.filesystem.denyRead", json!(["~/"])),
+        ("sandbox.filesystem.denyWrite", json!(["/etc"])),
+        ("sandbox.network.allowedDomains", json!(["example.com"])),
+        ("sandbox.network.deniedDomains", json!(["example.org"])),
+    ] {
+        let file = "managed-settings.json";
+        let is_stopped = stage.is_stopped_by(Program::Claude, file, name, value);
+        assert!(!is_stopped.await, "{name}");
+    }
+}
+
+/// These are locks, so only one of the two values forbids something.
+#[tokio::test]
 async fn a_lock_of_claude_counts_only_if_it_is_closed() {
     let stage = Stage::new();
-    for key in [
-        "allowManagedPermissionRulesOnly",
+    let closed_by_true = [
+        "allowManagedHooksOnly",
+        "allowManagedMcpServersOnly",
         "disableAgentView",
+        "disableAllHooks",
         "disableArtifact",
         "disableBrowserExternalNavigation",
         "disableBundledSkills",
@@ -318,15 +342,15 @@ async fn a_lock_of_claude_counts_only_if_it_is_closed() {
         "enforceAnthropicSignIn",
         "enforceAvailableModels",
         "fastModePerSessionOptIn",
+        "forceRemoteSettingsRefresh",
         "isolatePeerMachines",
-    ] {
-        let file = "managed-settings.json";
-        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(true));
-        assert!(!is_stopped.await, "{key}");
-        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(false));
-        assert!(is_stopped.await, "{key}");
-    }
-    for key in [
+        "permissions.blockWritesOutsideWorkingDirectories",
+        "permissions.denyInsteadOfPrompting",
+        "sandbox.filesystem.allowManagedReadPathsOnly",
+        "sandbox.network.allowManagedDomainsOnly",
+        "sandbox.network.strictAllowlist",
+    ];
+    let closed_by_false = [
         "allowAllClaudeAiMcps",
         "allowClaudeInChromeWithManagedMcp",
         "channelsEnabled",
@@ -334,15 +358,101 @@ async fn a_lock_of_claude_counts_only_if_it_is_closed() {
         "enableArtifact",
         "enableWorkflows",
         "remoteControlAtStartup",
+        "sandbox.allowUnsandboxedCommands",
+        "sandbox.autoAllowBashIfSandboxed",
         "syncClaudeAiPlugins",
         "syncClaudeAiSkills",
         "useAutoModeDuringPlan",
+    ];
+    let locks = closed_by_true.map(|name| (name, true));
+    for (name, closed) in locks
+        .into_iter()
+        .chain(closed_by_false.map(|name| (name, false)))
+    {
+        for value in [true, false] {
+            let file = "managed-settings.json";
+            let is_stopped = stage.is_stopped_by(Program::Claude, file, name, json!(value));
+            assert_eq!(is_stopped.await, value != closed, "{name} {value}");
+        }
+    }
+}
+
+/// They allow nothing more, so the user hears another reason.
+#[tokio::test]
+async fn what_agents_can_not_work_with_stops_them_too() {
+    let stage = Stage::new();
+    for (file, text, what) in [
+        ("managed-mcp.json", r#"{"mcpServers": {}}"#, ""),
+        (
+            "managed-settings.json",
+            r#"{"allowManagedPermissionRulesOnly": true}"#,
+            r#""allowManagedPermissionRulesOnly" in "#,
+        ),
+        (
+            "managed-settings.json",
+            r#"{"permissions": {"blockReadsOutsideWorkingDirectories": true}}"#,
+            r#""permissions.blockReadsOutsideWorkingDirectories" in "#,
+        ),
     ] {
-        let file = "managed-settings.json";
-        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(true));
-        assert!(is_stopped.await, "{key}");
-        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(false));
-        assert!(!is_stopped.await, "{key}");
+        let path = stage.of_company(Program::Claude, file, text);
+        let why = stage.why(Program::Claude).await.expect("a reason");
+        let what = format!("can't work with {what}{}. So none starts.", path.display());
+        assert!(why.contains(&what), "{why}");
+        assert!(why.contains("ask whoever manages"), "{why}");
+        stage.of_company(Program::Claude, file, &text.replace("true", "false"));
+        let is_file = file == "managed-mcp.json";
+        assert_eq!(stage.why(Program::Claude).await.is_some(), is_file);
+        fs::remove_file(path).expect("remove");
+    }
+}
+
+/// Claude Code reads no others there.
+#[tokio::test]
+async fn files_that_claude_does_not_read_stop_nothing() {
+    let stage = Stage::new();
+    let hooks = r#"{"hooks": {"SessionStart": []}}"#;
+    for name in [
+        "README",
+        ".hidden.json",
+        "a.json.bak",
+        "B.JSON",
+        "c.jsonc",
+        "d.json~",
+    ] {
+        let file = format!("managed-settings.d/{name}");
+        stage.of_company(Program::Claude, &file, hooks);
+        assert_eq!(stage.why(Program::Claude).await, None, "{name}");
+    }
+    stage.of_company(Program::Claude, "managed-settings.d/10-a.json", hooks);
+    assert!(stage.why(Program::Claude).await.is_some());
+}
+
+/// For the agent, there is often nothing where it leads. The program then starts without a
+/// word, and without the rules of the company.
+#[tokio::test]
+async fn a_link_of_a_company_stops_an_agent() {
+    for (program, name) in [
+        (Program::Claude, "managed-settings.json"),
+        (Program::Claude, "managed-settings.d"),
+        (Program::Claude, "managed-settings.d/10-a.json"),
+        (Program::OpenCode, "opencode.json"),
+    ] {
+        let stage = Stage::new();
+        let link = stage.runner.company_folder(program).join(name);
+        fs::create_dir_all(link.parent().expect("a folder")).expect("create");
+        let target = stage.fake.root.join("elsewhere");
+        if name.ends_with(".d") {
+            fs::create_dir(&target).expect("create");
+        } else {
+            write(&target, "{}");
+        }
+        symlink(&target, &link).expect("link");
+        let why = stage.why(program).await.expect("a reason");
+        assert!(
+            why.contains(&format!("{} is a link", link.display())),
+            "{why}"
+        );
+        assert!(why.contains("ask whoever manages"), "{why}");
     }
 }
 
@@ -357,12 +467,11 @@ async fn what_nobody_knows_or_can_read_stops_an_agent() {
             let stage = Stage::new();
             let file = stage.of_company(program, file, text);
             let why = stage.why(program).await.expect("a reason");
-            let name = format!("can't read {}", file.display());
+            let name = format!("but {} can't be read", file.display());
             assert!(why.contains(&name), "{text:?}: {why}");
         }
     }
     for (program, file) in [
-        (Program::Claude, "managed-mcp.json"),
         (Program::Claude, "new.json"),
         (Program::OpenCode, "AGENTS.md"),
         (Program::OpenCode, "managed-settings.json"),
@@ -373,27 +482,20 @@ async fn what_nobody_knows_or_can_read_stops_an_agent() {
         let name = format!("and {} can allow more", file.display());
         assert!(why.contains(&name), "{why}");
     }
-    // The target of a link often isn't there for the agent.
     let stage = Stage::new();
     let file = stage.of_company(Program::OpenCode, "opencode.json", "{}");
-    let other = stage.fake.root.join("other.json");
-    fs::rename(&file, &other).expect("rename");
-    symlink(&other, &file).expect("link");
-    let why = stage.why(Program::OpenCode).await.expect("a reason");
-    assert!(why.contains("can't read"), "{why}");
-    fs::remove_file(&file).expect("remove");
     fs::write(&file, b"{\"\xff\": 1}").expect("write");
     let why = stage.why(Program::OpenCode).await.expect("a reason");
-    assert!(why.contains("can't read"), "{why}");
+    assert!(why.contains("can't be read"), "{why}");
     // Files in the place of folders.
     let mut stage = Stage::new();
     stage.of_company(Program::Claude, "managed-settings.d", "");
     let why = stage.why(Program::Claude).await.expect("a reason");
-    assert!(why.contains("can't read") && why.contains(".d."), "{why}");
+    assert!(why.contains("managed-settings.d can't be read"), "{why}");
     stage.runner.company = stage.fake.root.clone();
     write(&stage.fake.root.join("opencode"), "");
     let why = stage.why(Program::OpenCode).await.expect("a reason");
-    assert!(why.contains("can't read"), "{why}");
+    assert!(why.contains("can't be read"), "{why}");
 }
 
 /// Each step looks again, since the company can have changed it meanwhile.

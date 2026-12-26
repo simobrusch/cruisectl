@@ -185,7 +185,7 @@ async fn a_task_that_can_not_be_saved_leaves_no_login_behind() {
 #[tokio::test]
 async fn a_company_that_can_allow_more_stops_the_start() {
     let stage = Stage::new();
-    let hooks = r#"{"hooks": {}}"#;
+    let hooks = r#"{"hooks": {"SessionStart": []}}"#;
     let file = stage.of_company(Program::Claude, "managed-settings.json", hooks);
 
     let why = stage.open().await.err().expect("a refusal");

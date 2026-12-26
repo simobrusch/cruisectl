@@ -29,10 +29,21 @@ pub(super) struct Company {
     pub more_files: Option<&'static str>,
     /// Other files that can't allow or start anything.
     pub harmless_files: &'static [&'static str],
+    /// Files that keep our agents from working at all.
+    pub unfit_files: &'static [&'static str],
     /// The program puts something else in the place of what begins with these.
     pub placeholders: &'static [&'static str],
-    /// Whether this setting allows and starts nothing that ours don't.
-    pub is_harmless: fn(&str, &Value) -> bool,
+    /// Why this setting stops an agent, if it does.
+    pub stop: fn(&str, &Value) -> Option<Stop>,
+}
+
+/// A setting that stops an agent, with its whole name.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Stop {
+    /// It can allow or start more than ours do.
+    More(String),
+    /// Our agents don't work with it.
+    Unfit(String),
 }
 
 impl Runner {
@@ -73,17 +84,30 @@ fn look(company: &Company, program: Program, folder: &Path) -> Option<String> {
         if is_one_of(company.files) {
             look_into(company, program, &path)
         } else if company.more_files.is_some_and(|folder| name == folder) {
-            let Ok(names) = self::names(&path) else {
-                return Some(unread(program, &path));
-            };
-            let mut paths = names.into_iter().map(|name| path.join(name));
-            paths.find_map(|path| look_into(company, program, &path))
+            look_into_all(company, program, &path)
         } else if is_one_of(company.harmless_files) {
             None
+        } else if is_one_of(company.unfit_files) {
+            Some(unfit(program, None, &path))
         } else {
-            Some(more(program, &path, None))
+            Some(more(program, None, &path))
         }
     })
+}
+
+/// All files in this folder that the program reads.
+fn look_into_all(company: &Company, program: Program, folder: &Path) -> Option<String> {
+    // Our look would follow a link here, but the agent often can't.
+    let names = match names(folder) {
+        Ok(names) if !folder.is_symlink() => names,
+        _ => return Some(unread(program, folder)),
+    };
+    let is_read = |name: &OsString| {
+        let name = name.as_encoded_bytes();
+        name.ends_with(b".json") && !name.starts_with(b".")
+    };
+    let mut paths = names.into_iter().filter(is_read);
+    paths.find_map(|name| look_into(company, program, &folder.join(name)))
 }
 
 fn names(folder: &Path) -> io::Result<Vec<OsString>> {
@@ -101,32 +125,52 @@ fn look_into(company: &Company, program: Program, path: &Path) -> Option<String>
     };
     let mut placeholders = company.placeholders.iter();
     if let Some(found) = placeholders.find(|placeholder| text.contains(*placeholder)) {
-        return Some(more(program, path, Some(found)));
+        return Some(more(program, Some(found), path));
     }
     // Comments aren't understood here, so a file with them isn't read either.
     let Ok(Value::Object(settings)) = serde_json::from_str(&text) else {
         return Some(unread(program, path));
     };
     let mut settings = settings.iter();
-    let (key, _) = settings.find(|(key, value)| !(company.is_harmless)(key, value))?;
-    Some(more(program, path, Some(key)))
+    match settings.find_map(|(key, value)| (company.stop)(key, value))? {
+        Stop::More(name) => Some(more(program, Some(&name), path)),
+        Stop::Unfit(name) => Some(unfit(program, Some(&name), path)),
+    }
 }
 
-fn more(program: Program, path: &Path, what: Option<&str>) -> String {
-    let path = clean(&path.display().to_string());
-    let what = what.map_or_else(String::new, |what| format!("{:?} in ", clean(what)));
+/// All that helps, since the user often can't change these files.
+const ADVICE: &str = "Choose another AI program, or ask whoever manages this computer.";
+
+fn more(program: Program, setting: Option<&str>, path: &Path) -> String {
+    let (program, what) = (program.name(), what(setting, path));
     format!(
-        "Your company has settings for {} on this computer, and {what}{path} can allow more than \
-         cruisectl does. So no agent starts with it. Choose another AI program.",
-        program.name()
+        "Your company has settings for {program} on this computer, and {what} can allow more than \
+         cruisectl does. So no agent starts with it. {ADVICE}"
+    )
+}
+
+fn unfit(program: Program, setting: Option<&str>, path: &Path) -> String {
+    let (program, what) = (program.name(), what(setting, path));
+    format!(
+        "Your company has settings for {program} on this computer, and agents of cruisectl can't \
+         work with {what}. So none starts. {ADVICE}"
     )
 }
 
 fn unread(program: Program, path: &Path) -> String {
+    let why = if path.is_symlink() {
+        "is a link, which an agent often can't follow. So no agent starts with it."
+    } else {
+        "can't be read. Nobody knows what it allows, so no agent starts with it."
+    };
+    let (program, path) = (program.name(), what(None, path));
+    format!("Your company has settings for {program} on this computer, but {path} {why} {ADVICE}")
+}
+
+fn what(setting: Option<&str>, path: &Path) -> String {
     let path = clean(&path.display().to_string());
-    format!(
-        "Your company has settings for {} on this computer, but cruisectl can't read {path}. \
-         Nobody knows what they allow, so no agent starts with it. Choose another AI program.",
-        program.name()
+    setting.map_or_else(
+        || path.to_string(),
+        |name| format!("{:?} in {path}", clean(name)),
     )
 }

@@ -2,15 +2,16 @@
 
 use serde_json::{Value, json};
 
-use crate::agent::company::Company;
+use crate::agent::company::{Company, Stop};
 
 pub(in crate::agent) const COMPANY: Company = Company {
     folder: "opencode",
     files: &["opencode.json", "opencode.jsonc"],
     more_files: None,
     harmless_files: &[],
+    unfit_files: &[],
     placeholders: &["{env:", "{file:"],
-    is_harmless,
+    stop: |key, value| (!is_harmless(key, value)).then(|| Stop::More(key.into())),
 };
 /// What our rules forbid the agent, at least in part. A question about it would be more.
 pub(in crate::agent) const FORBIDDEN: [&str; 3] = ["execute", "read", "edit"];
