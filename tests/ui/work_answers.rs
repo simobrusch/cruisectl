@@ -6,7 +6,7 @@ use cruisectl::domain::work::{
     Change, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage, WorkRequest,
     WorkView,
 };
-use cruisectl::domain::{Snapshot, StoryKey};
+use cruisectl::domain::{Person, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::detail_support::*;
@@ -58,6 +58,56 @@ fn a_paused_work_goes_on_at_once() {
     let mut ui = opened(asking(Hold::Paused));
     let (_, request) = asked_once(&ui.keys("a"));
     assert_eq!(request, told(1, 9, UserWish::Go));
+}
+
+/// A step on GitHub failed, and the work acts for this login.
+fn asking_on_github(me: Option<&str>) -> Snapshot {
+    let hold = Hold::Needs(Need::StepFailed {
+        step: Step::Open,
+        why: "You are logged in to GitHub as somebody else now".into(),
+    });
+    let mut s = asking(hold);
+    works_in(&mut s)[0].me = me.map(Into::into);
+    s.github_me = Some(Person {
+        id: "U_lena".into(),
+        name: "le\u{1b}[31mna".into(),
+    });
+    s
+}
+
+#[test]
+fn a_work_goes_on_as_another_login_only_after_a_yes_to_that() {
+    for (me, before) in [
+        (Some("U_alex"), "So far, it has acted for another login"),
+        (None, "It isn't known for which login it has acted"),
+    ] {
+        let mut ui = opened(asking_on_github(me));
+        ui.size = (80, 24);
+        assert_eq!(asked_for(&ui.keys("a")), []);
+        assert!(ui.shows(before), "{}", ui.text());
+        assert!(ui.shows("Go on as le"), "{}", ui.text());
+        assert!(!ui.text().contains('\u{1b}'));
+        let (_, request) = asked_once(&ui.keys("y"));
+        assert_eq!(request, told(1, 9, UserWish::GoAs("U_lena".into())));
+    }
+}
+
+/// Nothing was said about a login, so the yes isn't one to another.
+#[test]
+fn where_the_login_is_the_same_or_unknown_the_work_just_goes_on() {
+    let same = asking_on_github(Some("U_lena"));
+    let mut unknown = asking_on_github(Some("U_alex"));
+    unknown.github_me = None;
+    let mut elsewhere = asking_on_github(Some("U_alex"));
+    works_in(&mut elsewhere)[0].hold = Some(asks_about_tests());
+    for s in [same, unknown, elsewhere] {
+        let mut ui = opened(s);
+        ui.keys("a");
+        assert!(ui.shows("Go on?"), "{}", ui.text());
+        assert!(!ui.shows("login it has"), "{}", ui.text());
+        let (_, request) = asked_once(&ui.keys("y"));
+        assert_eq!(request, told(1, 9, UserWish::Go));
+    }
 }
 
 /// The engine finds out that it is another question by now.

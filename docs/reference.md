@@ -152,7 +152,7 @@ If the tests fail, the agent gets their output and tries to repair the code. If 
 
 | Key | What it does there |
 |---|---|
-| `a` | Go on after a question, on the Agent tab. It shows the whole question first. After a pause it also works in `:queue` |
+| `a` | Go on after a question, on the Agent tab. It shows the whole question first. After a pause it also works in `:queue`. If you have logged in to GitHub as somebody else since the story was handed over, it asks whether the work goes on as that login |
 | `C` | Tell the agent what to do, on the Agent tab, when it asks something or has finished. `PgDn` and `PgUp` move a long question |
 | `x` | Drop the work. It first shows what is only on this computer. The agent stops for good, and its branch and its work folder stay |
 

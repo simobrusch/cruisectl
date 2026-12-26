@@ -13,6 +13,7 @@ const _: fn(WorkRequest, UserWish) = |request, wish| {
     match wish {
         UserWish::Pause
         | UserWish::Go
+        | UserWish::GoAs(_)
         | UserWish::TakeOver
         | UserWish::HandBack
         | UserWish::Accept { .. }
@@ -146,6 +147,7 @@ pub fn work_views() -> Vec<WorkView> {
     let first = WorkView {
         id: WorkId(Uuid::from_u128(1)),
         account: Some(account()),
+        me: Some("a1".into()),
         story: key(),
         repo: "shop/pay".into(),
         branch: "feat/pay-1".into(),
@@ -183,6 +185,7 @@ pub fn work_views() -> Vec<WorkView> {
     let rest = rest.map(|((phase, hold), number)| WorkView {
         id: WorkId(Uuid::from_u128(number)),
         account: None,
+        me: None,
         agent: None,
         phase,
         step: None,
@@ -216,6 +219,7 @@ pub fn work_requests() -> Vec<WorkRequest> {
     let wishes = [
         UserWish::Pause,
         UserWish::Go,
+        UserWish::GoAs("U_lena".into()),
         UserWish::TakeOver,
         UserWish::HandBack,
         UserWish::Accept {

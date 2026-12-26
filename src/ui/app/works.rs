@@ -5,8 +5,8 @@ use super::questions::{Answer, Question};
 use super::shown::Shown;
 use super::start_agent::unclear_work;
 use super::{App, Effect, Engine, Note};
-use crate::domain::Snapshot;
 use crate::domain::work::{HandOver, Hold, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView};
+use crate::domain::{Person, Snapshot};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::command::{Cmd, ScreenId};
 use crate::ui::forms::answer;
@@ -108,9 +108,8 @@ impl App {
                 return Some(self.ask_works(request));
             }
             Cmd::Approve => {
-                let end = [String::new(), "Go on?".into()];
-                let lines = answer::question(work).into_iter().chain(end).collect();
-                Question::new(lines, Answer::Tell(Box::new(tell(UserWish::Go))))
+                let (lines, wish) = ask_to_go_on(work, snapshot.github_me.as_ref());
+                Question::new(lines, Answer::Tell(Box::new(tell(wish))))
             }
             _ => {
                 let story = clean(&snapshot.story_of_work(work));
@@ -248,6 +247,26 @@ impl App {
             }
         }
     }
+}
+
+/// What the user reads before the work goes on, and what their yes means. A work acts for
+/// one login on GitHub, so it needs a yes to another one.
+fn ask_to_go_on(work: &WorkView, me: Option<&Person>) -> (Vec<String>, UserWish) {
+    let mut lines = answer::question(work);
+    lines.push(String::new());
+    let is_other = |me: &&Person| work.takes_other_login() && work.me.as_ref() != Some(&me.id);
+    let Some(me) = me.filter(is_other) else {
+        lines.push("Go on?".into());
+        return (lines, UserWish::Go);
+    };
+    let name = clean(&me.name);
+    let before = match work.me {
+        Some(_) => "So far, it has acted for another login on GitHub.",
+        None => "It isn't known for which login it has acted on GitHub.",
+    };
+    lines.push(format!("{before} From now on, it acts as {name}."));
+    lines.push(format!("Go on as {name}?"));
+    (lines, UserWish::GoAs(me.id.clone()))
 }
 
 /// What happens to all that there is of a work if it is dropped.

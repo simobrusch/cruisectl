@@ -15,6 +15,8 @@ pub struct WorkView {
     pub id: WorkId,
     /// Whose story it is. Another site can have a story with the same key.
     pub account: Option<JiraAccount>,
+    /// The ID of the login on GitHub that it acts for. `None` if that is lost.
+    pub me: Option<String>,
     pub story: StoryKey,
     /// Such as `shop/pay`.
     pub repo: String,
@@ -72,6 +74,11 @@ impl WorkView {
     pub fn can_go_on(&self) -> bool {
         let is_question = |hold: &Hold| !matches!(hold, Hold::TakenOver | Hold::Weakened(_));
         !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
+    }
+
+    /// Whether it asks about something that another login on GitHub can help with.
+    pub fn takes_other_login(&self) -> bool {
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(Hold::takes_other_login)
     }
 
     /// Whether it takes an order from the user. While an agent is at work, it doesn't.
@@ -155,6 +162,8 @@ pub struct HandOver {
 pub enum UserWish {
     Pause,
     Go,
+    /// The same, but on GitHub it acts for the login with this ID from now on.
+    GoAs(String),
     TakeOver,
     /// The engine looks which files the folder has now.
     HandBack,
@@ -172,7 +181,7 @@ impl UserWish {
     /// Whether it says what to do about something that the user has read.
     pub fn is_answer(&self) -> bool {
         match self {
-            Self::Go | Self::Accept { .. } | Self::Undo | Self::SendBack(_) => true,
+            Self::Go | Self::GoAs(_) | Self::Accept { .. } | Self::Undo | Self::SendBack(_) => true,
             Self::Pause | Self::TakeOver | Self::HandBack | Self::Drop => false,
         }
     }

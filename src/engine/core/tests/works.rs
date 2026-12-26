@@ -172,6 +172,10 @@ impl Office {
         works.find(|work| is_true(work)).expect("a work").clone()
     }
 
+    async fn until_held(&self) -> WorkView {
+        self.until_work("held", |work| work.hold.is_some()).await
+    }
+
     async fn until_phase(&self, phase: Phase) -> WorkView {
         let is_there = |work: &WorkView| work.phase == phase;
         self.until_work(&format!("{phase:?}"), is_there).await

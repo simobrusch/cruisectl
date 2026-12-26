@@ -24,6 +24,7 @@ pub(super) fn view(state: WorkState, queue: &[WorkId]) -> WorkView {
     WorkView {
         id: work.id,
         account: beside.account,
+        me: beside.me,
         story: work.story,
         repo: work.repo,
         branch: work.branch,

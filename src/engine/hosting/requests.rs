@@ -41,10 +41,14 @@ impl Engine {
             }
             WorkRequest::Tell { work, seen, what } => {
                 let is_new = what.is_answer() && host.since(work).is_some_and(|now| now != seen);
-                if is_new {
-                    Err(OTHER_QUESTION.into())
-                } else {
-                    host.pass_on(work, what).await.map(nothing_to_say)
+                let may_act = match &what {
+                    UserWish::GoAs(me) => self.lock().may_act(Some(me)),
+                    _ => Ok(()),
+                };
+                match may_act {
+                    _ if is_new => Err(OTHER_QUESTION.into()),
+                    Err(why) => Err(why.into()),
+                    Ok(()) => host.pass_on(work, seen, what).await.map(nothing_to_say),
                 }
             }
         };
@@ -120,10 +124,11 @@ impl Host {
         state.map(|state| state.saved.work.since)
     }
 
-    async fn pass_on(&self, work: WorkId, wish: UserWish) -> Result<(), String> {
+    async fn pass_on(&self, work: WorkId, seen: Timestamp, wish: UserWish) -> Result<(), String> {
         let wish = match wish {
             UserWish::Pause => Wish::Pause,
             UserWish::Go => Wish::Go,
+            UserWish::GoAs(me) => Wish::GoAs { me, seen },
             UserWish::TakeOver => Wish::TakeOver,
             UserWish::HandBack => return self.works.hand_back(work).await,
             UserWish::Accept { checks, reason } => {
