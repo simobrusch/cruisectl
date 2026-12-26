@@ -202,6 +202,33 @@ fn a_review_without_words_is_not_quoted() {
     }
 }
 
+/// Asking again doesn't help without quota, and nothing is unclear about it.
+#[test]
+fn a_review_that_copilot_could_not_do_is_told_as_such() {
+    let gap = |says: &str| Gap::AiReviewUnclear {
+        who: "copilot".into(),
+        says: says.into(),
+    };
+    for says in [
+        "Copilot was unable to review this pull request because you have no quota.",
+        "Copilot wasn't able to review any files in this pull request.",
+        "Copilot wasn\u{2019}t able to review any files in this pull request.",
+    ] {
+        assert_eq!(gap(says).short(), "AI couldn't review");
+        assert_eq!(
+            gap(says).to_string(),
+            format!(
+                "\"copilot\" couldn't review this. It says: \"{says}\". Without its \
+                 review, this doesn't become clean. You can still review and merge it yourself."
+            )
+        );
+        assert_eq!(gap(says).next_step(), NextStep::AskPerson);
+    }
+    // These words can be about anything.
+    let other = gap("Fine, but Copilot was unable to review one file.");
+    assert_eq!(other.short(), "AI review unclear");
+}
+
 #[test]
 fn a_card_has_the_answer_with_its_first_reason() {
     let failed = || Flaw::CheckFailed("lint".into());

@@ -244,10 +244,12 @@ impl Deed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartHash(pub Option<String>);
 
-/// Whether this is the login of Copilot, whose reviews can cost money.
+/// Whether this is the login of Copilot, whose reviews can cost money. An app can have a
+/// name that only begins like it.
 pub fn is_copilot(login: &str) -> bool {
     let login = login.trim().trim_start_matches('@').to_lowercase();
-    login == "copilot" || login.starts_with("copilot-pull-request-reviewer")
+    let name = login.strip_suffix("[bot]").unwrap_or(&login);
+    ["copilot", "copilot-pull-request-reviewer"].contains(&name)
 }
 
 /// How thoroughly Copilot reads.
@@ -280,6 +282,9 @@ pub enum Consent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Made {
     Done,
+    /// It is done, but somebody else can have changed the same text around that moment.
+    /// GitHub keeps the last one, so what they wrote would be gone.
+    DoneOver,
     Opened(PrId),
     /// The new comment or answer.
     Commented(RemarkId),

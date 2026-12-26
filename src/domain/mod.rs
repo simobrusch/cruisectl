@@ -12,6 +12,8 @@ mod ai_story;
 mod attention;
 mod checks;
 mod clean;
+mod closing;
+mod copilot_review;
 mod criteria;
 mod deed;
 mod details;
@@ -19,15 +21,19 @@ mod draft;
 mod edit;
 mod entries;
 mod likeness;
+mod live;
 mod merging;
 mod new_story;
 mod plain;
 mod post;
 mod pr;
+pub mod pr_text;
 pub mod proof;
 mod quote;
 mod ready;
 mod repo;
+pub mod review;
+pub mod review_column;
 mod rich;
 mod run;
 mod run_index;
@@ -61,8 +67,10 @@ pub use attention::{
 pub use checks::{Check, CheckState, Need, Required, Sha, newest};
 pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, OwnAnswer, RemarkId,
-    RemarkKind, ResolvedThread, cleanliness, settles,
+    RemarkKind, Repeat, ResolvedThread, cleanliness, settles,
 };
+pub use closing::closes_nothing;
+pub use copilot_review::{CopilotReview, UNREAD_PR, UNREAD_REVIEWERS, UNREAD_REVIEWS};
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
     Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
@@ -76,6 +84,7 @@ pub use edit::{
 };
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
+pub use live::{AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };

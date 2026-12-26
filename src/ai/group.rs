@@ -4,9 +4,10 @@
 //! The program leads a session of its own, so it has no terminal. A child that
 //! leaves its group is found as well, but only on Linux, and only if it kept
 //! our mark in its environment or its parents still run. If this process is
-//! killed, the guard does the same, but only knows the mark. It ends the group
-//! if one of it has the mark. Where nobody can see that, as on macOS, it trusts
-//! the number that the program has written into our private folder.
+//! killed, or has no time to wait, the guard does the same, but only knows the
+//! mark. It ends the group if one of it has the mark. Where nobody can see that,
+//! as on macOS, it trusts the number that the program has written into our
+//! private folder.
 
 use std::ffi::OsString;
 use std::io;
@@ -15,13 +16,17 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use process_wrap::tokio::{ChildWrapper, CommandWrap, ProcessSession};
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
-use tokio::process::{Child, Command};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
+};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
 use super::Limits;
 use super::folder::RunFolder;
 use crate::family::Family;
+use crate::pty::watch_exit;
 
 /// Children inherit this variable from the program.
 const VARIABLE: &str = "CRUISECTL_AI_RUN";
@@ -82,8 +87,11 @@ fn mark(folder: &Path) -> OsString {
 
 pub(super) struct Group {
     guard: Child,
-    pub child: Box<dyn ChildWrapper>,
+    /// Only `end` may wait for it, see `signal`.
+    child: Box<dyn ChildWrapper>,
     id: Pid,
+    exit: oneshot::Receiver<()>,
+    has_exited: bool,
     family: Family,
     is_over: bool,
 }
@@ -111,13 +119,39 @@ impl Group {
         let id = child.id().and_then(|id| i32::try_from(id).ok());
         let id = id.and_then(Pid::from_raw);
         let id = id.ok_or_else(|| io::Error::other("the program has no id"))?;
+        let (sender, exit) = oneshot::channel();
+        watch_exit(id, move || {
+            let _ = sender.send(());
+        })?;
         Ok(Self {
             guard,
             child,
             id,
+            exit,
+            has_exited: false,
             family: Family::new(id, mark(folder.path())),
             is_over: false,
         })
+    }
+
+    /// The input of the program, its output and its errors. Only once.
+    pub fn streams(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
+        let child = &mut self.child;
+        let input = child.stdin().take();
+        (input, child.stdout().take(), child.stderr().take())
+    }
+
+    /// Waits until the program has ended, but not its children. This says its
+    /// exit code, or `None` if a signal has ended it.
+    pub async fn exited(&mut self) -> io::Result<Option<i32>> {
+        if !self.has_exited {
+            // An error means the same: nobody watches it any more.
+            let _ = (&mut self.exit).await;
+            self.has_exited = true;
+        }
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let status = waitid(WaitId::Pid(self.id), options)?;
+        Ok(status.and_then(|status| status.exit_status()))
     }
 
     /// Ends everything at once.
@@ -132,10 +166,13 @@ impl Group {
         self.family.kill();
     }
 
-    /// It only fails if everything has ended already. As long as anything of
-    /// the group is there, its number can't belong to another one.
+    /// The number of the group stays taken until somebody waits for the program.
+    /// Later it can belong to others, so they never get a signal. Nothing is left
+    /// for one then: `end` only waits after it has killed the whole group.
     fn signal(&self, signal: Signal) {
-        let _ = kill_process_group(self.id, signal);
+        if self.child.id().is_some() {
+            let _ = kill_process_group(self.id, signal);
+        }
     }
 
     /// Gives the program the time to end by itself.
@@ -148,32 +185,37 @@ impl Group {
             // Later, its children may have lost their parents.
             self.family.look_aside().await;
             self.signal(signal);
-            if timeout(patience, self.child.wait()).await.is_ok() {
+            if timeout(patience, self.exited()).await.is_ok() {
                 return;
             }
         }
     }
 
-    /// Ends what is left, and waits until it is gone.
+    /// Ends what is left, and waits until it is gone, but not for long.
     pub async fn end(&mut self) {
+        // On a busy computer a search can take long. The time only counts from the
+        // first kill, or else it could be over before anything was killed.
+        self.kill().await;
         let ending = async {
             loop {
-                self.kill().await;
-                // A search that finds nothing is the last one.
-                if self.is_gone() {
-                    break;
-                }
                 let _ = self.child.wait().await;
                 for _ in 0..PAUSES {
-                    sleep(PAUSE).await;
                     if self.is_gone() {
                         break;
                     }
+                    sleep(PAUSE).await;
+                }
+                self.kill().await;
+                // Only a search that finds nobody is the last one.
+                if self.family.found_nobody() && self.is_gone() {
+                    break;
                 }
             }
         };
         if timeout(LAST_WAIT, ending).await.is_err() {
             tracing::warn!("a stopped AI program has not ended yet");
+            // Dropping this lets the guard search for the rest, as long as it takes.
+            return;
         }
         self.is_over = true;
         let _ = self.guard.kill().await;
@@ -184,8 +226,8 @@ impl Group {
     }
 }
 
-/// For a run that is given up in the middle. There is no time for a search
-/// here, but the guard does one.
+/// For a run that is given up in the middle, or takes too long to end. There is
+/// no time for a search here, but the guard does one.
 impl Drop for Group {
     fn drop(&mut self) {
         if !self.is_over {
@@ -219,8 +261,15 @@ mod tests {
     use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::thread;
+
+    use tempfile::TempDir;
 
     use super::*;
+    use crate::ai::tests::fake::wait_until;
+    use crate::family::fake::{
+        LINK, Link, Started, finish_searches, hold_searches, process, slow_runtime,
+    };
 
     /// Runs the guard with a `kill` that only writes down what it would do. A
     /// real one could end everything of this user if a safeguard is missing.
@@ -277,5 +326,154 @@ mod tests {
             assert!(!log.is_empty() && log.iter().all(is_single), "{log:?}");
         }
         assert!(right.contains(&group), "{right:?}");
+    }
+
+    /// Starts this script, which writes the ids of all that it starts into the
+    /// file `$0`.
+    async fn start(folder: &RunFolder, script: &str) -> (Group, Started) {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let ids = parent.path().join("ids");
+        let group = Group::start(folder, Path::new("/bin/sh"), |command| {
+            command.args(["-c", script]).arg(&ids);
+        });
+        let group = group.expect("should start");
+        let read = || fs::read_to_string(&ids).unwrap_or_default();
+        wait_until(|| read().ends_with('\n')).await;
+        let all = read().split_whitespace().map(process).collect();
+        (group, Started(all))
+    }
+
+    /// The folder of a run, and the one that it is in.
+    fn folder(parent: &TempDir) -> (RunFolder, impl Fn() -> bool) {
+        let runs = parent.path().join("runs");
+        let folder = RunFolder::create(&runs, Vec::new(), None).expect("a folder");
+        let is_empty = move || fs::read_dir(&runs).expect("read").next().is_none();
+        (folder, is_empty)
+    }
+
+    /// One in a session of its own, with the mark of this run. It stands for one
+    /// that was started while everything else was ended.
+    fn late(folder: &RunFolder, script: &str) -> Command {
+        let mut command = Command::new("setsid");
+        command.args(["sh", "-c", script]);
+        command.env(VARIABLE, folder.path());
+        command
+    }
+
+    /// One child stays, one leaves the group, and one also loses the mark, so only
+    /// its parent leads to it.
+    #[test]
+    fn a_program_ends_even_if_the_search_for_it_takes_long() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (folder, _) = folder(&parent);
+        let script = "sleep 1000 & one=$!; setsid sleep 1000 & two=$!; \
+                      env -u CRUISECTL_AI_RUN setsid sleep 1000 & \
+                      echo \"$$ $one $two $!\" >\"$0\"; wait";
+        slow_runtime().block_on(async {
+            let (mut group, all) = start(&folder, script).await;
+            assert_eq!(all.0.len(), 4);
+            let release = hold_searches();
+            thread::spawn(move || {
+                thread::sleep(LAST_WAIT + Duration::from_secs(1));
+                drop(release);
+            });
+
+            group.end().await;
+
+            assert!(all.is_gone());
+        });
+    }
+
+    #[test]
+    fn the_guard_ends_what_was_not_found_in_time() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (folder, is_empty) = folder(&parent);
+        slow_runtime().block_on(async {
+            let (mut group, mut all) = start(&folder, "echo $$ >\"$0\"; sleep 1000").await;
+            let meanwhile = async {
+                // The first search has begun already.
+                let release = hold_searches();
+                wait_until(|| all.is_gone()).await;
+                let late = late(&folder, "exec sleep 1000").spawn().expect("start");
+                all.0.push(process(&late.id().to_string()));
+                (release, late)
+            };
+            let ((), (_release, mut late)) = tokio::join!(group.end(), meanwhile);
+            assert!(!all.is_gone());
+
+            drop(group);
+            folder.close();
+
+            wait_until(|| all.is_gone() && is_empty()).await;
+            late.wait().expect("should end");
+        });
+    }
+
+    #[test]
+    fn what_is_started_during_a_search_is_ended_too() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (folder, _) = folder(&parent);
+        slow_runtime().block_on(async {
+            let (mut group, mut all) = start(&folder, "echo $$ >\"$0\"; sleep 1000").await;
+            let meanwhile = async {
+                let release = hold_searches();
+                wait_until(|| all.is_gone()).await;
+                let (mut link, input, output) = Link::new();
+                let mut first = late(&folder, &format!("exec 3<&0; {LINK}"));
+                let mut first = first.stdin(input).stdout(output).spawn().expect("start");
+                let one = process(&first.id().to_string());
+                // Until the second search waits as well.
+                sleep(3 * PAUSE * u32::try_from(PAUSES).expect("few")).await;
+                drop(release);
+                finish_searches();
+                // It is found, but starts another one and ends before it is killed.
+                all.0.push(link.go_on(&one));
+                first.wait().expect("should end");
+            };
+
+            tokio::join!(group.end(), meanwhile);
+            drop(group);
+
+            wait_until(|| all.is_gone()).await;
+        });
+    }
+
+    /// Without the mark and its parent, only the number of the group leads to it. It
+    /// writes its number itself, since it still has the mark until `env` has run.
+    const ORPHAN: &str = "env -u CRUISECTL_AI_RUN \
+        sh -c 'echo $$ >\"$0\"; exec sleep 1000' \"$0\" & exit 3";
+
+    #[tokio::test]
+    async fn the_group_is_ended_also_after_its_program() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (folder, _) = folder(&parent);
+        let (mut group, all) = start(&folder, ORPHAN).await;
+        let limits = Limits {
+            interrupt: LAST_WAIT,
+            ..Limits::default()
+        };
+        assert_eq!(group.exited().await.expect("its code"), Some(3));
+        group.ask_to_end(&limits).await;
+        assert!(!all.is_gone());
+
+        group.end().await;
+
+        assert!(all.is_gone());
+    }
+
+    /// Here it isn't, but nobody could tell. The sleeper stands for others.
+    #[tokio::test]
+    async fn a_group_whose_number_may_belong_to_others_gets_no_signal() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (folder, is_empty) = folder(&parent);
+        let (mut group, others) = start(&folder, ORPHAN).await;
+        group.child.wait().await.expect("should end");
+
+        group.kill().await;
+        drop(group);
+
+        // The guard does this last.
+        wait_until(is_empty).await;
+        assert!(!others.is_gone());
     }
 }

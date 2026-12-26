@@ -2,6 +2,7 @@
 
 use super::world::*;
 use super::*;
+use crate::engine::works::outside::NoJob;
 
 #[async_trait]
 impl StepRunner for World {
@@ -88,21 +89,26 @@ impl Truth {
 
 #[async_trait]
 impl Script for World {
-    fn program(&self, _: &Work, _: Step) -> String {
+    async fn look_again(&self, _: &SavedWork) -> Option<crate::store::ToldStory> {
+        None
+    }
+
+    fn program(&self, _: &SavedWork, _: Step, _: &Settings) -> String {
         assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()
     }
 
-    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<StepJob, Failure> {
+    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
         let left = self.truth().plan.failed_jobs;
         if record.step == Step::Build && left > 0 {
             self.truth().plan.failed_jobs = left - 1;
             return Err(Failure {
                 why: "the story could not be read".into(),
                 again: true,
-            });
+            }
+            .into());
         }
-        Ok(StepJob {
+        let job = StepJob {
             choice: ai::Choice {
                 program: ai::Program::Claude,
                 model: None,
@@ -124,10 +130,21 @@ impl Script for World {
                 turns: 1,
                 dollars: None,
             },
+        };
+        Ok(Assignment {
+            job,
+            story: None,
+            given: None,
         })
     }
 
-    async fn read(&self, saved: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {
+    async fn read(
+        &self,
+        saved: &SavedWork,
+        record: &StepRecord,
+        _: Option<&review::Given>,
+        _: &AgentEnd,
+    ) -> Reading {
         let misreads = self.truth().plan.misreads;
         assert_ne!(misreads, Some(saved.work.id), "a mistake");
         match record.step {
@@ -166,7 +183,11 @@ impl Script for World {
             },
             Step::Describe => LoopDeed::Describe {
                 pr: pr(),
-                part: format!("clean: {:?}", work.described),
+                part: [
+                    format!("clean: {:?}", work.described),
+                    accepted(saved.beside.weakened.as_deref()).unwrap_or_default(),
+                ]
+                .join("\n"),
                 was: PartHash(self.truth().pr(&pr()).part.clone()),
             },
             Step::Rerun { run, attempt } => LoopDeed::Rerun {
@@ -248,6 +269,9 @@ impl Truth {
                 gaps: Vec::new(),
             },
             findings: (work.reviewed.as_ref() == Some(&remote.sha)).then(Vec::new),
+            disputes: Vec::new(),
+            unjudged: Vec::new(),
+            wants_review: false,
             weakened: Vec::new(),
             errors: is_red.then_some(error).into_iter().collect(),
             since_push: SignedDuration::from_mins(15),

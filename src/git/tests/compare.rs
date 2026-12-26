@@ -184,3 +184,38 @@ async fn a_file_of_main_is_read_from_the_store() {
     let too_big = read("big.txt").await;
     assert!(matches!(too_big, Err(GitError::File { .. })), "{too_big:?}");
 }
+
+/// A shell or a tool runs it all the same.
+#[tokio::test]
+async fn a_file_of_main_in_an_old_character_set_is_read() {
+    let story = Story::new().await;
+    let file = |name: &str| story.world.path(&format!("repo/{name}"));
+    fs::write(file("old.js"), b"// f\xfcr\nrun('./qa/a.js')\n").expect("write");
+    fs::write(file("zero.js"), b"a\0b").expect("write");
+    let main = story.main_moves(&[("more.txt", "more\n")], &[]).await;
+    let store = story.world.folders.store();
+
+    let old = store.file_at(&main, "old.js").await;
+    let expected = "// f\u{fffd}r\nrun('./qa/a.js')\n";
+    assert_eq!(old, Ok(Some(expected.to_string())));
+    let zero = store.file_at(&main, "zero.js").await;
+    assert!(matches!(zero, Err(GitError::File { .. })), "{zero:?}");
+}
+
+#[tokio::test]
+async fn the_links_of_main_are_named_with_what_they_lead_to() {
+    let story = Story::with_files(&[("AGENTS.md", "the guide\n")]).await;
+    let store = story.world.folders.store();
+    let main = story.world.commit_of("remote", "main");
+    assert_eq!(store.links_at(&main).await, Ok(vec![]));
+    symlink("AGENTS.md", story.world.path("repo/CLAUDE.md")).expect("link");
+    fs::create_dir(story.world.path("repo/a b")).expect("folder");
+    symlink("../none\nhere", story.world.path("repo/a b/link")).expect("link");
+    let main = story.main_moves(&[("more.txt", "more\n")], &[]).await;
+
+    let links = store.links_at(&main).await;
+
+    let expected = [("CLAUDE.md", "AGENTS.md"), ("a b/link", "../none\nhere")];
+    let expected = expected.map(|(path, to)| (path.to_string(), to.to_string()));
+    assert_eq!(links, Ok(expected.to_vec()));
+}

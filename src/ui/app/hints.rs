@@ -184,6 +184,9 @@ impl App {
                     let at = available.iter().position(|cmd| *cmd == Cmd::LogTime);
                     available.insert(at.unwrap_or(available.len()), Cmd::Reload);
                 }
+                if self.story_to_comment().is_some() {
+                    available.push(Cmd::StartAgent);
+                }
                 self.key_hints(&available)
             }
             _ => Vec::new(),

@@ -147,10 +147,12 @@ async fn a_conflict_can_be_solved_as_it_was_before() {
 /// All files are back before the branch is.
 #[tokio::test]
 async fn an_undo_that_was_cut_off_goes_on() {
+    let (mut story, ours, _) = in_conflict().await;
+    let words = ["commit", "--quiet", "--allow-empty", "-m", "nothing"];
+    story.git(&words);
+    let start = story.world.save();
     for after in (0..600).step_by(7) {
-        let (mut story, ours, _) = in_conflict().await;
-        let words = ["commit", "--quiet", "--allow-empty", "-m", "nothing"];
-        story.git(&words);
+        story.rewind(&start).await;
 
         let done = run_until(after, Box::pin(story.undo())).await;
         story.world.start_again().await;

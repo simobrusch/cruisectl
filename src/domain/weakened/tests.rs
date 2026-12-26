@@ -21,6 +21,7 @@ mod java;
 mod languages;
 mod leaves;
 mod limits;
+mod links;
 mod lost_checks;
 mod markers;
 mod missed;
@@ -30,6 +31,7 @@ mod pairs;
 mod python;
 mod rare;
 mod reached;
+mod reasons;
 mod rest;
 mod rust;
 mod script;
@@ -80,7 +82,11 @@ pub fn used(files: &[FilePair], base: &[(&str, &str)], command: &str) -> UsedByC
             texts.insert(file.path_before(), text);
         }
     }
-    let mut wanted = WantedTexts::new(texts.keys().map(ToString::to_string).collect(), command);
+    let mut wanted = WantedTexts::new(
+        texts.keys().map(ToString::to_string).collect(),
+        &[],
+        command,
+    );
     for path in wanted.wanted() {
         wanted.read(&path, &Text::Whole(texts[path.as_str()].into()));
     }

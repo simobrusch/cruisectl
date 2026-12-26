@@ -9,5 +9,5 @@ mod input;
 mod kept;
 mod limits;
 mod shells;
-mod support;
+pub(in crate::engine) mod support;
 mod views;

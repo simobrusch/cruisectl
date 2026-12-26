@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// The account and the board in the settings. What was read from one must not
 /// be shown for another.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub struct JiraAccount {
     /// The host name.
     pub site: String,

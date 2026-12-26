@@ -1,5 +1,5 @@
 {
-  "protocol": 30,
+  "protocol": 32,
   "to_engine": [
     [
       {
@@ -1620,6 +1620,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "Pause",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -1631,6 +1632,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "Go",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -1642,6 +1644,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "TakeOver",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -1653,6 +1656,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "HandBack",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -1664,6 +1668,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": {
                 "Accept": {
                   "checks": [
@@ -1682,6 +1687,45 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
+              "what": {
+                "Decide": {
+                  "leave": "Nobody pays in yen",
+                  "point": {
+                    "Finding": "f1"
+                  }
+                }
+              },
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
+              "what": {
+                "Decide": {
+                  "leave": null,
+                  "point": {
+                    "Remark": "r1"
+                  }
+                }
+              },
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "Undo",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -1693,6 +1737,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": {
                 "SendBack": "Also for Visa"
               },
@@ -1706,6 +1751,7 @@
           "id": 1,
           "request": {
             "Tell": {
+              "seen": "1970-01-01T00:00:01Z",
               "what": "Drop",
               "work": "00000000-0000-0000-0000-000000000001"
             }
@@ -2298,6 +2344,50 @@
             "Shown": {
               "id": "00000000-0000-0000-0000-000000000001"
             }
+          }
+        }
+      }
+    ],
+    [
+      {
+        "Agent": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Look": "PAY-1"
+          },
+          "size": {
+            "columns": 80,
+            "rows": 24
+          }
+        }
+      },
+      {
+        "Agent": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "agent": "claude",
+              "branch": "feat/PAY-1-pay-by-card",
+              "instructions": "Build it.",
+              "model": "opus",
+              "repo": "shop/pay",
+              "story": "PAY-1",
+              "task": "# Rules"
+            }
+          },
+          "size": {
+            "columns": 80,
+            "rows": 24
           }
         }
       }
@@ -7205,6 +7295,69 @@
             "branch": "feat/pay-1",
             "hold": {
               "Needs": {
+                "Disputed": [
+                  {
+                    "Wish": {
+                      "id": 1,
+                      "text": "Also for Visa"
+                    }
+                  },
+                  {
+                    "Undo": {
+                      "check": "w1",
+                      "id": 2
+                    }
+                  },
+                  {
+                    "Check": {
+                      "job": null,
+                      "name": "build",
+                      "run": 5
+                    }
+                  },
+                  {
+                    "Remark": "IC_1"
+                  },
+                  {
+                    "Finding": "f1"
+                  },
+                  {
+                    "Conflict": [
+                      "a.rs"
+                    ]
+                  },
+                  {
+                    "Weakened": "w2"
+                  }
+                ]
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000001b",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
                 "NotFinished": {
                   "left": {
                     "change": "Yes",
@@ -7291,7 +7444,7 @@
                 }
               }
             },
-            "id": "00000000-0000-0000-0000-00000000001b",
+            "id": "00000000-0000-0000-0000-00000000001c",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7318,7 +7471,7 @@
             "hold": {
               "Needs": "ForeignCommit"
             },
-            "id": "00000000-0000-0000-0000-00000000001c",
+            "id": "00000000-0000-0000-0000-00000000001d",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7350,7 +7503,7 @@
                 }
               }
             },
-            "id": "00000000-0000-0000-0000-00000000001d",
+            "id": "00000000-0000-0000-0000-00000000001e",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7377,7 +7530,7 @@
             "hold": {
               "Needs": "ConflictUnclear"
             },
-            "id": "00000000-0000-0000-0000-00000000001e",
+            "id": "00000000-0000-0000-0000-00000000001f",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7406,7 +7559,7 @@
                 "CheckNeedsYou": "deploy"
               }
             },
-            "id": "00000000-0000-0000-0000-00000000001f",
+            "id": "00000000-0000-0000-0000-000000000020",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7439,7 +7592,7 @@
                 ]
               }
             },
-            "id": "00000000-0000-0000-0000-000000000020",
+            "id": "00000000-0000-0000-0000-000000000021",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7502,7 +7655,7 @@
                 ]
               }
             },
-            "id": "00000000-0000-0000-0000-000000000021",
+            "id": "00000000-0000-0000-0000-000000000022",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7531,7 +7684,7 @@
                 "WaitedTooLong": "AiReview"
               }
             },
-            "id": "00000000-0000-0000-0000-000000000022",
+            "id": "00000000-0000-0000-0000-000000000023",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -7562,7 +7715,36 @@
                 ]
               }
             },
-            "id": "00000000-0000-0000-0000-000000000023",
+            "id": "00000000-0000-0000-0000-000000000024",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "ReviewerLogin": "opencode auth login"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000025",
             "last_run": null,
             "phase": "Checking",
             "place": null,
@@ -10007,6 +10189,124 @@
         "Sprint": {
           "answer": {
             "Failed": "No."
+          },
+          "ask": 1
+        }
+      }
+    ],
+    [
+      {
+        "Agent": {
+          "answer": {
+            "Offer": {
+              "instructions": "Build it.",
+              "repos": [
+                {
+                  "agents": [
+                    {
+                      "id": "claude",
+                      "model": "opus",
+                      "name": "Claude Code",
+                      "why_not": null
+                    }
+                  ],
+                  "branch": {
+                    "Ok": "feat/PAY-1-pay-by-card"
+                  },
+                  "name": "shop/pay"
+                },
+                {
+                  "agents": [
+                    {
+                      "id": "copilot",
+                      "model": null,
+                      "name": "Claude Code",
+                      "why_not": "Not yet."
+                    }
+                  ],
+                  "branch": {
+                    "Err": "That can't be a branch."
+                  },
+                  "name": "shop/pay"
+                }
+              ],
+              "story": "PAY-1",
+              "task": "# Rules",
+              "title": "Pay by card"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Changed": {
+              "instructions": "Build it.",
+              "repos": [
+                {
+                  "agents": [
+                    {
+                      "id": "claude",
+                      "model": "opus",
+                      "name": "Claude Code",
+                      "why_not": null
+                    }
+                  ],
+                  "branch": {
+                    "Ok": "feat/PAY-1-pay-by-card"
+                  },
+                  "name": "shop/pay"
+                },
+                {
+                  "agents": [
+                    {
+                      "id": "copilot",
+                      "model": null,
+                      "name": "Claude Code",
+                      "why_not": "Not yet."
+                    }
+                  ],
+                  "branch": {
+                    "Err": "That can't be a branch."
+                  },
+                  "name": "shop/pay"
+                }
+              ],
+              "story": "PAY-1",
+              "task": "# Rules",
+              "title": "Pay by card"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Started": "00000000-0000-0000-0000-000000000000"
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "NeedsLogin": {
+              "command": "claude auth login",
+              "notes": [
+                "The branch was there already."
+              ],
+              "why": "There is no login."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Failed": "Not now."
           },
           "ask": 1
         }

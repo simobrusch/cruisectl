@@ -4,7 +4,8 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::drive::{Mail, Outcome};
+use super::drive::{Mail, Outcome, Said};
+use crate::domain::weakened::Agreed;
 use crate::domain::work::{Event, Found, Hold, Spent, WeakId, Wish, Work};
 use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult};
 
@@ -22,6 +23,23 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     }
     if outcome.run.is_some() {
         beside.last_run.clone_from(&outcome.run);
+    }
+    if outcome.story.is_some() {
+        beside.told.clone_from(&outcome.story);
+    }
+    if outcome.weakened.is_some() {
+        beside.weakened.clone_from(&outcome.weakened);
+    }
+    beside
+}
+
+/// With the login that the user goes on as, if they were asked about that.
+pub(super) fn with_login(beside: Beside, before: &Work, event: Option<&Event>) -> Beside {
+    let mut beside = beside;
+    if let Some(Event::User(Wish::GoAs { me, seen })) = event
+        && before.may_change_login(*seen)
+    {
+        beside.act_for(me);
     }
     beside
 }
@@ -49,19 +67,25 @@ pub(super) fn lines(
     ended.into_iter().chain(began).collect()
 }
 
-/// The checks that the user accepts with this, each with the reason. Those that the
-/// work didn't ask about aren't accepted.
-pub(super) fn accepted(before: &Work, mail: &Mail, at: Timestamp) -> Vec<(NoteKind, Note)> {
-    let (Some(Hold::Weakened(weak)), Event::User(Wish::Accept(ids)), Some(reason)) =
-        (&before.hold, &mail.event, &mail.reason)
+/// The checks that the user accepts with this, and why. Those that the work didn't ask
+/// about aren't accepted.
+pub(super) fn agreed(before: &Work, mail: &Mail, at: Timestamp) -> Option<(Vec<WeakId>, Agreed)> {
+    let (Some(Hold::Weakened(weak)), Event::User(Wish::Accept(ids)), Said::Reason(reason)) =
+        (&before.hold, &mail.event, &mail.said)
     else {
-        return Vec::new();
+        return None;
     };
     let ids = weak.iter().filter(|id| ids.contains(id));
-    let notes = ids.map(|WeakId(id)| Note {
+    let reason = reason.clone();
+    Some((ids.cloned().collect(), Agreed { reason, at }))
+}
+
+/// They stay when the change is long gone from the files, so that nobody is asked twice.
+pub(super) fn accepted(checks: &[WeakId], agreed: &Agreed) -> Vec<(NoteKind, Note)> {
+    let notes = checks.iter().map(|WeakId(id)| Note {
         id: id.clone(),
         version: ACCEPTED,
-        json: json!({ "reason": reason, "at": at }),
+        json: json!({ "reason": agreed.reason, "at": agreed.at }),
     });
     notes.map(|note| (NoteKind::Accepted, note)).collect()
 }

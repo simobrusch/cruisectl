@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::{MissedTickBehavior, interval};
 
-use super::drive::Mail;
+use super::drive::{Mail, Said};
 use super::shelf::Hub;
 use crate::domain::work::{Event, Work, WorkId, may_start};
 
@@ -37,13 +37,16 @@ pub(super) async fn wake(hub: Arc<Hub>) {
 /// Starts all that may start now. One that couldn't be saved gets another try
 /// when anything is new.
 async fn give_agents(hub: &Hub) {
-    let works = hub.works_in_use();
+    let saved = hub.works_in_use();
+    let works: Vec<Work> = saved.iter().map(|saved| saved.work.clone()).collect();
     let script = &hub.outside.script;
-    let limits = hub.settings().limits;
+    let settings = hub.settings();
     // A mistake in there would stop this for all works, and nobody would notice.
-    let program =
-        |work: &Work, step| catch_unwind(AssertUnwindSafe(|| script.program(work, step))).ok();
-    for id in may_start(&works, &hub.queue(), &limits, program) {
+    let program = |work: &Work, step| {
+        let saved = saved.iter().find(|saved| saved.work.id == work.id)?;
+        catch_unwind(AssertUnwindSafe(|| script.program(saved, step, &settings))).ok()
+    };
+    for id in may_start(&works, &hub.queue(), &settings.limits, program) {
         // The next look counts only the agents that are saved, so each has to be
         // there before it.
         let (done, saved) = oneshot::channel();
@@ -58,7 +61,7 @@ fn send(hub: &Hub, id: WorkId, event: Event, done: Option<oneshot::Sender<Result
         let _ = mail.send(Mail {
             event,
             done,
-            reason: None,
+            said: Said::Nothing,
         });
     }
 }

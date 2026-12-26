@@ -347,7 +347,7 @@ impl<'a> Round<'a> {
             let right = repo.about.right();
             let listed = Listed::new(&id.repo, right, node, missing.as_ref(), path);
             self.listed.push(listed);
-        } else if is_not_found(missing.as_ref(), path) {
+        } else if prs::is_not_found(missing.as_ref(), path) {
             self.gone.push(GitHubItem::Pr(id.clone()));
         } else {
             self.problems.push(format!("{id}: Couldn't be read."));
@@ -474,14 +474,6 @@ impl<'a> Round<'a> {
             problems: self.problems,
         }
     }
-}
-
-fn is_not_found(missing: Option<&Missing>, path: &str) -> bool {
-    let Some(Missing::Denied(denied)) = missing else {
-        return false;
-    };
-    let is_it = |x: &super::found::Denied| x.path == path && x.why == Failed::NotFound;
-    denied.iter().any(is_it)
 }
 
 #[cfg(test)]
