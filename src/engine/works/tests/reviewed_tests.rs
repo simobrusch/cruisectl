@@ -114,23 +114,30 @@ async fn a_public_repo_gets_no_reason_for_a_rejection() {
 /// What the first agent says is no reason to hide the places of the second one.
 #[tokio::test(start_paused = true)]
 async fn in_public_the_places_stay_without_the_words_of_the_writer() {
-    let quote = json!({ "title": "", "summary": "It logs Hunt~~er~~22", "sections": [] });
-    let turns = [Turn::plans(), says_about(&quote), small("It forgets yen")];
-    let plan = Plan {
-        is_public: true,
-        ..with_message("Change by an agent")
-    };
-    let team = Team::with_pr(turns);
-    team.hidden.add(vec![Secret::new("Hunter22")]);
-    let stage = Stage::with_team(plan, settings(), Some(team));
-    stage.start().await;
-    let id = stage.works.add(new_work(1)).await.expect("add");
+    for (title, summary) in [
+        ("Pay by card", "It logs Hunt~~er~~22"),
+        // Only together with our own words before it, this is the title.
+        ("Check cards", "Cards are taken"),
+    ] {
+        let said = json!({ "title": "", "summary": summary, "sections": [] });
+        let turns = [Turn::plans(), says_about(&said), small("It forgets yen")];
+        let plan = Plan {
+            is_public: true,
+            ..with_message("Change by an agent")
+        };
+        let team = Team::with_pr(turns);
+        team.hidden.add(vec![Secret::new("Hunter22")]);
+        team.change_story(|story| story.title = title.into());
+        let stage = Stage::with_team(plan, settings(), Some(team));
+        stage.start().await;
+        let id = stage.works.add(new_work(1)).await.expect("add");
 
-    let part = part_of(&stage, id).await;
+        let part = part_of(&stage, id).await;
 
-    assert!(!part.contains("Hunt"), "{part}");
-    assert!(part.contains("cruisectl left its words out"), "{part}");
-    assert!(part.contains("* `src/pay.rs`, line 2. Open.\n"), "{part}");
+        assert!(!part.contains("Hunt") && !part.contains("taken"), "{part}");
+        assert!(part.contains("cruisectl left its words out"), "{part}");
+        assert!(part.contains("* `src/pay.rs`, line 2. Open.\n"), "{part}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

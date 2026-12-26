@@ -273,6 +273,14 @@ fn many_words_of_the_story_in_a_row_are_seen() {
     }
 }
 
+/// They are in any number and in the name of any commit.
+#[test]
+fn single_letters_and_digits_in_a_row_are_no_words() {
+    let line = "The levels are 1 2 3 4 5 6 and a b c d e f";
+    let text = "Commit 123456 and abcdef0";
+    assert_eq!(beside(&[line], |private| private.count_in(text)), 0);
+}
+
 /// One place in the code can be in the story and in the words of the agent.
 #[test]
 fn a_path_or_an_address_is_no_row_of_words() {
