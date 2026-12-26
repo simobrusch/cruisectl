@@ -76,6 +76,10 @@ fn near_misses_of_go() {
             (Runs, &after("if old {\nt.Skip()\nreturn\n}")),
             (
                 Runs,
+                &after(&format!("b := func() {{ {}{} }}", many("{ "), many("}"))),
+            ),
+            (
+                Runs,
                 &after("b := func() bool { if old { return true }; return false }"),
             ),
         ],
@@ -178,6 +182,10 @@ fn near_misses_of_python() {
             ),
             (
                 Runs,
+                "if not typing.TYPE_CHECKING:\n  def test_a():\n    assert b()",
+            ),
+            (
+                Runs,
                 "if not TYPE_CHECKING:\n  def test_a():\n    assert b()",
             ),
             (
@@ -249,6 +257,13 @@ fn near_misses_of_the_calls_of_javascript() {
             (Nothing, "for (const c of []) { it('a', () => { b(); }); }"),
             (Nothing, "for (; false;) { it('a', () => { b(); }); }"),
             (Nothing, "it(a, );"),
+            (Unsure, "(() => { it('a', () => { b(); }); })();"),
+            (Unsure, "it(('a', () => { b(); }));"),
+            (
+                Unsure,
+                &format!("{}it('a', () => {{ b(); }});", many("true && ")),
+            ),
+            (Runs, "true && it('a', () => { b(); });"),
         ],
     );
     check(

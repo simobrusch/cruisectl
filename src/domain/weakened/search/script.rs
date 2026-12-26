@@ -166,7 +166,6 @@ impl<'a> Script<'a> {
                 && matches!(scan.code(i + 1), "," | ")");
             let is_option = scan.is_text(i)
                 && scan.code(open) == "{"
-                && scan.before(i) == ":"
                 && matches!(without_quotes(scan.text(i - 2)), "name" | "title")
                 && scan.before(open) == "(";
             // `test(function pays() { ... })`
@@ -615,9 +614,6 @@ impl<'a> Script<'a> {
             let (from, to) = scan.inside(open);
             // Only the first two are needed, and there can be many.
             let end = on_level(scan, (from, to)).find(|&i| scan.code(i) == ",")?;
-            if end + 1 >= to {
-                return None;
-            }
             let callee = Callee::of(scan, open)?;
             let is_plain = from + 1 == end && scan.is_text(from);
             let has_table = callee
