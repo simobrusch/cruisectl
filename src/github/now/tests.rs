@@ -256,6 +256,24 @@ async fn slow_rules_do_not_use_up_the_minute_after_a_push() {
     assert_eq!(clean, Cleanliness::Unknown(vec![Gap::NotReadYet]));
 }
 
+/// It can have many pages, and its checks are as old as the first question.
+#[tokio::test(start_paused = true)]
+async fn a_slow_pull_request_does_not_use_up_the_minute_after_a_push() {
+    let time = Timestamp::now();
+    let mut pr = fine();
+    pr["updatedAt"] = json!((time - SignedDuration::from_secs(58)).to_string());
+    let world = world(pr).await;
+    world.fake.edit(|github| github.time = Some(time));
+    let later = date(time + SignedDuration::from_secs(9));
+    let answer = Reply::graph(&world.answer_in_full(7), &[]).header("Date", &later);
+    world.answers_in_full(answer);
+    pass(A_MINUTE);
+
+    let clean = read(&world).await.clean;
+
+    assert_eq!(clean, Cleanliness::Unknown(vec![Gap::NotReadYet]));
+}
+
 /// Ours can be fast, and then the minute would be over at once.
 #[tokio::test(start_paused = true)]
 async fn the_minute_after_a_push_goes_by_the_clock_of_github() {

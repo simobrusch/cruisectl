@@ -343,6 +343,11 @@ impl World {
         self.edit(|shop| shop.whole = Some(reply));
     }
 
+    /// What GitHub says about this one of `shop/pay` in full.
+    pub fn answer_in_full(&self, number: u32) -> Value {
+        self.edit(|shop| shop.answer_in_full(number))
+    }
+
     pub fn takes_for_a_page(&self, takes: Duration) {
         self.edit(|shop| shop.takes = takes);
     }
