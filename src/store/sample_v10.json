@@ -10453,6 +10453,77 @@
         }
       },
       "step": "00000000-0000-0000-0000-00000000001c"
+    },
+    {
+      "part": {
+        "Began": {
+          "attempt": 2,
+          "before": {
+            "conversation": {
+              "id": "00000000-0000-0000-0000-00000000004d",
+              "is_started": true
+            },
+            "head": "a1b2c3",
+            "told": [
+              {
+                "Wish": {
+                  "id": 1,
+                  "text": "Also for Visa"
+                }
+              },
+              {
+                "Undo": {
+                  "check": "w1",
+                  "id": 2
+                }
+              },
+              {
+                "Check": {
+                  "job": null,
+                  "name": "build",
+                  "run": 5
+                }
+              },
+              {
+                "Remark": "IC_1"
+              },
+              {
+                "Finding": "f1"
+              },
+              {
+                "Conflict": [
+                  "a.rs"
+                ]
+              },
+              {
+                "Weakened": "w2"
+              }
+            ],
+            "tree": "t1"
+          },
+          "began": "1970-01-01T00:00:03Z",
+          "id": "00000000-0000-0000-0000-00000000001d",
+          "is_counted": true,
+          "is_gone": true,
+          "why": "no",
+          "is_left": true,
+          "is_stopped": true,
+          "step": "Review"
+        }
+      },
+      "step": "00000000-0000-0000-0000-00000000001d"
+    },
+    {
+      "part": {
+        "Ended": {
+          "at": "1970-01-01T00:00:08Z",
+          "result": {
+            "Said": "Unreachable"
+          },
+          "spent": null
+        }
+      },
+      "step": "00000000-0000-0000-0000-00000000001d"
     }
   ]
 }

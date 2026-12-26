@@ -524,18 +524,19 @@ fn reviews(stage: &Stage, id: WorkId) -> usize {
     its.count()
 }
 
-/// Jira gets as long for the story.
-#[tokio::test(start_paused = true)]
-async fn a_review_waits_some_minutes_for_github() {
-    let away = |minutes| PortError::Busy {
+fn away(minutes: i64) -> PortError {
+    PortError::Busy {
         until: fixtures::at(1_000_000) + SignedDuration::from_mins(minutes),
-    };
-    for (errors, is_short) in [
-        (vec![PortError::Offline; 6], true),
-        (vec![PortError::NoAnswer("It is down.".into())], true),
-        (vec![away(30); 3], false),
-        // Nobody waits for days.
-        (vec![away(60 * 24 * 7); 3], true),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_review_goes_on_once_github_answers_again() {
+    for errors in [
+        vec![PortError::Offline],
+        vec![PortError::NoAnswer("It is down.".into()); 3],
+        vec![away(20); 4],
+        vec![PortError::NotSent("The line is full.".into()); 4],
     ] {
         let plan = Plan {
             bad_texts: errors.clone(),
@@ -543,12 +544,96 @@ async fn a_review_waits_some_minutes_for_github() {
         };
         let (stage, id) = office_in(plan, [finds_nothing()]).await;
         stage.until_phase(id, Phase::Clean).await;
-        assert_eq!(reviews(&stage, id), 1, "{errors:?} costs a try");
-        assert!(stage.world.truth().plan.bad_texts.is_empty());
-        let took = stage.work(id).since.duration_since(fixtures::at(1_000_000));
-        assert_eq!(took < SignedDuration::from_mins(20), is_short, "{took:?}");
-        assert!(took < SignedDuration::from_mins(40), "{took:?}");
+        assert_eq!(reviews(&stage, id), errors.len() + 1, "{errors:?}");
+        let attempts = last_review(&stage, id).attempt;
+        assert_eq!(attempts, 1, "{errors:?} cost a try");
     }
+}
+
+/// GitHub names a later time at each look.
+#[tokio::test(start_paused = true)]
+async fn a_review_that_waits_for_github_keeps_no_place() {
+    let bad_texts = (1..=6).rev().map(|time| away(60 * time)).collect();
+    let mut settings = settings();
+    settings.limits.agents = 1;
+    let turns = [Turn::plans(), Turn::builds("+form"), Turn::plans()];
+    let plan = Plan {
+        bad_texts,
+        ..plan()
+    };
+    let stage = Stage::with_team(plan, settings, Some(Team::with_pr(turns)));
+    stage.start().await;
+    let id = stage.works.add(new_work(1)).await.expect("add");
+    stage.until_step(id, Step::Review).await;
+    let began = stage.world.time();
+
+    let other = stage.works.add(new_work(2)).await.expect("add");
+    stage.until_step(other, Step::Plan).await;
+
+    let waited = stage.world.time().duration_since(began);
+    assert!(waited < SignedDuration::from_mins(2), "{waited:?}");
+    assert_eq!(stage.work(id).hold, None);
+}
+
+/// All looks together have one limit, also over a restart.
+#[tokio::test(start_paused = true)]
+async fn a_github_that_stays_away_is_a_question_after_an_hour() {
+    let plan = Plan {
+        bad_texts: vec![PortError::Offline; 100],
+        ..plan()
+    };
+    let (mut stage, id) = office_in(plan, []).await;
+    stage.until_step(id, Step::Review).await;
+    let began = stage.world.time();
+    sleep(Duration::from_secs(40 * 60)).await;
+    assert_eq!(stage.work(id).hold, None);
+    stage.restart().await;
+
+    let hold = stage.until_held(id).await;
+
+    let need = Need::WaitedTooLong(Why::Unreachable);
+    assert_eq!(hold, Hold::Needs(need));
+    let waited = stage.world.time().duration_since(began);
+    assert!(waited > SignedDuration::from_mins(55), "{waited:?}");
+    assert!(waited < SignedDuration::from_mins(75), "{waited:?}");
+}
+
+/// Jira can take minutes, and until then the user can change their mind.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_forbids_while_the_story_is_read_never_starts() {
+    let (stage, id) = office([finds_nothing()]).await;
+    stage.until_step(id, Step::AskCopilot).await;
+    let team = stage.team.as_ref().expect("a team");
+    *team.story_takes.lock().expect("a time") = Duration::from_secs(120);
+    stage.until_step(id, Step::Review).await;
+    sleep(Duration::from_secs(60)).await;
+    let why = "Your settings don't allow it any more";
+    *team.means.lock().expect("means") = Err(Failure {
+        why: why.into(),
+        again: false,
+    });
+
+    let text = stage.until_held(id).await.to_string();
+
+    assert!(text.contains(why), "{text}");
+    assert_eq!(jobs(&stage).len(), 2, "no reviewer has begun");
+}
+
+/// The same for a word about a finding.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_hears_what_the_user_has_decided_while_the_story_was_read() {
+    let (stage, id) = office([finds_one(), Turn::builds("+yen"), says("still_there")]).await;
+    stage.until_step(id, Step::Fix).await;
+    let point = point(&stage, id);
+    let team = stage.team.as_ref().expect("a team");
+    *team.story_takes.lock().expect("a time") = Duration::from_secs(120);
+    stage.until_step(id, Step::Review).await;
+    sleep(Duration::from_secs(60)).await;
+    let decided = stage.works.decide(id, point, leaves("It is a joke")).await;
+    assert_eq!(decided, Ok(()));
+    stage.until_phase(id, Phase::Clean).await;
+    let earlier = &jobs(&stage)[4].data["earlier"][0];
+    assert_eq!(earlier["user"], "leaves it as it is: It is a joke");
 }
 
 #[tokio::test(start_paused = true)]
@@ -631,8 +716,9 @@ async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
 
     let job = words.job(&saved, &record).await;
 
-    let why = "This version of cruisectl can't do that yet";
-    assert_eq!(job.err().map(|error| error.why), Some(why.into()));
+    let why = "This version of cruisectl can't do that yet".into();
+    let failure = Failure { why, again: false };
+    assert_eq!(job.err(), Some(failure.into()));
 }
 
 /// Or it would take what is missing for something that never was.

@@ -77,6 +77,8 @@ pub enum StepEnd {
     UsageLimit {
         until: Option<Timestamp>,
     },
+    /// GitHub gave no answer that the agent needs, so it didn't begin. That is no failed try.
+    Unreachable,
     /// The command for the user to log in with.
     Login(String),
     /// The agent says that a person has to look, in its words. They are only

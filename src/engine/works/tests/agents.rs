@@ -2,6 +2,7 @@
 
 use super::world::*;
 use super::*;
+use crate::engine::works::outside::NoJob;
 
 #[async_trait]
 impl StepRunner for World {
@@ -97,14 +98,15 @@ impl Script for World {
         "claude".into()
     }
 
-    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
+    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
         let left = self.truth().plan.failed_jobs;
         if record.step == Step::Build && left > 0 {
             self.truth().plan.failed_jobs = left - 1;
             return Err(Failure {
                 why: "the story could not be read".into(),
                 again: true,
-            });
+            }
+            .into());
         }
         let job = StepJob {
             choice: ai::Choice {

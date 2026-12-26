@@ -329,6 +329,7 @@ pub fn step_lines() -> Vec<StepLine> {
         (Step::Push, StepResult::ForeignCommit),
         (Step::Open, StepResult::ClosedPr(pr_id())),
         (Step::Test, StepResult::Unknown),
+        (Step::Review, StepResult::Said(StepEnd::Unreachable)),
     ];
     let lines = steps
         .into_iter()

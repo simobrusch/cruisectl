@@ -7,15 +7,13 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use jiff::SignedDuration;
 use serde_json::{Value, json};
 use similar::TextDiff;
 use tokio::task::spawn_blocking;
-use tokio::time::sleep;
 
 use super::deeds::no_look;
 use super::findings::{Comment, Findings, review_note};
-use super::outside::{Assignment, Failure, Reading};
+use super::outside::{Assignment, Failure, NoJob, Reading};
 use super::test_run;
 use super::words::{Briefing, Words, limits_of, no_answer, not_yet, unread};
 use crate::agent::live::story_data;
@@ -38,14 +36,6 @@ const MOST_NAMED: usize = 100;
 const COMPARING: Duration = Duration::from_secs(10);
 /// In bytes.
 pub(super) const MOST_OF_DESCRIPTION: usize = 64 * 1024;
-
-/// Between two tries to read the pull request, each twice as long as the one before. That
-/// gives GitHub about five minutes.
-const FIRST_PAUSE: Duration = Duration::from_secs(5);
-const PAUSES: u32 = 6;
-/// GitHub counts requests by the hour, so it hardly stays busy for longer. Its clock can be
-/// some minutes ahead. A time that is further away is wrong, so nothing waits for it.
-const MOST_BUSY: Duration = Duration::from_secs(70 * 60);
 
 const FACTS: &str = "Another agent has built a story of a software team. You review its work. \
     The current folder is a copy of the repo at the \
@@ -107,7 +97,7 @@ impl Words {
         saved: &SavedWork,
         record: &StepRecord,
         conversation: Conversation,
-    ) -> Result<Assignment, Failure> {
+    ) -> Result<Assignment, NoJob> {
         let (work, place) = (&saved.work, saved.work.place());
         let unknown = |what: &str| Failure {
             why: format!("nobody knows which {what} it is about"),
@@ -117,15 +107,15 @@ impl Words {
         let commit = commit.ok_or_else(|| unknown("commit"))?;
         let pr = work.pr.as_ref().ok_or_else(|| unknown("pull request"))?;
         // Without a yes of the settings, nothing else is even read.
-        let means = self.sources.means(saved, Step::Review).await?;
-        let limits = limits_of(&means, saved)?;
+        self.sources.means(saved, Step::Review).await?;
+        let texts = self.texts(pr).await?;
+        let story = self.sources.story(saved).await?;
+        let guide = self.folders.guide(&place).await?;
+        let changed = self.folders.changed(&place, &commit).await?;
+        // The story can take minutes. What the user has changed meanwhile counts.
         let notes = self.book.notes(NoteKind::Finding, work.id).await;
         let known = Findings::of(&notes.map_err(|error| unread(&error))?, work);
         let comments = comments(known.unseen())?;
-        let guide = self.folders.guide(&place).await?;
-        let changed = self.folders.changed(&place, &commit).await?;
-        let texts = self.texts(pr).await?;
-        let story = self.sources.story(saved).await?;
         let proof = self.book.notes(NoteKind::Proof, work.id).await;
         let tests = test_run::said_about(&proof.map_err(|error| unread(&error))?, &changed.tree);
 
@@ -175,6 +165,8 @@ impl Words {
             briefing.left_out.push(what.into());
         }
         let (instructions, data) = briefing.end(TASK);
+        let means = self.sources.means(saved, Step::Review).await?;
+        let limits = limits_of(&means, saved)?;
         Ok(Assignment {
             job: StepJob {
                 choice: means.choice,
@@ -193,29 +185,19 @@ impl Words {
 }
 
 impl Words {
-    /// What the pull request says about itself. If GitHub is away for some minutes, that costs
-    /// no try of the step.
-    async fn texts(&self, pr: &PrId) -> Result<PrTexts, Failure> {
-        let mut pauses = (0..PAUSES).map(|time| FIRST_PAUSE * 2_u32.pow(time));
-        loop {
-            let error = match self.github.pr_texts(pr).await {
-                Ok(texts) => return Ok(texts),
-                Err(error) => error,
-            };
-            let left = match &error {
-                PortError::Busy { until } => until.duration_since(self.clock.now()),
-                _ => SignedDuration::ZERO,
-            };
-            let busy = Duration::try_from(left)
-                .ok()
-                .filter(|left| *left <= MOST_BUSY);
-            let again = !matches!(no_look(&error), Found::Failed { again: false, .. });
-            let Some(pause) = pauses.next().filter(|_| again) else {
+    /// What the pull request says about itself.
+    async fn texts(&self, pr: &PrId) -> Result<PrTexts, NoJob> {
+        self.github.pr_texts(pr).await.map_err(|error| {
+            let failed = |again| {
                 let why = error.to_string().trim_end_matches('.').into();
-                return Err(Failure { why, again });
+                NoJob::Failed(Failure { why, again })
             };
-            sleep(pause.max(busy.unwrap_or_default())).await;
-        }
+            match (&error, no_look(&error)) {
+                (PortError::Refused(_), _) => failed(true),
+                (_, Found::Failed { again: false, .. }) => failed(false),
+                _ => NoJob::Unreachable,
+            }
+        })
     }
 }
 

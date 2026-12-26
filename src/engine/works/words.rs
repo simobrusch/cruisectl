@@ -13,7 +13,9 @@ use tokio::time::timeout;
 
 use super::build::{self, Undo};
 use super::findings::{Findings, Standing};
-use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script, Settings};
+use super::outside::{
+    Assignment, Book, Clock, Failure, Folders, Guide, NoJob, Reading, Script, Settings,
+};
 use super::review::{self, Given};
 use super::{commit, plan, test_run};
 use crate::agent::live::story_data;
@@ -318,7 +320,7 @@ impl Script for Words {
         }
     }
 
-    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
+    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
         let step = record.step;
         let Before {
             conversation: Some(conversation),
@@ -326,13 +328,13 @@ impl Script for Words {
             ..
         } = &record.before
         else {
-            return not_yet();
+            return Ok(not_yet()?);
         };
         if step == Step::Review {
             return self.review_job(saved, record, *conversation).await;
         }
         if !matches!(step, Step::Plan | Step::Build | Step::Fix) {
-            return not_yet();
+            return Ok(not_yet()?);
         }
         let wanted = Wanted::of(open, saved.beside.weakened.as_deref())?;
         // Without a yes of the settings, nothing else is even read.

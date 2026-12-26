@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{StoryDetails, samples};
+use crate::engine::works::outside::NoJob;
 
 /// What an agent does in one step.
 pub struct Turn {
@@ -66,6 +67,8 @@ pub struct Team {
     pub seen: Mutex<Vec<(String, String)>>,
     pub story: Mutex<Result<StoryDetails, Failure>>,
     pub means: Mutex<Result<Means, Failure>>,
+    /// How long Jira takes for its answer.
+    pub story_takes: Mutex<Duration>,
     /// Jira gives no answer.
     pub is_silent: AtomicBool,
     /// GitHub shows a pull request, so the work goes on after its commit.
@@ -95,6 +98,7 @@ impl Team {
             seen: Mutex::default(),
             story: Mutex::new(Ok(samples::details())),
             means: Mutex::new(Ok(means)),
+            story_takes: Mutex::default(),
             is_silent: AtomicBool::new(false),
             has_pr,
         }
@@ -142,6 +146,8 @@ impl Sources for Team {
         if self.is_silent.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
+        let time = *self.story_takes.lock().expect("a time");
+        sleep(time).await;
         self.story.lock().expect("a story").clone().map(Box::new)
     }
 
@@ -213,7 +219,7 @@ impl Script for WithPr {
         self.words.program(saved, step, settings)
     }
 
-    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
+    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
         self.words.job(saved, &without_findings(record)).await
     }
 

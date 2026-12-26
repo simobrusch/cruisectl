@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::deeds::{Answered, ask, made};
 use super::drive::Outcome;
-use super::outside::{Assignment, Cut, Failure, Reading};
+use super::outside::{Assignment, Cut, Failure, NoJob, Reading};
 use super::review::Given;
 use super::shelf::Hub;
 use super::test_run;
@@ -311,11 +311,9 @@ async fn let_agent(task: &Task) -> Outcome {
     };
     let (end, spent, told) = match task.run_agent(&place, conversation).await {
         Ok(run) => run,
-        Err(failure) if task.stop.is_cancelled() => {
-            drop(failure);
-            return unspent(StepEnd::Stopped);
-        }
-        Err(failure) => return unspent(failed(failure)),
+        Err(_) if task.stop.is_cancelled() => return unspent(StepEnd::Stopped),
+        Err(NoJob::Unreachable) => return unspent(StepEnd::Unreachable),
+        Err(NoJob::Failed(failure)) => return unspent(failed(failure)),
     };
     let Told { story, given } = told;
     let (told, notes) = task.result(&place, given.as_ref(), &end).await;
@@ -343,7 +341,7 @@ impl Task {
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<(AgentEnd, Spent, Told), Failure> {
+    ) -> Result<(AgentEnd, Spent, Told), NoJob> {
         let (end, told) = self.run_once(place, conversation).await?;
         let spent = end.spent_since(self.price);
         if !end.is_conversation_lost || !conversation.is_started || self.stop.is_cancelled() {
@@ -363,13 +361,13 @@ impl Task {
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<(AgentEnd, Told), Failure> {
+    ) -> Result<(AgentEnd, Told), NoJob> {
         let outside = &self.hub.outside;
         let mut record = self.record.clone();
         record.before.conversation = Some(conversation);
         let assignment = tokio::select! {
             biased;
-            () = self.stop.cancelled() => return Err(stopped()),
+            () = self.stop.cancelled() => return Err(stopped().into()),
             assignment = outside.script.job(&self.saved, &record) => assignment?,
         };
         let Assignment {
