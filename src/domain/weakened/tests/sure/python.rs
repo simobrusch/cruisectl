@@ -343,7 +343,7 @@ fn a_skip_of_the_whole_file_counts_by_its_condition() {
         (Skipped, "raise SystemExit"),
         (Skipped, "sys.exit(0)"),
         (Skipped, "pytest.exit('later')"),
-        (Runs, "if old:\n  sys.exit(0)"),
+        (Unsure, "if old:\n  sys.exit(0)"),
         (Runs, "if old:\n  raise RuntimeError('x')"),
         (Runs, "if old: raise RuntimeError('x')"),
         (

@@ -60,6 +60,19 @@ const HARMLESS: [&str; 33] = [
     "values",
     "warn",
 ];
+/// Attributes of a whole file or module that leave its tests as they are.
+const OF_FILES: [&str; 10] = [
+    "allow",
+    "deny",
+    "doc",
+    "expect",
+    "feature",
+    "forbid",
+    "no_std",
+    "recursion_limit",
+    "type_length_limit",
+    "warn",
+];
 /// Crates whose attributes these are. One of another crate could do anything.
 const CRATES: [&str; 26] = [
     "actix_rt",
@@ -316,6 +329,9 @@ impl<'a> Rust<'a> {
             let name = Attribute::of(scan, span, None).name;
             if matches!(name, "cfg" | "cfg_attr") {
                 self.attribute(span, Runs::Always, &mut all, 0);
+            } else if !OF_FILES.contains(&name) {
+                // `#![test_runner(cards::run)]`
+                all.runs = all.runs.and(OTHER_ATTRIBUTE);
             }
             i = scan.skip(i + 2);
         }

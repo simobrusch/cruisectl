@@ -294,6 +294,24 @@ fn a_check_of_unittest_is_only_known_in_its_own_classes() {
     check_made("test_p.py", "test_a", &cases);
 }
 
+/// Calling it gives a coroutine, and nobody waits for that.
+#[test]
+fn a_test_of_a_class_that_nobody_awaits_is_a_doubt() {
+    let test = |class: &str| format!("{class}\n  async def test_a(self):\n    assert 1 == 2");
+    let cases = [
+        (Unsure, "import unittest\nclass T(unittest.TestCase):"),
+        (
+            Unsure,
+            "from unittest import IsolatedAsyncioTestCase\nclass T(IsolatedAsyncioTestCase):",
+        ),
+        (Unsure, "class T(Cards, TestCase):"),
+        (Runs, "class TestT:"),
+        (Runs, "class TestT():"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(say, it)| (*say, test(it))).collect();
+    check_made("test_p.py", "test_a", &cases);
+}
+
 #[test]
 fn a_call_that_is_given_what_raises_is_a_doubt() {
     python(&[

@@ -21,7 +21,13 @@ const IN_OTHER: Runs = Runs::Unknown("it is in a block that isn't known here");
 const IN_FUNCTION: Runs = Runs::Unknown("a function in it has a skip");
 const PART_OF_MORE: Runs = Runs::Unknown("its skip is a part of a longer line");
 const YIELDS: Runs = Runs::Unknown("its function has a `yield`, so it may not run");
+const NOT_AWAITED: Runs = Runs::Unknown("its class may not wait for it, so it may not run");
+const OTHER_RUN: Runs = Runs::Unknown("the file changes how its tests are run");
+const ENDS: Runs = Runs::Unknown("the file may end before it");
 const GIVEN_AWAY: Runs = Runs::Unknown("its skip is given to something else");
+
+/// Methods of a class that decide how `unittest` runs its tests.
+const RUNS: [&str; 4] = ["__call__", "__getattribute__", "debug", "run"];
 
 pub(super) struct Python<'a> {
     scan: &'a Scan<'a>,
@@ -36,6 +42,8 @@ pub(super) struct Python<'a> {
     early: Early<'a>,
     /// Whether Pytest reads this file by itself. If not, only `unittest` does.
     is_of_pytest: bool,
+    /// The lines of the classes that say themselves how a test is run.
+    runners: HashSet<usize>,
     /// What the file says about all of its tests.
     file: Runs,
 }
@@ -75,11 +83,29 @@ impl<'a> Python<'a> {
             reading,
             lines,
             skips: names(scan),
+            runners: HashSet::new(),
             file: Runs::Always,
             early: Early::new(scan),
             is_of_pytest: is_of_pytest(path) || !is_place(path),
         };
         python.file = python.whole(None);
+        for line in 0..python.lines.len() {
+            let from = python.lines[line].from;
+            let def = from + usize::from(scan.code(from) == "async");
+            if scan.code(def) != "def" {
+                continue;
+            }
+            let name = scan.code(def + 1);
+            match python.scope(line) {
+                Some(class) if RUNS.contains(&name) => {
+                    python.runners.insert(class);
+                }
+                None if name == "load_tests" || name.starts_with("pytest_") => {
+                    python.file = python.file.and(OTHER_RUN);
+                }
+                _ => {}
+            }
+        }
         python
     }
 
@@ -223,6 +249,14 @@ impl<'a> Python<'a> {
         if !self.is_of_pytest && !classes.iter().any(|class| self.is_of_unittest(*class)) {
             return OF_UNITTEST;
         }
+        // Neither runner looks for classes in a class of `unittest`.
+        let is_based = |class: &usize| has_base(self.scan, self.lines[*class].from);
+        if classes.len() > 1 && classes.iter().any(is_based) {
+            return LEFT_OUT;
+        }
+        if classes.iter().any(|class| self.runners.contains(class)) {
+            return OTHER_RUN;
+        }
         Runs::all(classes.into_iter().map(|class| {
             self.decorated(&self.decorators(class))
                 .and(self.whole(Some(class)))
@@ -271,11 +305,18 @@ impl<'a> Python<'a> {
                 Some(skip) => self.skip(skip, at),
                 None => self.marks().setting((from, to)),
             };
-            runs = runs.and(match self.blocks(at, class) {
+            let is_exit = skip.is_some_and(|i| scan.code(i) != "raise" && self.is_end(i));
+            let own = match self.blocks(at, class) {
                 Runs::Never => Runs::Always,
                 Runs::Sometimes if own == Runs::Never => Runs::Sometimes,
                 Runs::Unknown(why) if own != Runs::Always => Runs::Unknown(why),
                 _ => own,
+            };
+            // `if not docker(): sys.exit(0)` can end the run without a failure.
+            runs = runs.and(if is_exit && own == Runs::Sometimes {
+                ENDS
+            } else {
+                own
             });
         }
         runs
@@ -375,6 +416,11 @@ impl<'a> Python<'a> {
         }
         let scope = self.scope(line).map(|scope| self.lines[scope].from);
         let is_case = scope.is_some_and(|class| self.early.sure().is_case(class));
+        // Without an `await`, a call only gives back a coroutine.
+        let is_async = scan.code(self.lines[line].from) == "async";
+        if is_async && scope.is_some_and(|class| has_base(scan, class)) {
+            return NOT_AWAITED;
+        }
         let mut runs = self
             .early
             .whole((from, to), &|name| name == "self" && is_case);
@@ -422,7 +468,9 @@ impl<'a> Python<'a> {
         let owner = i.checked_sub(2).map_or("", |i| scan.code(i));
         match scan.code(i) {
             "raise" => true,
-            "exit" | "quit" => scan.code(i + 1) == "(" && (scan.before(i) != "." || owner == "sys"),
+            "exit" | "_exit" | "quit" => {
+                scan.code(i + 1) == "(" && (scan.before(i) != "." || matches!(owner, "os" | "sys"))
+            }
             _ => false,
         }
     }
@@ -480,4 +528,9 @@ impl<'a> Python<'a> {
         let mut starts = starts.enumerate();
         starts.any(|(count, i)| count == super::MAX_LOOKED_AT || is_unknown(i))
     }
+}
+
+/// `class PayTest(Base):`, by its first token
+fn has_base(scan: &Scan, class: usize) -> bool {
+    scan.partner(class + 2) > Some(class + 3)
 }

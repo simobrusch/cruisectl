@@ -14,6 +14,7 @@ use super::go_build::file;
 use super::known::is_argument;
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY};
+use super::sure::is_plain_end;
 
 const SKIPS: [&str; 3] = ["Skip", "SkipNow", "Skipf"];
 
@@ -25,6 +26,7 @@ const IN_LOOP: Runs = Runs::Unknown("a loop skips it");
 const OTHER_CALL: Runs = Runs::Unknown("a function that isn't known here may make a test of it");
 const GIVEN_AWAY: Runs = Runs::Unknown("its skip is given to something else");
 const OF_OUTER: Runs = Runs::Unknown("a part of it skips it");
+const ENDS: Runs = Runs::Unknown("the file may end before it");
 const UNSURE_MAIN: Runs = Runs::Unknown("`TestMain` may hide how the tests ended");
 
 pub(super) struct Go<'a> {
@@ -61,7 +63,7 @@ impl<'a> Go<'a> {
             testers,
             others,
             early: Early::new(scan),
-            file: Runs::all(mains).and(file(scan)),
+            file: Runs::all(mains).and(file(scan)).and(before_tests(scan)),
         }
     }
 
@@ -342,4 +344,15 @@ impl<'a> Go<'a> {
         };
         (0..scan.tokens.len()).filter_map(made).collect()
     }
+}
+
+/// `func init() { os.Exit(0) }` ends all tests, and the run is fine.
+fn before_tests(scan: &Scan) -> Runs {
+    let is_init = |i: &usize| scan.code(*i) == "init" && scan.before(*i) == "func";
+    let ends = |i: usize| {
+        let (from, to) = scan.inside(scan.skip(i + 1));
+        (from..to).any(|i| is_plain_end(scan, i))
+    };
+    let mut inits = (0..scan.tokens.len()).filter(is_init);
+    if inits.any(ends) { ENDS } else { Runs::Always }
 }

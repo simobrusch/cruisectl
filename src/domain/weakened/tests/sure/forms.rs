@@ -433,7 +433,10 @@ fn the_checks_of_java_are_known() {
         "a",
         &[
             (Runs, &with("import static org.junit.Assert.assertEquals;")),
-            (Runs, &with("import static org.testng.Assert.*;")),
+            (
+                Runs,
+                &with("import static org.testng.Assert.*;").replace("void", "public void"),
+            ),
             (Unsure, &with("import static cards.Checks.assertEquals;")),
             (Unsure, &with("import static org.junit.Assert.assertTrue;")),
             (

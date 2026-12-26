@@ -81,6 +81,20 @@ const OF_CLASSES: [&str; 23] = [
     "RestClientTest",
     "QuarkusTest",
 ];
+/// What `@RunWith` can name.
+const RUNNERS: [&str; 11] = [
+    "AndroidJUnit4",
+    "BlockJUnit4ClassRunner",
+    "JUnit4",
+    "JUnitParamsRunner",
+    "JUnitPlatform",
+    "MockitoJUnitRunner",
+    "Parameterized",
+    "PowerMockRunner",
+    "RobolectricTestRunner",
+    "SpringJUnit4ClassRunner",
+    "SpringRunner",
+];
 /// Annotations of methods that are no tests.
 const NO_TESTS: [&str; 20] = [
     "Override",
@@ -119,6 +133,7 @@ const CONDITIONS: [&str; 8] = [
 const OTHER_ANNOTATION: Runs = Runs::Unknown("it has an annotation that isn't known here");
 const OTHER_CLASS: Runs = Runs::Unknown("it is in a class that runners may leave out");
 const NO_VOID: Runs = Runs::Unknown("it gives something back, so a runner may leave it out");
+const NOT_PUBLIC: Runs = Runs::Unknown("it isn't public, so a runner may leave it out");
 const MAKES_TESTS: Runs = Runs::Unknown("it makes tests that only a run shows");
 const BY_CLASS: Runs = Runs::Unknown("an annotation of its class may make it a test");
 const OTHER_NAME: Runs = Runs::Unknown("an annotation gives this name to a test");
@@ -129,6 +144,8 @@ const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
 pub(super) struct Java<'a> {
     scan: &'a Scan<'a>,
     early: Early<'a>,
+    /// Whether the file is for `TestNG`, which only takes public methods.
+    is_testng: bool,
 }
 
 /// What stands before a method or a class.
@@ -143,6 +160,7 @@ impl<'a> Java<'a> {
         Self {
             scan,
             early: Early::new(scan),
+            is_testng: (0..scan.tokens.len()).any(|i| scan.code(i) == "testng"),
         }
     }
 
@@ -199,7 +217,13 @@ impl<'a> Java<'a> {
         let kind = if has("void") { Runs::Always } else { NO_VOID };
         let code = behind_throws(scan, scan.skip(name + 1)).map(|open| scan.inside(open));
         let code = code.map_or(OTHER_CLASS, |code| self.skips(code));
-        let runs = Runs::all(own).and(kind).and(classes.runs).and(code);
+        let place = if self.is_testng && !has("public") {
+            NOT_PUBLIC
+        } else {
+            Runs::Always
+        };
+        let runs = Runs::all(own).and(kind).and(place);
+        let runs = runs.and(classes.runs).and(code);
         Some((name + 1, runs))
     }
 
@@ -257,6 +281,10 @@ impl<'a> Java<'a> {
                     }
                 })
             }
+            // `@RunWith(Enclosed.class)` only runs the classes in this one.
+            "RunWith" if !RUNNERS.contains(&scan.code(it.args.unwrap_or_default().0)) => {
+                OTHER_ANNOTATION
+            }
             _ if is_known => Runs::Always,
             _ => OTHER_ANNOTATION,
         }
@@ -292,8 +320,8 @@ impl<'a> Java<'a> {
             if is_inner && is_class && !is_nested && !has("static") {
                 return None;
             }
-            let is_plain =
-                is_class && !has("abstract") && (!is_inner || is_nested && !has("static"));
+            let is_hidden = has("abstract") || has("private");
+            let is_plain = is_class && !is_hidden && (!is_inner || is_nested && !has("static"));
             let own = head.annotations.iter().map(|it| self.annotation(it, true));
             all.runs = all.runs.and(Runs::all(own));
             if !is_plain {

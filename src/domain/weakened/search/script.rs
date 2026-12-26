@@ -79,6 +79,7 @@ const USUAL: [&str; 5] = ["this", "t", "ctx", "context", "testInfo"];
 const ELSEWHERE: Runs = Runs::Unknown("its code or its options are somewhere else");
 const IN_FUNCTION: Runs = Runs::Unknown("it is in a function that something else has to call");
 const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
+const LATER: Runs = Runs::Unknown("the function around it may end too late, or never run");
 const IN_TEST: Runs = Runs::Unknown("it is inside of another test");
 const OTHER_CALL: Runs = Runs::Unknown("a function that isn't known here may make a test of it");
 const OTHER_NAME: Runs = Runs::Unknown("the file gives the function that makes it another meaning");
@@ -295,6 +296,15 @@ impl<'a> Script<'a> {
             let call = self.call(callee.start);
             let call = call.filter(|call| call.args == Some(open) && call.base != Base::Running);
             let is_context = callee.words == ["context"] && scan.is_text(open + 1);
+            // Nobody waits for the rest of `async () => { ... }`, or asks `function* () { ... }`
+            // for values.
+            let is_later = |(from, _): &Range| {
+                let start = [0, 1].map(|next| scan.code(*from + next));
+                start[0] == "async" || start == ["function", "*"]
+            };
+            if self.parts(open).iter().any(is_later) {
+                runs = runs.and(LATER);
+            }
             runs = runs.and(match call {
                 Some(call) if call.is_group() => Runs::Always,
                 Some(_) => return runs.and(IN_TEST),
