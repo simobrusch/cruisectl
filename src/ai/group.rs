@@ -438,8 +438,10 @@ mod tests {
         });
     }
 
-    /// Without the mark and its parent, only the number of the group leads to it.
-    const ORPHAN: &str = "env -u CRUISECTL_AI_RUN sleep 1000 & echo $! >\"$0\"; exit 3";
+    /// Without the mark and its parent, only the number of the group leads to it. It
+    /// writes its number itself, since it still has the mark until `env` has run.
+    const ORPHAN: &str = "env -u CRUISECTL_AI_RUN \
+        sh -c 'echo $$ >\"$0\"; exec sleep 1000' \"$0\" & exit 3";
 
     #[tokio::test]
     async fn the_group_is_ended_also_after_its_program() {
