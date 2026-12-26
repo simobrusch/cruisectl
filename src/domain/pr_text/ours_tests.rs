@@ -185,7 +185,7 @@ fn the_longest_text_fits() {
     let above = fill(Template::Text(&above), &sections);
     let commit = Sha("0".repeat(40));
     let line = format!("* `{}`\n", "a".repeat(60));
-    let reviewed = line.repeat(100);
+    let reviewed = line.repeat(98);
     let facts = SummaryFacts {
         commit: &commit,
         tests: TestsRun::Passed,
@@ -203,7 +203,7 @@ fn the_longest_text_fits() {
     });
     let whole = add_part(&above.text, &part).expect("a place");
     assert!(
-        (55_000..=65_536).contains(&whole.chars().count()),
+        (60_000..=65_536).contains(&whole.chars().count()),
         "{}",
         whole.chars().count()
     );

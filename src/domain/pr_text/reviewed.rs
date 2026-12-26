@@ -148,13 +148,14 @@ fn list(title: &str, points: impl IntoIterator<Item = String>, more: usize) -> O
     let mut left = MOST;
     let mut hidden = more;
     for point in points {
+        let point = format!("* {point}\n");
         let size = point.chars().count();
         if hidden > more || size > left {
             hidden += 1;
             continue;
         }
         left -= size;
-        text += &format!("* {point}\n");
+        text += &point;
     }
     if hidden > 0 {
         text += &format!("* {hidden} more that aren't listed here\n");

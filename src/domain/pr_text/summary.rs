@@ -5,7 +5,7 @@ use super::said::said;
 use crate::domain::Sha;
 
 /// In characters.
-const MOST_SAID: usize = 8_000;
+const MOST_SAID: usize = 6_000;
 /// How much of a commit is shown, as on GitHub.
 const SHORT: usize = 7;
 
