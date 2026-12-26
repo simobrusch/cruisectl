@@ -18,13 +18,16 @@ fn tools(rest: &str) -> Vec<PathBuf> {
 fn folders_with_programs_can_be_named() {
     assert!(tools("").is_empty());
     let named = tools(
-        "tools = [\"~/.cargo/bin\", \"~/.rustup/\", \"/opt/node//bin\", \"~/.config/nvm/versions\"]",
+        "tools = [\"~/.cargo/bin\", \"~/.rustup/\", \"/opt/node//bin\", \"~/.config/nvm/versions\", \
+         \"~/.composer/vendor/bin\", \"~/.config/composer/vendor/bin\"]",
     );
     let expected = [
         ".cargo/bin",
         ".rustup",
         "/opt/node/bin",
         ".config/nvm/versions",
+        ".composer/vendor/bin",
+        ".config/composer/vendor/bin",
     ];
     assert_eq!(named, expected.map(PathBuf::from));
 }
@@ -60,6 +63,8 @@ fn a_folder_with_logins_is_refused() {
         "~/.claude",
         "~/.aws/cli",
         "~/.composer",
+        "~/.composer/auth.json",
+        "~/.config/composer",
         "~/.config/chromium",
         "~/.config/containers",
         "~/.config/github-copilot",

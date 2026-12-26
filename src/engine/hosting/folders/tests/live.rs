@@ -63,7 +63,6 @@ async fn a_story_without_a_folder_gets_one_with_the_newest_main() {
     assert!(opening.place.folder.exists(), "the work stays");
 }
 
-/// They would be found out only when the build fails.
 #[tokio::test]
 async fn an_agent_in_a_terminal_gets_the_programs_that_the_settings_name() {
     let site = Site::new().await;
@@ -82,6 +81,7 @@ async fn an_agent_in_a_terminal_gets_the_programs_that_the_settings_name() {
     assert_eq!(site.open().await.place.tools, [tools]);
 }
 
+/// They would be found out only when the build fails.
 #[tokio::test]
 async fn the_user_hears_what_a_new_folder_lacks() {
     let site = Site::new().await;
