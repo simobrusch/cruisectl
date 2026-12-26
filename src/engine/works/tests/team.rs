@@ -13,6 +13,8 @@ use crate::engine::works::outside::NoJob;
 pub struct Turn {
     /// What it adds to the files.
     pub adds: &'static str,
+    /// What it takes out of them before that.
+    pub removes: &'static str,
     /// Its answer, or none.
     pub answer: Option<Value>,
     pub end: StepEnd,
@@ -26,6 +28,7 @@ impl Turn {
     pub fn answers(answer: Value) -> Self {
         Self {
             adds: "",
+            removes: "",
             answer: Some(answer),
             end: StepEnd::Done(Yield::Nothing),
             is_lost: false,
@@ -61,6 +64,7 @@ impl Turn {
     pub fn ends(end: StepEnd) -> Self {
         Self {
             adds: "",
+            removes: "",
             answer: None,
             end,
             is_lost: false,
@@ -185,7 +189,8 @@ impl StepRunner for Crew {
     ) -> AgentEnd {
         let turn = self.team.turns.lock().expect("turns").pop_front();
         let turn = turn.expect("nobody should ask an agent any more");
-        assert!(turn.adds.is_empty() || job.rights == Rights::Write);
+        let is_reading = turn.adds.is_empty() && turn.removes.is_empty();
+        assert!(is_reading || job.rights == Rights::Write);
         self.team.jobs.lock().expect("jobs").push(job);
         let branch = place.folder.to_str().expect("a branch");
         let _user = self.world.enter(branch);
@@ -194,7 +199,7 @@ impl StepRunner for Crew {
         let folder = truth.folders.get_mut(branch).expect("a folder");
         let seen = (branch.to_string(), folder.files.clone());
         self.team.seen.lock().expect("seen").push(seen);
-        folder.files.push_str(turn.adds);
+        folder.files = folder.files.replace(turn.removes, "") + turn.adds;
         let spent = Spent {
             seconds: LONG.as_secs(),
             turns: Some(3),

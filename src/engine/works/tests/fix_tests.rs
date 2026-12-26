@@ -111,7 +111,7 @@ fn talk(remarks: Vec<Remark>) -> Talk {
 }
 
 /// The check "build" fails until somebody writes a fix.
-fn red() -> Plan {
+pub fn red() -> Plan {
     Plan {
         needs_fix: true,
         failures: BTreeMap::from([(RUN, failure(vec![job(1)]))]),
@@ -121,14 +121,14 @@ fn red() -> Plan {
 }
 
 /// Copilot has written this.
-fn remarked(text: &str) -> Plan {
+pub fn remarked(text: &str) -> Plan {
     Plan {
         talk: Some(talk(vec![remark("r1", text)])),
         ..plan()
     }
 }
 
-fn comment() -> Open {
+pub fn comment() -> Open {
     Open::Remark(RemarkId("r1".into()))
 }
 
@@ -159,7 +159,7 @@ fn began(stage: &Stage, id: WorkId, is_it: fn(Step) -> bool) -> StepRecord {
 }
 
 /// The story is slow, so that something can happen before the agent begins.
-async fn until_fix_waits(stage: &Stage, id: WorkId) {
+pub async fn until_fix_waits(stage: &Stage, id: WorkId) {
     let team = stage.team.as_ref().expect("a team");
     stage.until_step(id, Step::Review).await;
     *team.story_takes.lock().expect("a time") = Duration::from_secs(120);
@@ -311,7 +311,51 @@ async fn an_order_is_never_about_a_commit_of_somebody_else() {
 
     let text = "GitHub shows another newest commit than the one that was pushed from here";
     assert_eq!(why(&hold), text);
+    // The user can read all of it.
+    assert!(hold.to_string().contains(text), "{hold}");
     assert_eq!(jobs(&stage).len(), 3);
+}
+
+/// Its commits would be of no use to anybody.
+#[tokio::test(start_paused = true)]
+async fn no_agent_starts_for_a_pull_request_that_is_closed() {
+    let finds_one = || [finds_one()];
+    for (plan, turns) in [
+        (red(), [finds_nothing()]),
+        (remarked("Rounds down."), [finds_nothing()]),
+        (plan(), finds_one()),
+    ] {
+        let (stage, id) = office_in(plan, turns).await;
+        until_fix_waits(&stage, id).await;
+        stage.world.truth().prs[0].state = State::Closed(fixtures::at(5));
+        let pr = stage.world.truth().prs[0].id.clone();
+
+        let hold = stage.until_held(id).await;
+
+        assert_eq!(hold, Hold::Needs(Need::PrClosed(pr)));
+        assert_eq!(jobs(&stage).len(), 3);
+    }
+
+    let (stage, id) = office_in(red(), [finds_nothing()]).await;
+    until_fix_waits(&stage, id).await;
+    stage.world.truth().prs[0].state = State::Merged(fixtures::at(5));
+    stage.until_phase(id, Phase::Merged).await;
+    assert_eq!(jobs(&stage).len(), 3);
+}
+
+/// It would only wait, although the words are all here.
+#[tokio::test(start_paused = true)]
+async fn a_finding_of_our_own_is_fixed_although_github_does_not_answer() {
+    let turns = [finds_one(), Turn::fixes("+yen"), says("gone")];
+    let (stage, id) = office(turns).await;
+    until_fix_waits(&stage, id).await;
+    stage.world.truth().plan.bad_read = Some(PortError::NoAnswer("It is down.".into()));
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(began(&stage, id, |step| step == Step::Fix).attempt, 1);
+    let fixes = stage.steps(id).into_iter();
+    let fixes = fixes
+        .filter(|line| matches!(&line.part, StepPart::Began(record) if record.step == Step::Fix));
+    assert_eq!(fixes.count(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,18 +523,46 @@ async fn a_comment_that_the_user_wants_fixed_is_told_as_such() {
     assert_eq!(hold, Hold::Needs(Need::Disputed(vec![comment()])));
 }
 
-/// Without its words, no reviewer may take it for settled.
+/// Without its words, no reviewer can judge the reason, whatever it says.
 #[tokio::test(start_paused = true)]
-async fn a_rejected_comment_that_is_gone_is_called_that() {
-    let turns = [finds_nothing(), rejects(WHY), says("still_there")];
+async fn a_rejected_comment_that_nobody_could_read_is_for_the_user() {
+    for now in ["still_there", "gone"] {
+        let turns = [finds_nothing(), rejects(WHY), says(now)];
+        let (stage, id) = office_in(remarked("Rounds down."), turns).await;
+        stage.until_step(id, Step::Fix).await;
+        sleep(LONG / 2).await;
+        stage.world.truth().plan.talk = None;
+        let hold = stage.until_held(id).await;
+        assert_eq!(hold, Hold::Needs(Need::Disputed(vec![comment()])), "{now}");
+        let earlier = &jobs(&stage)[4].data["earlier"][0];
+        let text = "Nobody could read this comment: it is deleted, or GitHub doesn't show it.";
+        assert_eq!(earlier["words"], text);
+    }
+}
+
+/// Or the easier lie would be the one that nobody looks at.
+#[tokio::test(start_paused = true)]
+async fn a_comment_that_the_writer_calls_fixed_is_a_question_to_the_reviewer() {
+    let turns = [
+        finds_nothing(),
+        Turn::fixes("+x"),
+        says("still_there"),
+        Turn::fixes("+y"),
+        says("gone"),
+        Turn::fixes("+z"),
+        says("gone"),
+    ];
     let (stage, id) = office_in(remarked("Rounds down."), turns).await;
-    stage.until_step(id, Step::Fix).await;
-    sleep(LONG / 2).await;
-    stage.world.truth().plan.talk = None;
-    stage.until_held(id).await;
-    let earlier = &jobs(&stage)[4].data["earlier"][0];
-    let text = "Nobody could read this comment: it is deleted, or GitHub doesn't show it.";
-    assert_eq!(earlier["words"], text);
+    let hold = stage.until_held(id).await;
+    for nth in [4, 6, 8] {
+        let earlier = &jobs(&stage)[nth].data["earlier"];
+        assert_eq!(earlier.as_array().expect("a list").len(), 1);
+        assert_eq!(earlier[0]["words"], "Rounds down.");
+        assert_eq!(earlier[0]["path"], "src/pay.rs");
+        assert_eq!(earlier[0]["state"], "the writer says that it is fixed");
+    }
+    // Whether it is open, only GitHub says.
+    assert_eq!(hold, Hold::Needs(Need::RoundsUsed(vec![comment()])));
 }
 
 #[tokio::test(start_paused = true)]
@@ -632,15 +704,57 @@ async fn a_small_finding_goes_along_with_a_big_one() {
     }
 }
 
+/// Nobody starts a round or asks the user for it, but its reason isn't lost.
+#[tokio::test(start_paused = true)]
+async fn the_reason_against_a_small_finding_reaches_the_reviewer() {
+    let two = json!([
+        finding("It forgets yen", "high"),
+        finding("An odd name", "low")
+    ]);
+    let both = Turn {
+        adds: "+yen",
+        ..Turn::answers(json!({ "cannot": null, "answers": [
+            { "number": 1, "how": "fixed", "reason": null },
+            { "number": 2, "how": "rejected", "reason": "The story names it so" },
+        ] }))
+    };
+    let turns = [
+        review("met", &two, &json!([])),
+        both,
+        review(
+            "met",
+            &json!([]),
+            &json!([
+                { "number": 1, "now": "gone", "line": null, "words": "Fine" },
+                { "number": 2, "now": "still_there", "line": null, "words": "Odd" },
+            ]),
+        ),
+    ];
+    let (stage, id) = office(turns).await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(jobs(&stage).len(), 5);
+    let small = &jobs(&stage)[4].data["earlier"][1];
+    assert_eq!(small["words"], "An odd name");
+    assert_eq!(small["state"], "rejected by the writer");
+    assert_eq!(small["reason"], "The story names it so");
+}
+
+/// A finding that is only about the title or the description of the pull request.
+fn about_words(words: &str) -> Value {
+    let mut finding = finding(words, "high");
+    finding["about"] = "not_described".into();
+    finding
+}
+
+const WRONG_WORDS: &str = "Fixing what is open failed: \"the title or the description is wrong. \
+    Correct it on GitHub, or leave the finding for a reason\". Fix the cause and go on.";
+
 #[tokio::test(start_paused = true)]
 async fn no_agent_starts_for_words_that_it_can_not_change() {
-    let mut about = finding("Refunds aren't named", "high");
-    about["about"] = "not_described".into();
-    let (stage, id) = office([review("met", &json!([about]), &json!([]))]).await;
+    let finds = review("met", &json!([about_words("No refunds")]), &json!([]));
+    let (stage, id) = office([finds]).await;
     let hold = stage.until_held(id).await;
-    let text = "only the title or the description of the pull request is wrong, and no agent \
-        can change them yet. Correct them on GitHub, or leave the finding for a reason";
-    assert_eq!(why(&hold), text);
+    assert_eq!(hold.to_string(), WRONG_WORDS);
     assert_eq!(jobs(&stage).len(), 3);
 
     // The user leaves it, so nothing is left to do.
@@ -649,9 +763,52 @@ async fn no_agent_starts_for_words_that_it_can_not_change() {
         .decide(id, point(&stage, id), leaves("Later"))
         .await;
     assert_eq!(decided, Ok(()));
-    stage.wish(id, Wish::Go).await;
     stage.until_phase(id, Phase::Clean).await;
     assert_eq!(jobs(&stage).len(), 3);
+}
+
+/// The commit is the same, so nobody would look at them otherwise.
+#[tokio::test(start_paused = true)]
+async fn words_that_the_user_has_corrected_are_reviewed_once_more() {
+    let finds = || review("met", &json!([about_words("No refunds")]), &json!([]));
+    let (stage, id) = office([finds(), says("gone")]).await;
+    stage.until_held(id).await;
+    stage.world.truth().prs[0].body = "Now names refunds".into();
+    stage.wish(id, Wish::Go).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let again = &jobs(&stage)[3];
+    let body = &again.data["pull_request"]["description"];
+    assert_eq!(body, "Now names refunds");
+    assert_eq!(again.data["earlier"][0]["state"], "open");
+
+    // They are still wrong. One look for each answer of the user is enough.
+    let (stage, id) = office([finds(), says("still_there")]).await;
+    stage.until_held(id).await;
+    stage.wish(id, Wish::Go).await;
+    assert_eq!(stage.until_held(id).await.to_string(), WRONG_WORDS);
+    assert_eq!(jobs(&stage).len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn words_that_the_user_has_left_do_not_settle_the_others() {
+    let two = json!([about_words("No refunds"), about_words("No yen")]);
+    let gone = |number| json!({ "number": number, "now": "gone", "line": null, "words": "Fine" });
+    let turns = [
+        review("met", &two, &json!([])),
+        review("met", &json!([]), &json!([gone(1), gone(2)])),
+    ];
+    let (stage, id) = office(turns).await;
+    stage.until_held(id).await;
+    let points = stage.work(id).open;
+    let decided = stage.works.decide(id, points[0].clone(), leaves("Later"));
+    assert_eq!(decided.await, Ok(()));
+    sleep(LONG).await;
+    let work = stage.work(id);
+    assert_eq!(work.hold.expect("a hold").to_string(), WRONG_WORDS);
+    assert_eq!(work.open, points[1..]);
+    stage.wish(id, Wish::Go).await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(jobs(&stage).len(), 4);
 }
 
 #[tokio::test(start_paused = true)]
@@ -816,4 +973,25 @@ async fn a_whole_run_without_a_failed_job_is_not_told() {
         .collect();
     // Nobody could look at the last two, so nobody may call them fine.
     assert_eq!(is_told, [false, true, true, true, true]);
+}
+
+/// Each one can take half a minute, and an order has no room for more.
+#[tokio::test(start_paused = true)]
+async fn no_more_runs_are_read_than_an_order_can_name() {
+    let (stage, id) = office([finds_nothing()]).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let (words, work) = (stage.words(), stage.saved(id).work);
+    let point = |run| Open::Check {
+        name: format!("run {run}"),
+        run: Some(run),
+        job: None,
+    };
+    let points: Vec<Open> = (100..400).map(point).collect();
+
+    let known = words.on_github(&work, &points).await.expect("GitHub");
+
+    assert_eq!(stage.world.truth().looked.len(), 50);
+    assert_eq!(known.now(&points), points[..50]);
+    // They stay open for the next round.
+    assert_eq!(known.not_told(&points, &[]), points[50..]);
 }

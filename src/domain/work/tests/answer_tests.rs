@@ -145,6 +145,26 @@ fn an_agent_that_was_told_nothing_did_not_stand_still() {
     assert_eq!(clean.phase, Phase::Doing(Step::Describe));
 }
 
+/// The agent may have thrown away what came after them.
+#[test]
+fn older_files_are_a_question_also_if_the_agent_was_told_nothing() {
+    let work = commented();
+    let (now, older) = (last_files(&work), Tree("older".into()));
+    let trees = vec![now.clone(), older.clone(), Tree("newer".into())];
+    let files = Files {
+        trees,
+        ..work.files.clone()
+    };
+    let work = Work { files, ..work };
+    let asked = left_out(&work, older, &points());
+    let (sign, open) = (Standstill::OldTree, Vec::new());
+    assert_eq!(need(&asked), &Need::NoProgress { sign, open });
+
+    // Those of the newest commit are the ones that GitHub has.
+    let back = left_out(&work, now, &points());
+    assert_eq!((back.phase, back.hold), (Phase::Doing(Step::Test), None));
+}
+
 #[test]
 fn points_that_an_agent_was_never_told_about_do_not_end_forever() {
     let mut work = checking(queued());

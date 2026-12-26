@@ -18,6 +18,7 @@ mod start_tests;
 mod story_tests;
 pub(in crate::engine) mod team;
 mod together_tests;
+mod unfinished_tests;
 mod user_tests;
 pub(in crate::engine) mod world;
 

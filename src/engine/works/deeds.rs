@@ -253,6 +253,30 @@ mod tests {
         }
     }
 
+    /// GitHub also refuses if it is in trouble, so the user isn't asked at the first one.
+    #[test]
+    fn an_agent_waits_for_github_or_the_step_is_tried_again() {
+        let text = || "It says no.".to_string();
+        let login = PortError::Login {
+            problem: LoginProblem::Rejected,
+            text: text(),
+        };
+        for (error, expected) in [
+            (PortError::Refused(text()), Some(true)),
+            (login, Some(false)),
+            (PortError::Offline, None),
+            (PortError::NoAnswer(text()), None),
+            (PortError::NotSent(text()), None),
+        ] {
+            let again = match no_job(&error) {
+                NoJob::Failed(failure) => Some(failure.again),
+                NoJob::Unreachable => None,
+                _ => panic!("{error:?}"),
+            };
+            assert_eq!(again, expected, "{error:?}");
+        }
+    }
+
     /// Or the work would go on with something that it never got.
     #[test]
     fn an_answer_to_something_else_proves_nothing() {
