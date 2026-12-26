@@ -34,6 +34,10 @@ const NOT_KNOWN: &str =
 const NO_WORDS_LEFT: &str = "The words of this finding can't be read any more, so no agent can fix \
      it. Leave it for a reason, or take the work over. Nothing was changed.";
 
+/// Instead of the words of a comment. It is saved with the finding, and that a comment has no
+/// words is known by it, so it has to stay the same.
+const NOT_THERE: &str = "Nobody could read this comment: it is deleted, or GitHub doesn't show it.";
+
 const IS_ANSWERED: &str = "This is decided already, so nothing was changed. If you want to \
      change it, decide the other points first.";
 const IS_GONE: &str = "The reviewer doesn't see this any more, so nothing was changed. If it is \
@@ -45,7 +49,8 @@ const IS_GONE: &str = "The reviewer doesn't see this any more, so nothing was ch
 pub(super) struct Comment {
     pub id: RemarkId,
     pub place: Option<Place>,
-    pub words: Said,
+    /// `None` if nobody could read them.
+    pub words: Option<Said>,
 }
 
 /// What the writer says that it has fixed. That is only a claim until the next review.
@@ -269,7 +274,7 @@ impl Findings {
                 about: About::Code,
                 criterion: None,
                 place: comment.place,
-                words: comment.words,
+                words: comment.words.or_else(|| Said::of(NOT_THERE))?,
                 weight: Weight::High,
                 state,
                 decision: is_wanted.then_some(Decision::Wants),
@@ -346,6 +351,12 @@ impl Findings {
 fn state_now(finding: &AiFinding, reason: Option<Said>) -> FindingState {
     let is_wanted = finding.decision == Some(Decision::Wants);
     match (&finding.state, reason) {
+        // Whatever a reviewer has said about it, it didn't know what it is about. So the
+        // user decides.
+        (_, Some(reason)) if !is_wanted && finding.words.as_str() == NOT_THERE => {
+            let reply = Reply::No;
+            FindingState::Rejected { reason, reply }
+        }
         (FindingState::Gone { .. }, _) => finding.state.clone(),
         // The user has overruled the writer, whatever it says again.
         (FindingState::Rejected { .. }, _) | (_, Some(_)) if is_wanted => FindingState::Open,
@@ -669,7 +680,7 @@ mod tests {
         let words = Comment {
             id: RemarkId("r1".into()),
             place: None,
-            words: said("Round it"),
+            words: Some(said("Round it")),
         };
 
         let earlier = known.earlier(&work, &sha(), vec![words]);
@@ -717,7 +728,7 @@ mod tests {
         let words = Comment {
             id: RemarkId("r1".into()),
             place: None,
-            words: said("Round it"),
+            words: Some(said("Round it")),
         };
         let leaves = Decision::Rejects(said("Later"));
         let id = id_of(&comment("r1")).expect("an ID");

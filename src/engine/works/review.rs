@@ -84,8 +84,6 @@ const TASK: &str = "Look for what makes the story wrong, unsafe or untrue: mista
     - `checked`: what you have looked at, in a few short sentences, also if you have found \
     nothing.";
 
-const NOT_THERE: &str = "Nobody could read this comment: it is deleted, or GitHub doesn't show it.";
-
 /// What the reviewer was given. Its answer can only be read with it: it names things by
 /// their number.
 #[derive(Clone)]
@@ -222,12 +220,10 @@ impl Words {
                     found: FoundPlace::Unread,
                 })
             });
-            // The reviewer can't agree with a reason then, so the user decides.
-            let words = words.or_else(|| Said::of(NOT_THERE))?;
             let id = id.clone();
-            Some(Comment { id, place, words })
+            Comment { id, place, words }
         });
-        Ok(comments.flatten().collect())
+        Ok(comments.collect())
     }
 }
 
