@@ -4,8 +4,8 @@
 //! The program leads a session of its own, so it has no terminal. A child that
 //! leaves its group is found as well, but only on Linux, and only if it kept
 //! our mark in its environment or its parents still run. If this process is
-//! killed, the guard does the same, but only knows the mark. It ends the group
-//! if one of it has the mark. Where nobody can see that, as on macOS, it trusts
+//! killed, or has no time to wait, the guard does the same, but only knows the
+//! mark. It ends the group if one of it has the mark. Where nobody can see that, as on macOS, it trusts
 //! the number that the program has written into our private folder.
 
 use std::ffi::OsString;
@@ -295,7 +295,8 @@ mod tests {
         let mut runtime = Builder::new_current_thread();
         let runtime = runtime.enable_all().max_blocking_threads(1).build();
         let parent = tempfile::tempdir().expect("temp dir");
-        let folder = RunFolder::create(&parent.path().join("runs"), Vec::new(), None);
+        let runs = parent.path().join("runs");
+        let folder = RunFolder::create(&runs, Vec::new(), None);
         let folder = folder.expect("a folder");
         let ids = parent.path().join("ids");
         // One child leaves the group, so only a search can find it.
@@ -317,8 +318,10 @@ mod tests {
 
             group.end().await;
             drop(group);
+            folder.close();
 
-            wait_until(|| all.is_gone()).await;
+            let is_empty = || fs::read_dir(&runs).expect("read").next().is_none();
+            wait_until(|| all.is_gone() && is_empty()).await;
         });
     }
 }
