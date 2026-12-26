@@ -78,9 +78,7 @@ impl Undo {
         undo.checks.truncate(MOST_UNDONE);
         undo
     }
-}
 
-impl Undo {
     /// As the end of a task.
     pub fn words(&self) -> String {
         match self {

@@ -40,6 +40,9 @@ impl GitHub for World {
             return Err(error);
         }
         let plan = &truth.plan;
+        if plan.is_log_silent && matches!(at, Subject::Log { .. }) {
+            return Err(PortError::NoAnswer("It takes too long.".into()));
+        }
         let known = match at {
             Subject::Talk(_) => {
                 let nothing = Talk {

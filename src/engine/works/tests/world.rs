@@ -132,6 +132,8 @@ pub struct Plan {
     pub failures: BTreeMap<u64, WhyFailed>,
     /// The whole logs of steps, by the ID of the job. Nobody may read the others.
     pub logs: BTreeMap<u64, Log>,
+    /// GitHub sends no log at all.
+    pub is_log_silent: bool,
     /// How the next looks at one of these end, the last one first.
     pub bad_looks: Vec<PortError>,
     /// The failed check is a whole run, not one of its jobs.

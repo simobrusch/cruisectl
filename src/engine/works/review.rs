@@ -192,9 +192,7 @@ impl Words {
             given: Some(outside::Given::Review(given)),
         })
     }
-}
 
-impl Words {
     /// What is known about the work by now.
     pub(super) async fn findings(&self, work: &Work) -> Result<Findings, Failure> {
         let notes = self.book.notes(NoteKind::Finding, work.id).await;

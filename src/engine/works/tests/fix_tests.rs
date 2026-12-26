@@ -305,20 +305,41 @@ async fn a_log_that_nobody_may_read_is_no_reason_to_stop() {
     assert!(check.contains("Nobody could read why it failed"), "{check}");
 }
 
+fn many_jobs() -> Plan {
+    Plan {
+        failures: BTreeMap::from([(RUN, failure((1..=30).map(job).collect()))]),
+        logs: (1..=30).map(|id| (id, log(100))).collect(),
+        is_check_whole_run: true,
+        ..red()
+    }
+}
+
+fn read_logs(stage: &Stage) -> usize {
+    let truth = stage.world.truth();
+    let logs = truth.looked.iter();
+    logs.filter(|at| matches!(at, Subject::Log { .. })).count()
+}
+
+/// Each one can take half a minute.
+#[tokio::test(start_paused = true)]
+async fn after_a_log_that_never_comes_no_other_is_asked_for() {
+    let turns = [finds_nothing(), Turn::fixes("+fix"), finds_nothing()];
+    let plan = Plan {
+        is_log_silent: true,
+        ..many_jobs()
+    };
+    let (stage, id) = office_in(plan, turns).await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(read_logs(&stage), 1);
+}
+
 /// The same limit as for the logs in one order.
 #[tokio::test(start_paused = true)]
 async fn of_many_failed_jobs_only_the_logs_of_the_first_are_read() {
     let turns = [finds_nothing(), Turn::fixes("+fix"), finds_nothing()];
-    let mut plan = red();
-    plan.failures = BTreeMap::from([(RUN, failure((1..=30).map(job).collect()))]);
-    plan.logs = (1..=30).map(|id| (id, log(100))).collect();
-    plan.is_check_whole_run = true;
-    let (stage, id) = office_in(plan, turns).await;
+    let (stage, id) = office_in(many_jobs(), turns).await;
     stage.until_phase(id, Phase::Clean).await;
-    let truth = stage.world.truth();
-    let logs = truth.looked.iter();
-    let logs = logs.filter(|at| matches!(at, Subject::Log { .. })).count();
-    assert_eq!(logs, 20);
+    assert_eq!(read_logs(&stage), 20);
 }
 
 #[tokio::test(start_paused = true)]

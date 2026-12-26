@@ -113,7 +113,8 @@ fn small_findings_only_go_along_with_other_points() {
         ..small(&format!("s{number}"))
     }));
     let order = full.order();
-    assert!(order.asked.len() < 50);
+    let told = order.asked.len();
+    assert!((10..50).contains(&told), "{told}");
     assert_eq!(order.not_told, []);
 }
 
@@ -142,6 +143,19 @@ fn only_small_findings_that_are_open_and_about_the_code_go_along() {
         ..Case::new()
     };
     assert_eq!(case.order().asked, [finding_point("f")]);
+
+    // The next review wasn't sure whether it is.
+    let claimed = AiFinding {
+        state: FindingState::Fixed(head()),
+        ..small("claimed")
+    };
+    let case = Case {
+        told: vec![finding_point("f")],
+        review: Some(review(vec![finding("f", "Leaks."), claimed])),
+        ..Case::new()
+    };
+    let both = [finding_point("f"), finding_point("claimed")];
+    assert_eq!(case.order().asked, both);
 
     // The review is of another commit.
     let mut old = Case {

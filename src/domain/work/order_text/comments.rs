@@ -78,9 +78,11 @@ pub(super) fn finding(
 /// The small findings of the newest review that a change of the files can settle.
 pub(super) fn small(known: &PointFacts, texts: &Texts) -> Vec<(Open, Comment)> {
     let review = known.review.filter(|review| review.commit == *known.head);
-    let findings = review.iter().flat_map(|review| &review.findings);
-    let small = findings.filter(|one| is_small(one) && needs_code(one));
-    let told = small.zip(review).map(|(one, review)| {
+    let Some(review) = review else {
+        return Vec::new();
+    };
+    let small = (review.findings.iter()).filter(|one| is_small(one) && needs_code(one));
+    let told = small.map(|one| {
         let data = of_finding(one, review, known, texts);
         let comment = Comment::new(Rank::Small, data);
         (Open::Finding(one.id.clone()), comment)

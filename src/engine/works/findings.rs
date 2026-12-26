@@ -218,7 +218,9 @@ impl Findings {
     /// All that the next review has to say something about.
     pub fn earlier(&self, work: &Work, head: &Sha, comments: Vec<Comment>) -> Vec<AiFinding> {
         let known = self.with_claims(head).into_iter();
-        let new = comments.into_iter().filter_map(|comment| {
+        // The user can have left one of them since its words were read.
+        let unseen = |comment: &Comment| self.unseen.contains(&comment.id);
+        let new = comments.into_iter().filter(unseen).filter_map(|comment| {
             let point = Open::Remark(comment.id);
             let rejection = work.rejected.iter().find(|old| old.point == point)?;
             Some(AiFinding {
@@ -667,6 +669,22 @@ mod tests {
         let work = work(&[(comment("r1"), "...")]);
         let notes = vec![review(Vec::new())];
         assert_eq!(standing(notes, &work), disputed(comment("r1")));
+    }
+
+    /// Its words are read before the story, which can take minutes.
+    #[test]
+    fn a_comment_that_the_user_has_left_meanwhile_is_no_question_to_the_reviewer() {
+        let work = work(&[(comment("r1"), WHY)]);
+        let words = Comment {
+            id: RemarkId("r1".into()),
+            place: None,
+            words: said("Round it"),
+        };
+        let leaves = Decision::Rejects(said("Later"));
+        let id = id_of(&comment("r1")).expect("an ID");
+        let notes = vec![review(Vec::new()), decision_note(&id, &leaves)];
+        let known = Findings::of(&loaded(notes), &work);
+        assert_eq!(known.earlier(&work, &sha(), vec![words]), []);
     }
 
     fn fixed(notes: Vec<Note>, at: &str, asked: &[&str], fixed: &[&str]) -> Option<Note> {

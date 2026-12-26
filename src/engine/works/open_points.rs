@@ -169,8 +169,9 @@ impl Words {
                 Err(
                     error @ (PortError::Offline | PortError::Busy { .. } | PortError::NotSent(_)),
                 ) => return Err(no_job(&error)),
-                // The few lines near the error are there, and one log that never comes must
-                // not hold up the work.
+                // The few lines near the error are there. They must not wait for a log that
+                // never comes, and the others would hardly come either.
+                Err(PortError::NoAnswer(_)) => break,
                 _ => {}
             }
         }

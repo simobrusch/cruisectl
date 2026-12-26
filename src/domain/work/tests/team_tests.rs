@@ -104,6 +104,18 @@ fn sent_back_with_a_conflict() -> Work {
     back.work
 }
 
+/// The team can have it only once the rest is done, so this goes the same way.
+#[test]
+fn a_conflict_is_also_merged_first_if_the_user_wants_the_rest() {
+    let work = Work {
+        open: vec![Open::Conflict(vec![]), order(1, "rename x")],
+        ..until_clean(&checking(queued()))
+    };
+    let asked = told(&work, ready(facts(&work))).work;
+    assert!(matches!(need(&asked), Need::NotFinished { .. }));
+    assert_eq!(does(&wish(&asked, Wish::Go)), Step::MergeMain);
+}
+
 /// As long as the merge hasn't begun, there is nothing in the folder that an agent could solve.
 #[test]
 fn a_conflict_is_merged_before_the_agent_gets_an_order() {
