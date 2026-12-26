@@ -130,6 +130,7 @@ mod tests {
         let short = "A name that is longer than an… (ID 2)";
         assert_eq!(called_in_a_row(&two, 2, name), short);
         assert_eq!(called_in_a_row(&two[1..], 2, name), name);
+        assert_eq!(called_in_a_row(&[], 2, "O\u{202e}ne"), "One");
     }
 
     #[test]
