@@ -4,7 +4,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::domain::{Deed, Effort, Made};
-use crate::github::deeds::fixture::{about, changes, found, github, head, now, pr, send};
+use crate::github::deeds::fixture::{
+    about, changes, found, found_without_time, github, head, now, pr, send,
+};
 use crate::github::error::Failed;
 use crate::github::fake::{API, Data, Reply};
 use crate::github::reader::Reader;
@@ -207,19 +209,38 @@ async fn a_lost_wish_to_copilot_is_only_found_or_unclear() {
     }
 }
 
-/// An older wish could pass for the lost one.
-#[tokio::test(start_paused = true)]
-async fn a_wish_to_copilot_that_nobody_knows_the_time_of_is_unclear() {
+fn wish_of(by: u64) -> Data {
     let event = json!({
         "createdAt": "2026-12-24T10:00:05Z",
-        "actor": {"databaseId": 101},
+        "actor": {"databaseId": by},
         "requestedReviewer": {"login": "Copilot"},
     });
     let pr = json!({"timelineItems": {"nodes": [event]}});
-    let data = Data::default().query("LastWishes", about(&pr));
-    let (_fake, client) = github(data).await;
-    let sent = Sent::default();
-    let on = Reader::new(client.for_user());
-    let found = super::find(&on, &copilot(Effort::Lite), &sent).await;
-    assert_eq!(found, Ok(Found::Unclear));
+    Data::default().query("LastWishes", about(&pr))
+}
+
+/// An older wish could pass for the lost one.
+#[tokio::test(start_paused = true)]
+async fn a_wish_to_copilot_that_nobody_knows_the_time_of_is_unclear() {
+    let found = found_without_time(wish_of(101), &copilot(Effort::Lite)).await;
+    assert_eq!(found, Found::Unclear);
+}
+
+/// The user can have logged in as somebody else since, and a second wish costs again.
+#[tokio::test(start_paused = true)]
+async fn a_lost_wish_of_an_earlier_login_is_found_too() {
+    let find = async |by: u64| {
+        let (_fake, client) = github(wish_of(by)).await;
+        let sent = Sent {
+            since: Some("2026-12-24T10:00:05Z".parse().expect("a time")),
+            earlier: vec!["102".into()],
+            ..Sent::default()
+        };
+        let reader = Reader::new(client.for_user());
+        super::find(&reader, &copilot(Effort::Lite), &sent).await
+    };
+    for ours in [101, 102] {
+        assert_eq!(find(ours).await, Ok(Found::Made(Made::Done)), "{ours}");
+    }
+    assert_eq!(find(103).await, Ok(Found::Unclear));
 }

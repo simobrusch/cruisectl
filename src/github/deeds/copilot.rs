@@ -135,9 +135,10 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
     let wishes = about::<Wishes>(on, pr, LAST_WISHES).await?;
     let is_mine = |event: &Event| {
         let by = event.actor.as_ref().and_then(|by| by.database_id);
+        let by = by.map(|by| by.to_string());
         let whom = event.requested_reviewer.as_ref();
         let whom = whom.and_then(|whom| whom.login.as_ref());
-        by.is_some_and(|by| by.to_string() == on.me().id)
+        by.is_some_and(|by| by == on.me().id || sent.earlier.contains(&by))
             && whom.is_some_and(|whom| is_copilot(whom))
             && event.created_at.is_some_and(|at| at >= since)
     };
