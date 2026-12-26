@@ -146,3 +146,19 @@ fn only_a_full_disk_is_no_failure_of_the_tests() {
     let failure = has_passed(TestStop::DiskFull, None).expect_err("no result");
     assert!(failure.again, "{failure:?}");
 }
+
+/// The login of Git can lack a right that the one of cruisectl has.
+#[test]
+fn a_workflow_that_git_may_not_push_is_a_question_with_a_way_out() {
+    let note = "[remote rejected] (refusing to allow an OAuth App to create or update workflow \
+        `.github/workflows/ci.yml` without `workflow` scope)";
+    let failure = failed(GitError::Rejected(note.into()));
+    assert!(
+        failure.why.contains("gh auth refresh -s workflow"),
+        "{failure:?}"
+    );
+    assert!(!failure.again);
+
+    let other = failed(GitError::Rejected("[rejected] (fetch first)".into()));
+    assert!(other.again && !other.why.contains("workflow"), "{other:?}");
+}

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::outside::Tested;
 use crate::agent::TestStop;
+use crate::domain::pr_text::TestsRun;
 use crate::domain::work::Tree;
 use crate::store::{Loaded, Note};
 
@@ -61,6 +62,20 @@ pub(super) fn note(tested: &Tested, at: Timestamp) -> Note {
         id: ID.into(),
         version: VERSION,
         json: json!(kept),
+    }
+}
+
+/// What is known about the tests of these files. A run on others says nothing about them.
+pub(super) fn state(notes: &Loaded<Note>, files: Option<&Tree>) -> TestsRun {
+    let note = notes.items.iter().find(|note| note.id == ID);
+    let note = note.filter(|note| note.version == VERSION);
+    let kept = note.and_then(|note| serde_json::from_value::<Kept>(note.json.clone()).ok());
+    match kept.filter(|kept| Some(&kept.tree) == files) {
+        Some(Kept { command: None, .. }) => TestsRun::NoCommand,
+        Some(Kept {
+            passed: Some(true), ..
+        }) => TestsRun::Passed,
+        _ => TestsRun::Unknown,
     }
 }
 

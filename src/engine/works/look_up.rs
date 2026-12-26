@@ -1,8 +1,9 @@
 //! Finds out what a step did whose end nobody has heard of. It changes nothing,
 //! and whatever it can't tell is unclear.
 
-use super::deeds::{ask, no_look, result_of};
+use super::deeds::{Asked, ask, no_look, result_of};
 use super::outside::Failure;
+use super::sent::sought;
 use super::shelf::Hub;
 use crate::clean::clean;
 use crate::domain::work::{Found, Merged, Step, StepRecord, WorkPlace, Yield};
@@ -15,7 +16,8 @@ pub(super) async fn look_up(hub: &Hub, saved: &SavedWork, record: &StepRecord) -
     match record.step {
         Step::Open => look.at_the_pr().await,
         Step::AskCopilot => look.at_the_review().await,
-        Step::Describe | Step::Rerun { .. } => look.at_the_deed(None).await,
+        Step::Describe => look.at_the_text().await,
+        Step::Rerun { .. } => look.at_the_deed(None).await,
         _ => look.in_the_folder().await,
     }
 }
@@ -138,10 +140,22 @@ impl Look<'_> {
     /// Lets GitHub look for the deed of this step. With `since`, it was sent at
     /// that time.
     async fn at_the_deed(&self, since: Option<jiff::Timestamp>) -> Found {
-        let asked = match ask(self.hub, self.saved, self.record).await {
-            Ok(asked) => asked,
-            Err(failure) => return failed(&failure),
-        };
+        match ask(self.hub, self.saved, self.record).await {
+            Ok(asked) => self.seek(&asked, since).await,
+            Err(failure) => failed(&failure),
+        }
+    }
+
+    /// The same for a text that was saved before it was sent.
+    async fn at_the_text(&self) -> Found {
+        match sought(self.hub, self.saved, self.record).await {
+            Ok(Some((asked, since))) => self.seek(&asked, since).await,
+            Ok(None) => Found::NotDone,
+            Err(failure) => failed(&failure),
+        }
+    }
+
+    async fn seek(&self, asked: &Asked, since: Option<jiff::Timestamp>) -> Found {
         let sent = Sent { since, id: None };
         let hands = &self.hub.outside.hands;
         let repo = &self.saved.work.repo;
@@ -156,7 +170,7 @@ impl Look<'_> {
     }
 
     async fn at_the_pr(&self) -> Found {
-        let found = self.at_the_deed(None).await;
+        let found = self.at_the_text().await;
         let Found::Done(Yield::Opened(id)) = &found else {
             return found;
         };

@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner, TestEnd, TestStop};
 use crate::domain::Sha;
+use crate::domain::pr_text::Places;
 use crate::domain::weakened::{Agreed, WeakChange};
 use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, WorkId, WorkPlace,
@@ -128,6 +129,17 @@ pub struct Guide {
     pub left_out: Vec<String>,
 }
 
+/// The text that the main branch has for the description of a new pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoTemplate {
+    None,
+    Text(String),
+    /// Only a person can choose.
+    Several,
+    /// It is there but can't be read, or the settings name one that isn't there.
+    Unread,
+}
+
 /// The work folders, and all that Git and the tests do in them. Every call ends
 /// only when nothing of it runs any more. An error of a call that only reads
 /// means that nobody could look.
@@ -164,6 +176,18 @@ pub trait Folders: Send + Sync {
 
     /// `CLAUDE.md` and `AGENTS.md` as the main branch had them at the last fetch.
     async fn guide(&self, work: &WorkPlace) -> Result<Guide, Failure>;
+
+    /// The template of the main branch as it was at the last fetch. `wanted` is its path in
+    /// the settings.
+    async fn template(
+        &self,
+        work: &WorkPlace,
+        wanted: Option<&str>,
+    ) -> Result<RepoTemplate, Failure>;
+
+    /// The names of folders of this computer that an agent can have learned here, and that
+    /// nobody else should read.
+    async fn places(&self, work: &WorkPlace) -> Result<Places, Failure>;
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure>;
 
@@ -234,6 +258,11 @@ pub trait Script: Send + Sync {
     /// What the agent has said after it came to its end.
     async fn read(&self, saved: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading;
 
+    /// What to keep of the words of an agent that has changed files.
+    fn notes(&self, _: &StepRecord, _: &AgentEnd) -> Vec<(NoteKind, Note)> {
+        Vec::new()
+    }
+
     /// What to remember if the story has changed since an agent has read it last. Nobody
     /// is held up by a service that doesn't answer.
     async fn look_again(&self, saved: &SavedWork) -> Option<ToldStory>;
@@ -267,6 +296,9 @@ pub trait Book: Send + Sync {
     async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
+
+    /// Saves a note while a step runs, before something happens that it is about.
+    async fn keep(&self, work: WorkId, kind: NoteKind, note: Note) -> Result<(), StoreError>;
 
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError>;
 }

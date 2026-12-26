@@ -6,9 +6,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::deeds::{Answered, ask, made};
+use super::deeds::{Answered, ask, made, same_login};
 use super::drive::Outcome;
 use super::outside::{Assignment, Cut, Failure, Reading};
+use super::sent::prepare;
 use super::shelf::Hub;
 use super::test_run;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
@@ -125,7 +126,7 @@ impl Task {
             Step::Open | Step::AskCopilot | Step::Describe | Step::Rerun { .. }
         );
         if on_github {
-            return self.on_github().await;
+            return self.on_github(extra).await;
         }
         let place = self.place();
         let _folder = tokio::select! {
@@ -185,6 +186,7 @@ impl Task {
             }
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
+                same_login(&self.hub, &self.saved).await?;
                 extra.story = tokio::select! {
                     biased;
                     () = self.stop.cancelled() => return Ok(Cut::Stopped),
@@ -247,13 +249,27 @@ impl Task {
         }
     }
 
-    async fn on_github(&self) -> Ending {
-        let asked = match ask(&self.hub, &self.saved, &self.record).await {
+    async fn on_github(&self, extra: &mut Extra) -> Ending {
+        let (hub, saved, record) = (&self.hub, &self.saved, &self.record);
+        let asked = match record.step {
+            Step::Open | Step::Describe => {
+                let prepared = prepare(hub, saved, record).await;
+                prepared.map(|(asked, kept)| (asked, Some(kept)))
+            }
+            _ => ask(hub, saved, record).await.map(|asked| (asked, None)),
+        };
+        let (asked, kept) = match asked {
             Ok(asked) => asked,
             Err(failure) => return Ending::Is(failed(failure)),
         };
-        let sent = self.hub.outside.hands.make(&asked.me, &asked.deed).await;
-        match made(&self.record, &self.saved.work.repo, sent) {
+        let sent = hub.outside.hands.make(&asked.me, &asked.deed).await;
+        let answer = made(record, &saved.work.repo, sent);
+        let known = kept.and_then(|kept| kept.after(&answer));
+        extra
+            .notes
+            .extend(known.map(|note| (NoteKind::Proof, note)));
+        match answer {
+            Answered::Theirs(why) => Ending::Is(StepEnd::Done(Yield::Noted(why))),
             Answered::Done(result) => Ending::Is(StepEnd::Done(result)),
             Answered::Failed(failure) => Ending::Is(failed(failure)),
             Answered::Unclear => Ending::Unclear,
@@ -397,7 +413,10 @@ impl Task {
         match outside.script.read(&self.saved, &self.record, end).await {
             Reading::Plan(text) => done(Yield::Plan(text)),
             Reading::Built(answers) => match outside.folders.tree(place).await {
-                Ok(tree) => done(Yield::Files { tree, answers }),
+                Ok(tree) => {
+                    let notes = outside.script.notes(&self.record, end);
+                    (StepEnd::Done(Yield::Files { tree, answers }), notes)
+                }
                 Err(failure) => (failed(failure), nothing),
             },
             Reading::Reviewed(findings) => {

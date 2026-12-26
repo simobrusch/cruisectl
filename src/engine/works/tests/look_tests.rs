@@ -141,6 +141,7 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
         id: id.clone(),
         branch: "feat/pay-1".into(),
         title: "An earlier try".into(),
+        body: String::new(),
         state: State::Closed(fixtures::at(1)),
         part: None,
         asked: Vec::new(),

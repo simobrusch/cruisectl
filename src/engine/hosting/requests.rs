@@ -1,9 +1,14 @@
 //! What the user wants from the works.
 
+use std::time::Duration;
+
+use tokio::time::timeout;
+
 use super::Host;
+use super::sources::tells_everybody;
 use crate::ai::Program;
 use crate::clean::clean;
-use crate::config::{AgentEntry, Config, RepoConfig};
+use crate::config::{AgentEntry, Config, DEFAULT_BRANCH, RepoConfig};
 use crate::domain::Story;
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
@@ -17,6 +22,8 @@ const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothin
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Look at the story again first.";
 const NO_REASON: &str = "Write why this is fine.";
+/// How long the user waits for GitHub when they hand a story over.
+const ABOUT_LIMIT: Duration = Duration::from_secs(10);
 /// The programs that can do a step of a work without anybody beside them.
 const ABLE: [Program; 2] = [Program::Claude, Program::OpenCode];
 
@@ -46,12 +53,13 @@ impl Engine {
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
         model_of(&config, repo, &agent)?;
+        let hides = self.hides_stories(&config, repo).await;
         let story = self.story_for(&order)?;
-        let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+        let branch = branch_of(&repo.branch, &story, hides)?;
         let new = NewWork {
             story: story.key,
             repo: repo.github.clone().unwrap_or(order.repo),
-            branch: branch.map_err(|error| error.to_string())?,
+            branch,
             beside: Beside {
                 account: order.account,
                 agent: Some(agent.clone()),
@@ -62,6 +70,19 @@ impl Engine {
         let text = format!("{} is handed to {agent}.", new.story);
         host.works.add(new).await?;
         Ok(text)
+    }
+
+    /// Whether strangers could read the names of branches, and the user hasn't allowed them to
+    /// read about stories. If GitHub doesn't tell, they could.
+    async fn hides_stories(&self, config: &Config, repo: &RepoConfig) -> bool {
+        let name = repo.github.as_deref().unwrap_or_default();
+        if tells_everybody(config, name) {
+            return false;
+        }
+        let github = self.ports().github.clone();
+        let about = timeout(ABOUT_LIMIT, github.about_repo(name)).await;
+        let is_public = about.ok().and_then(Result::ok).and_then(|it| it.is_public);
+        is_public != Some(false)
     }
 
     /// The story, if the user still has the accounts that they saw.
@@ -76,6 +97,18 @@ impl Engine {
         let story = stories.find(|story| story.key == order.story);
         story.cloned().ok_or_else(|| missing(&order.story))
     }
+}
+
+/// The key is no secret, and without it nobody would find the story again.
+fn branch_of(pattern: &str, story: &Story, hides_title: bool) -> Result<String, String> {
+    let name = |pattern, title| branch_name(pattern, &story.key, title, &story.kind);
+    let branch = if hides_title {
+        // The pattern can have nothing but the title.
+        name(pattern, "").or_else(|_| name(DEFAULT_BRANCH, ""))
+    } else {
+        name(pattern, &story.title)
+    };
+    branch.map_err(|error| error.to_string())
 }
 
 impl Host {

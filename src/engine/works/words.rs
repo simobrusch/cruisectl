@@ -13,7 +13,9 @@ use tokio::time::timeout;
 
 use super::build::{self, Undo};
 use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
-use super::{commit, plan, test_run};
+use super::saying::Saying;
+use super::texts::PrMeans;
+use super::{plan, test_run};
 use crate::agent::live::story_data;
 use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
 use crate::ai::Choice;
@@ -21,14 +23,15 @@ use crate::clean::clean_lines;
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::{Before, Facts, LoopRules, Open, PrState, Step, StepRecord};
 use crate::domain::{Evidence, Fingerprint, Gap, Sha, StoryDetails};
+use crate::engine::log::Hidden;
 use crate::ports::{GitHub, LoopDeed};
-use crate::store::{NoteKind, SavedWork, StoreError, ToldStory};
+use crate::store::{Note, NoteKind, SavedWork, StoreError, ToldStory};
 
 const NOT_YET: &str = "This version of cruisectl can't do that yet";
 /// How long nothing may move before an agent counts as stalled.
 const QUIET: Duration = Duration::from_secs(10 * 60);
 /// How long a push waits for the story.
-const LOOK: Duration = Duration::from_secs(30);
+pub(super) const LOOK: Duration = Duration::from_secs(30);
 /// In bytes, of each file of the guide. An agent hardly keeps more in mind, and it can
 /// read the rest in its folder.
 const MOST_GUIDE: usize = 64 * 1024;
@@ -43,6 +46,9 @@ pub trait Sources: Send + Sync {
 
     /// What the settings say now.
     async fn means(&self, saved: &SavedWork) -> Result<Means, Failure>;
+
+    /// What matters for the pull request.
+    async fn pr(&self, saved: &SavedWork) -> Result<PrMeans, Failure>;
 }
 
 /// What a work may use.
@@ -60,7 +66,10 @@ pub struct Words {
     pub sources: Arc<dyn Sources>,
     pub folders: Arc<dyn Folders>,
     pub book: Arc<dyn Book>,
+    pub github: Arc<dyn GitHub>,
     pub clock: Arc<dyn Clock>,
+    /// The logins that cruisectl knows.
+    pub hidden: Hidden,
 }
 
 /// The part of each answer that lets an agent say no.
@@ -90,6 +99,8 @@ const FAILED_TESTS: &str = "- `failed_tests`: how the last run of the tests fail
     allow or install it.\n";
 const TO_UNDO: &str = "- `undo`: weakened checks that the user wants back: what happened to each, and \
     the texts before and after, if there are any. The end of a long text is cut off.\n";
+const HEADINGS: &str = "- `template_headings`: the headings in the template of this repo for pull \
+    requests.\n";
 const LEFT_OUT: &str = "- `left_out`: what is missing in `data`.\n";
 const HAS_CHANGED: &str = "The story has changed since you have read it last. Read it again, and \
     follow what it says now.";
@@ -271,7 +282,7 @@ impl Words {
     }
 }
 
-fn unread(error: &StoreError) -> Failure {
+pub(super) fn unread(error: &StoreError) -> Failure {
     Failure {
         why: error.to_string().trim_end_matches('.').into(),
         again: true,
@@ -342,6 +353,12 @@ impl Script for Words {
             NO_TESTS
         };
         briefing.explain("test_command", means.test.clone().into(), words);
+        if step != Step::Plan {
+            let headings = self.headings(saved).await;
+            if !headings.is_empty() {
+                briefing.explain("template_headings", headings.into(), HEADINGS);
+            }
+        }
         let has_begun = self
             .add_course(&mut briefing, saved, record, &wanted, told.changed)
             .await?;
@@ -388,6 +405,12 @@ impl Script for Words {
         }
     }
 
+    fn notes(&self, _: &StepRecord, end: &AgentEnd) -> Vec<(NoteKind, Note)> {
+        let said = end.answer.as_ref().and_then(Saying::read);
+        let note = said.map(|said| (NoteKind::Proof, said.note()));
+        note.into_iter().collect()
+    }
+
     async fn look_again(&self, saved: &SavedWork) -> Option<ToldStory> {
         // A push hardly waits for it. Whoever reviews the change reads the story anyway.
         let story = timeout(LOOK, self.sources.story(saved)).await.ok()?.ok()?;
@@ -401,11 +424,15 @@ impl Script for Words {
     }
 
     async fn message(&self, saved: &SavedWork) -> Result<String, Failure> {
-        Ok(commit::message(saved))
+        self.commit_message(saved).await
     }
 
-    async fn deed(&self, _: &SavedWork, _: &StepRecord) -> Result<LoopDeed, Failure> {
-        not_yet()
+    async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
+        match record.step {
+            Step::Open => self.opened(saved, record).await,
+            Step::Describe => self.described(saved, record).await,
+            _ => not_yet(),
+        }
     }
 
     async fn facts(&self, _: &dyn GitHub, _: &SavedWork) -> Facts {

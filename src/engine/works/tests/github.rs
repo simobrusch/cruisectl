@@ -33,6 +33,26 @@ impl GitHub for World {
         })
     }
 
+    async fn about_repo(&self, _: &str) -> Result<AboutRepo, PortError> {
+        self.connected().await?;
+        let truth = self.truth();
+        let plan = &truth.plan;
+        if plan.hides_repo {
+            return Err(PortError::Refused("Not found.".into()));
+        }
+        let me = plan.me.as_deref().unwrap_or(ME);
+        Ok(AboutRepo {
+            me: Person {
+                id: if plan.has_other_login { "other" } else { me }.into(),
+                name: "alex".into(),
+            },
+            is_public: Some(plan.is_public),
+            base: "main".into(),
+            titles: plan.titles.clone(),
+            templates: Vec::new(),
+        })
+    }
+
     async fn look(&self, _: &Subject) -> Result<Content, PortError> {
         Err(PortError::Offline)
     }
@@ -88,6 +108,9 @@ impl LoopHands for World {
         if !self.is_logged_in(me) {
             return Err(PortError::NotSent(OTHER_LOGIN.into()));
         }
+        if let Some(why) = self.truth().is_of_somebody(deed) {
+            return Err(PortError::Theirs(why.into()));
+        }
         let made = self.truth().make(deed);
         self.point().await;
         if self.loses_answer() {
@@ -127,6 +150,10 @@ impl Truth {
             LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() != Some(part),
             _ => true,
         };
+        let done = match deed {
+            LoopDeed::Describe { .. } if self.plan.has_busy_colleague => Made::DoneOver,
+            _ => Made::Done,
+        };
         // The same text once more changes nothing.
         self.deeds.extend(is_new.then(|| format!("{deed:?}")));
         match deed {
@@ -134,6 +161,7 @@ impl Truth {
                 repo,
                 branch,
                 title,
+                body,
                 ..
             } => {
                 let is_same = |pr: &FakePr| pr.branch == *branch;
@@ -149,14 +177,16 @@ impl Truth {
                     branch: branch.clone(),
                     title: title.clone(),
                     state: State::Open,
-                    part: None,
+                    body: body.clone(),
+                    part: own_part(body).ok().map(String::from),
                     asked: is_asked.then_some(head).into_iter().collect(),
                 });
                 return Made::Opened(id);
             }
             LoopDeed::Describe { pr, part, was } => {
                 let pr = self.pr(pr);
-                assert_eq!(pr.part, was.0, "somebody else changed it");
+                let now = pr.part.as_deref().map_or(PartHash(None), part_hash);
+                assert_eq!(now, *was, "somebody else changed it");
                 pr.part = Some(part.clone());
             }
             LoopDeed::AskCopilot { pr, head, .. } => {
@@ -171,12 +201,34 @@ impl Truth {
             }
             LoopDeed::Answer { .. } => panic!("GitHub gets an answer"),
         }
-        Made::Done
+        done
+    }
+
+    /// As the real one says it if our part isn't the one that we know.
+    fn is_of_somebody(&mut self, deed: &LoopDeed) -> Option<&'static str> {
+        let LoopDeed::Describe { pr, was, part } = deed else {
+            return None;
+        };
+        if !self.plan.has_editors {
+            return None;
+        }
+        let now = self.pr(pr).part.clone();
+        let is_ours = now.as_deref().map_or(PartHash(None), part_hash) == *was;
+        (!is_ours && now.as_ref() != Some(part)).then_some("Somebody changed it.")
     }
 
     fn find(&mut self, deed: &LoopDeed, sent: &Sent) -> Sought {
         if Deed::from(deed.clone()).is_sought_by_time() && sent.since.is_none() {
             return Sought::Unclear;
+        }
+        // As the real one, it doesn't say that something wasn't made if a person can have
+        // changed it since.
+        if let LoopDeed::Describe { pr, part, was } = deed {
+            let now = self.pr(pr).part.clone();
+            let hash = now.as_deref().map_or(PartHash(None), part_hash);
+            if now.as_ref() != Some(part) && hash != *was {
+                return Sought::Unclear;
+            }
         }
         let is_done = match deed {
             LoopDeed::Open { branch, .. } => {
@@ -191,7 +243,8 @@ impl Truth {
             LoopDeed::Answer { .. } => panic!("GitHub is asked for an answer"),
         };
         if is_done {
-            Sought::Made(Made::Done)
+            let is_over = matches!(deed, LoopDeed::Describe { .. }) && self.plan.has_busy_colleague;
+            Sought::Made(if is_over { Made::DoneOver } else { Made::Done })
         } else {
             Sought::NotMade(None)
         }

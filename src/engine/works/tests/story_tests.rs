@@ -6,6 +6,7 @@ use super::*;
 use crate::ai::Program;
 use crate::domain::samples;
 use crate::domain::weakened::{ControlFile, Controls};
+use crate::engine::log::Hidden;
 
 /// The message of a commit for the story of the tests.
 fn plan() -> Plan {
@@ -33,7 +34,8 @@ fn jobs(stage: &Stage) -> Vec<StepJob> {
 /// What our tests said last, as it is saved.
 fn tests(stage: &Stage, id: WorkId) -> Value {
     let store = stage.store.lock().expect("the store");
-    let notes = store.notes(NoteKind::Proof, id).expect("load").items;
+    let mut notes = store.notes(NoteKind::Proof, id).expect("load").items;
+    notes.retain(|note| note.id == "tests");
     assert_eq!(notes.len(), 1);
     assert_eq!((notes[0].id.as_str(), notes[0].version), ("tests", 1));
     notes[0].json.clone()
@@ -54,18 +56,18 @@ fn gave_up(words: &str) -> Hold {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_story_goes_from_its_plan_to_a_commit_on_github() {
+async fn a_story_goes_from_its_plan_to_a_draft_on_github() {
     let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
 
     let hold = stage.until_held(id).await;
 
-    // Opening the pull request comes with a later version.
+    // The review comes with a later version.
     let Hold::Needs(Need::StepFailed { step, why }) = hold else {
         panic!("{hold:?}");
     };
-    assert_eq!(step, Step::Open);
+    assert_eq!(step, Step::AskCopilot);
     assert_eq!(why, "This version of cruisectl can't do that yet");
-    assert_eq!(stage.world.truth().deeds, ["push start+form"]);
+    assert_eq!(stage.world.truth().deeds, ["push start+form", "Open"]);
     let jobs = jobs(&stage);
     assert_eq!(jobs.len(), 2);
     let (plan, build) = (&jobs[0], &jobs[1]);
@@ -888,7 +890,9 @@ fn words(stage: &Stage) -> Words {
         sources: team,
         folders: stage.world.clone(),
         book: stage.book.clone(),
+        github: stage.world.clone(),
         clock: stage.world.clone(),
+        hidden: Hidden::default(),
     }
 }
 

@@ -10,7 +10,7 @@ use crate::domain::fixtures::at;
 use crate::domain::work::Work;
 use crate::domain::{JiraAccount, samples};
 use crate::engine::hosting::Now;
-use crate::engine::works::{Failure, Means, Sources};
+use crate::engine::works::{Failure, Means, PrMeans, Sources};
 use crate::store::{Beside, SavedWork};
 
 fn failure<T>(why: &str, again: bool) -> Result<T, Failure> {
@@ -36,6 +36,14 @@ fn saved(account: Option<JiraAccount>) -> SavedWork {
 
 /// With these settings of the repo, whose folder is there or not.
 async fn means(settings: &str, has_folder: bool, saved: &SavedWork) -> Result<Means, Failure> {
+    in_settings(settings, has_folder, async |now| now.means(saved).await).await
+}
+
+async fn in_settings<T>(
+    settings: &str,
+    has_folder: bool,
+    ask: impl AsyncFnOnce(Now) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let home = tempfile::tempdir().expect("temp dir");
     if has_folder {
         std::fs::create_dir(home.path().join("billing")).expect("create");
@@ -47,8 +55,8 @@ async fn means(settings: &str, has_folder: bool, saved: &SavedWork) -> Result<Me
         config.map_err(|problems| problems[0].to_string())
     };
     let t = new_engine();
-    let means = Now::new(&t.engine, Arc::new(read)).means(saved).await;
-    means.map_err(|failure| Failure {
+    let answer = ask(Now::new(&t.engine, Arc::new(read))).await;
+    answer.map_err(|failure| Failure {
         why: failure.why.replace(&*home.path().to_string_lossy(), "~"),
         ..failure
     })
@@ -205,6 +213,55 @@ async fn the_settings_of_now_say_what_an_agent_may_use() {
     assert_eq!((means.turns, means.rules.step_seconds), (7, 5 * 60));
     assert_eq!(means.rules.micro_dollars, 3_000_000);
     assert_eq!(means.test.as_deref(), Some("just test"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_settings_of_now_say_what_a_pull_request_looks_like() {
+    let work = saved(None);
+    let of =
+        async |settings: &str| in_settings(settings, true, async |now| now.pr(&work).await).await;
+    let lines = "pr_title = \"{key} {title}\"\npr_template = \"docs/pr.md\"\npublic_story = true";
+    let repo = of_repo(lines).replace("claude", "claude: opus");
+    let expected = PrMeans {
+        pattern: Some("{key} {title}".into()),
+        template: Some("docs/pr.md".into()),
+        public_story: true,
+        model: Some("opus".into()),
+        kind: String::new(),
+    };
+    assert_eq!(of(&repo).await, Ok(expected));
+    assert_eq!(of(&of_repo("")).await, Ok(PrMeans::default()));
+
+    // Another folder of the repo, which is missing right now, could say no.
+    let other = repo.replace("~/billing", "~/away");
+    let both = of(&format!("{repo}{other}")).await.expect("means");
+    assert!(!both.public_story);
+}
+
+/// The type of the pull request follows it.
+#[tokio::test(start_paused = true)]
+async fn the_kind_of_a_story_is_known_from_the_board() {
+    let office = Office::open(Plan::default()).await;
+    let read = office.settings.clone();
+    drop(read);
+    let engine = &office.t.engine;
+    let text = of_repo("").replace("~/billing", &office.home.path().display().to_string());
+    let sources = Now::new(
+        engine,
+        Arc::new(move |_| Config::parse(&text, None).map_err(|_| "broken".to_string())),
+    );
+    let story = office
+        .t
+        .now()
+        .stories
+        .iter()
+        .find(|it| it.key == key(STORY))
+        .cloned();
+    let ours = saved(office.t.now().account.clone());
+    let means = sources.pr(&ours).await.expect("means");
+    assert_eq!(means.kind, story.expect("a story").kind);
+    let theirs = saved(Some(other_site()));
+    assert_eq!(sources.pr(&theirs).await.expect("means").kind, "");
 }
 
 #[tokio::test(start_paused = true)]

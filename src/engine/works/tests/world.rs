@@ -33,6 +33,7 @@ pub struct FakePr {
     pub id: PrId,
     pub branch: String,
     pub title: String,
+    pub body: String,
     pub state: State,
     pub part: Option<String>,
     /// The commits for which Copilot was asked.
@@ -117,6 +118,18 @@ pub struct Plan {
     pub has_no_tests: bool,
     /// The guide on the main branch.
     pub guide: Guide,
+    /// The template of the main branch for pull requests.
+    pub template: Option<String>,
+    /// Everybody can read the repo.
+    pub is_public: bool,
+    /// GitHub doesn't say anything about the repo.
+    pub hides_repo: bool,
+    /// Somebody else changes a description at the same moment as we do.
+    pub has_busy_colleague: bool,
+    /// People can change our part of a description.
+    pub has_editors: bool,
+    /// The titles of the pull requests that were merged last.
+    pub titles: Vec<String>,
 }
 
 #[derive(Default)]

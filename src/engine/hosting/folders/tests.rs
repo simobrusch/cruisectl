@@ -26,6 +26,7 @@ use crate::pty::Network;
 mod crashes;
 mod failures;
 mod leftovers;
+mod texts;
 
 const BRANCH: &str = "feat/PAY-142-round-totals";
 

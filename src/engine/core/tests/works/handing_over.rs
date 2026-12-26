@@ -14,7 +14,8 @@ async fn a_story_that_is_handed_over_is_shown_and_built() {
     assert_eq!((&work.story, &*work.repo), (&key(STORY), REPO));
     assert_eq!(work.account, office.t.now().account);
     assert_eq!(work.agent.as_deref(), Some("claude"));
-    assert!(work.branch.starts_with("feat/PAY-155-"), "{}", work.branch);
+    // Nobody has told whether the repo is public.
+    assert_eq!(work.branch, "feat/PAY-155");
 
     let work = office.until_phase(Phase::Clean).await;
     assert!(work.pr.is_some());
@@ -25,6 +26,32 @@ async fn a_story_that_is_handed_over_is_shown_and_built() {
             .into_iter()
             .any(|reason| reason == "ready for the team")
     );
+}
+
+/// Everybody can read the name of a branch in a public repo.
+#[tokio::test(start_paused = true)]
+async fn a_public_branch_does_not_tell_the_title_of_the_story() {
+    let pattern = "branch = \"{type}/{key}-{title}\"";
+    for (settings, is_public, tells) in [
+        (pattern, Some(true), false),
+        (pattern, None, false),
+        (pattern, Some(false), true),
+        ("public_story = true", Some(true), true),
+        ("branch = \"{title}\"", Some(true), false),
+    ] {
+        let office = Office::open(Plan::default()).await;
+        *office.t.fake.is_public.lock().expect("lock") = is_public;
+        office.set(Ok(settings));
+
+        office.begin().await;
+
+        let branch = office.works()[0].branch.clone();
+        if tells {
+            assert!(branch.starts_with("feat/PAY-155-"), "{branch}");
+        } else {
+            assert_eq!(branch, "feat/PAY-155", "{settings}");
+        }
+    }
 }
 
 /// An agent may only do what the user has seen and allowed.

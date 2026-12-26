@@ -11,11 +11,12 @@ use super::requests::{agent_of, model_of, program_of};
 use super::settings::Reader;
 use crate::ai::Choice;
 use crate::clean::clean;
+use crate::config::Config;
 use crate::domain::StoryDetails;
 use crate::engine::Engine;
 use crate::engine::core::WeakEngine;
 use crate::engine::details::NoStory;
-use crate::engine::works::{Failure, Means, Sources};
+use crate::engine::works::{Failure, Means, PrMeans, Sources};
 use crate::store::SavedWork;
 
 /// Between two tries to read a story, each twice as long as the one before. That gives
@@ -34,6 +35,20 @@ impl Now {
             engine: engine.weak(),
             settings: Reader::new(settings),
         }
+    }
+
+    /// As the board shows it. A story that isn't there any more has none.
+    fn kind_of(&self, saved: &SavedWork) -> String {
+        let Some(engine) = self.engine.upgrade() else {
+            return String::new();
+        };
+        let snapshot = engine.updates().borrow();
+        if snapshot.account != saved.beside.account {
+            return String::new();
+        }
+        let mut stories = snapshot.stories.iter();
+        let story = stories.find(|story| story.key == saved.work.story);
+        story.map(|story| story.kind.clone()).unwrap_or_default()
     }
 
     async fn ask(&self, saved: &SavedWork) -> Result<Result<Box<StoryDetails>, NoStory>, Failure> {
@@ -114,6 +129,39 @@ impl Sources for Now {
             test: repo.test.clone(),
         })
     }
+
+    async fn pr(&self, saved: &SavedWork) -> Result<PrMeans, Failure> {
+        let read = self.settings.read(true).await;
+        let (config, _) = read.map_err(|why| Failure {
+            again: true,
+            ..question(&why)
+        })?;
+        let name = &saved.work.repo;
+        let repo = repo_in(&config, name)?;
+        let agent = saved.beside.agent.as_deref();
+        // It only names the model, and the step that asked for one has seen it work.
+        let model = agent.and_then(|agent| model_of(&config, repo, agent).ok().flatten());
+        Ok(PrMeans {
+            pattern: repo.pr_title.clone(),
+            template: repo.pr_template.clone(),
+            public_story: tells_everybody(&config, name),
+            model,
+            kind: self.kind_of(saved),
+        })
+    }
+}
+
+/// Whether the user lets everybody read about the stories of a repo. All its folders have
+/// to say so, and one that is missing could be the stricter one.
+pub(super) fn tells_everybody(config: &Config, repo: &str) -> bool {
+    let is_it = |name: &str| name.eq_ignore_ascii_case(repo);
+    let mut of_repo = config
+        .repos
+        .iter()
+        .filter(|of| of.github.as_deref().is_some_and(is_it))
+        .peekable();
+    let is_missing = config.missing_repos.iter().any(|of| is_it(&of.github));
+    of_repo.peek().is_some() && !is_missing && of_repo.all(|of| of.public_story)
 }
 
 /// Nothing goes on before the user has done something.

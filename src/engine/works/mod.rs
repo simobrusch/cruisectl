@@ -8,17 +8,19 @@
 mod book;
 mod build;
 mod carry_out;
-mod commit;
 mod deeds;
 mod drive;
 mod entries;
 mod look_up;
 mod outside;
 mod plan;
+mod saying;
+mod sent;
 mod shelf;
 mod test_run;
 #[cfg(test)]
 pub(super) mod tests;
+mod texts;
 mod wake;
 mod words;
 
@@ -33,10 +35,11 @@ pub use self::book::StoreBook;
 use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
 pub use self::outside::{
     Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
-    RealClock, Script, Settings, Start, TestRun, Tested,
+    RealClock, RepoTemplate, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
+pub use self::texts::PrMeans;
 pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
 use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};

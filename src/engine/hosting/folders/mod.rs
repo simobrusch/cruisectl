@@ -10,6 +10,7 @@ mod inspect;
 mod linked;
 mod quiet;
 mod temp;
+mod template;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,10 +30,13 @@ use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
 use crate::domain::Sha;
+use crate::domain::pr_text::Places;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::create::on_disk;
-use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, TestRun, Tested};
+use crate::engine::works::{
+    Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, TestRun, Tested,
+};
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
@@ -45,6 +49,7 @@ pub(super) struct GitFolders {
     linked: Linked,
     runner: Arc<Runner>,
     temps: Temps,
+    home: Option<PathBuf>,
 }
 
 impl GitFolders {
@@ -54,6 +59,7 @@ impl GitFolders {
             linked: Linked::new(data_dir, settings),
             runner,
             temps: Temps::new(data_dir),
+            home: std::env::home_dir(),
         }
     }
 
@@ -205,6 +211,33 @@ impl Folders for GitFolders {
         Ok(guide)
     }
 
+    async fn template(
+        &self,
+        work: &WorkPlace,
+        wanted: Option<&str>,
+    ) -> Result<RepoTemplate, Failure> {
+        let folders = self.linked.folders(&work.repo).await?;
+        let main = main_of(&folders).await?;
+        template::read(folders.store(), &main, wanted).await
+    }
+
+    async fn places(&self, work: &WorkPlace) -> Result<Places, Failure> {
+        // A work can still tell what it did when its folder is gone.
+        let path = self.open(work).await.ok();
+        let path = path.map(|(_, folder)| folder.path().to_path_buf());
+        let temps = self.temps.root().to_path_buf();
+        let home = self.home.clone();
+        let named = on_disk(move || Places {
+            work: path.as_deref().map(names_of).unwrap_or_default(),
+            copies: names_of(&temps),
+            home: home.as_deref().map(names_of).unwrap_or_default(),
+        });
+        named.await.map_err(|why| Failure {
+            why: without_stop(&why),
+            again: true,
+        })
+    }
+
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
         let (folders, folder) = self.open(work).await?;
         let half = folders.half_merge(&folder).await.map_err(failed)?;
@@ -306,6 +339,18 @@ impl Folders for GitFolders {
             _ => Ok(()),
         }
     }
+}
+
+/// Programs name a folder as they were given it, or without the links on the way to it.
+fn names_of(folder: &Path) -> Vec<String> {
+    let real = folder.canonicalize().ok();
+    let mut names: Vec<String> = [Some(folder.to_path_buf()), real]
+        .into_iter()
+        .flatten()
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    names.dedup();
+    names
 }
 
 async fn folder_of(folders: &WorkFolders, work: &WorkPlace) -> Result<WorkFolder, Failure> {

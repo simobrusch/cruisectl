@@ -10,10 +10,11 @@ use tokio_util::task::AbortOnDropHandle;
 
 use crate::agent::AgentPlace;
 use crate::domain::Sha;
+use crate::domain::pr_text::Places;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::own_thread::OwnThread;
-use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, Tested};
+use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, RepoTemplate, Start, Tested};
 
 pub struct Beside<F> {
     inner: Arc<F>,
@@ -120,6 +121,22 @@ impl<F: Folders + 'static> Folders for Beside<F> {
     async fn guide(&self, work: &WorkPlace) -> Result<Guide, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.guide(&work).await })
+            .await
+    }
+
+    async fn template(
+        &self,
+        work: &WorkPlace,
+        wanted: Option<&str>,
+    ) -> Result<RepoTemplate, Failure> {
+        let (work, wanted) = (work.clone(), wanted.map(String::from));
+        self.run(|inner| async move { inner.template(&work, wanted.as_deref()).await })
+            .await
+    }
+
+    async fn places(&self, work: &WorkPlace) -> Result<Places, Failure> {
+        let work = work.clone();
+        self.run(|inner| async move { inner.places(&work).await })
             .await
     }
 

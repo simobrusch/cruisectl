@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{StoryDetails, samples};
+use crate::engine::log::Hidden;
 
 /// What an agent does in one step.
 pub struct Turn {
@@ -64,6 +65,8 @@ pub struct Team {
     jobs: Mutex<Vec<StepJob>>,
     pub story: Mutex<Result<StoryDetails, Failure>>,
     pub means: Mutex<Result<Means, Failure>>,
+    pub pr: Mutex<PrMeans>,
+    pub hidden: Hidden,
     /// Jira gives no answer.
     pub is_silent: AtomicBool,
 }
@@ -81,6 +84,8 @@ impl Team {
             jobs: Mutex::default(),
             story: Mutex::new(Ok(samples::details())),
             means: Mutex::new(Ok(means)),
+            pr: Mutex::default(),
+            hidden: Hidden::default(),
             is_silent: AtomicBool::new(false),
         })
     }
@@ -101,7 +106,9 @@ impl Team {
                 sources: self.clone(),
                 folders: outside.folders.clone(),
                 book: outside.book.clone(),
+                github: outside.github.clone(),
                 clock: outside.clock.clone(),
+                hidden: self.hidden.clone(),
             }),
             ..outside
         }
@@ -124,6 +131,10 @@ impl Sources for Team {
 
     async fn means(&self, _: &SavedWork) -> Result<Means, Failure> {
         self.means.lock().expect("means").clone()
+    }
+
+    async fn pr(&self, _: &SavedWork) -> Result<PrMeans, Failure> {
+        Ok(self.pr.lock().expect("means").clone())
     }
 }
 

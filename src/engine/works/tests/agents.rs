@@ -162,7 +162,7 @@ impl Script for World {
                 branch: work.branch.clone(),
                 base: "main".into(),
                 title: "Pay by card".into(),
-                body: "A form".into(),
+                body: add_part("A form", "It is new.").expect("a part"),
             },
             Step::AskCopilot => LoopDeed::AskCopilot {
                 pr: pr(),
@@ -176,7 +176,7 @@ impl Script for World {
                     accepted(saved.beside.weakened.as_deref()).unwrap_or_default(),
                 ]
                 .join("\n"),
-                was: PartHash(self.truth().pr(&pr()).part.clone()),
+                was: PartHash(None),
             },
             Step::Rerun { run, attempt } => LoopDeed::Rerun {
                 repo: work.repo.clone(),

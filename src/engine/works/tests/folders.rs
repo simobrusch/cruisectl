@@ -138,6 +138,19 @@ impl Folders for World {
         Ok(self.truth().plan.guide.clone())
     }
 
+    async fn template(&self, _: &WorkPlace, _: Option<&str>) -> Result<RepoTemplate, Failure> {
+        let text = self.truth().plan.template.clone();
+        Ok(text.map_or(RepoTemplate::None, RepoTemplate::Text))
+    }
+
+    async fn places(&self, work: &WorkPlace) -> Result<Places, Failure> {
+        Ok(Places {
+            work: vec![format!("/home/alex/works/{}", work.branch)],
+            copies: vec!["/home/alex/temp".into()],
+            home: vec!["/home/alex".into()],
+        })
+    }
+
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
         if self.truth().plan.has_no_commits {
             return Err(missing());
