@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use crate::domain::pr_text::{PartMissing, add_part, own_part, part_hash, replace_part};
 use crate::domain::{Deed, Made, PartHash};
 use crate::github::client::Client;
-use crate::github::deeds::fixture::{about, changes, found, found_without_time, github, pr, send};
+use crate::github::deeds::fixture::{
+    about, changes, found, found_since, found_without_time, github, pr, send,
+};
 use crate::github::error::Failed;
 use crate::github::fake::{Data, Fake, Reply};
 use crate::ports::Found;
@@ -391,6 +393,21 @@ async fn a_change_around_a_lost_one_is_told() {
         let there = There::new(&whole(NEW)).edited(edits);
         let found = found(there.data(), &describe(Some(OLD)), None).await;
         assert_eq!(found, Found::Made(expected));
+    }
+}
+
+/// An opening makes no version, so already with two of them, somebody changed what we opened.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_was_taken_out_of_an_opened_one_does_not_come_back() {
+    let deed = describe(None);
+    let since = jiff::Timestamp::UNIX_EPOCH;
+    for (edits, expected) in [
+        (&[LATER, BEFORE][..], Found::Unclear),
+        (&[], Found::NotMade(None)),
+    ] {
+        let there = There::new("They got lost.").edited(edits);
+        let found = found_since(there.data(), &deed, None, since).await;
+        assert_eq!(found, expected, "{edits:?}");
     }
 }
 

@@ -35,6 +35,9 @@ impl GitHub for World {
 
     async fn about_repo(&self, _: &str) -> Result<AboutRepo, PortError> {
         self.connected().await?;
+        if self.truth().plan.is_silent_about_repo {
+            std::future::pending::<()>().await;
+        }
         let truth = self.truth();
         let plan = &truth.plan;
         if plan.hides_repo {
@@ -135,7 +138,7 @@ impl LoopHands for World {
 
     async fn now(&self) -> Option<Timestamp> {
         self.point().await;
-        Some(self.time())
+        (!self.truth().plan.has_no_time).then(|| self.time())
     }
 }
 
@@ -164,7 +167,7 @@ impl Truth {
                 body,
                 ..
             } => {
-                let is_same = |pr: &FakePr| pr.branch == *branch;
+                let is_same = |pr: &FakePr| pr.branch == *branch && pr.state == State::Open;
                 assert!(!self.prs.iter().any(is_same), "a second pull request");
                 let id = PrId {
                     repo: repo.clone(),
@@ -180,6 +183,7 @@ impl Truth {
                     body: body.clone(),
                     part: own_part(body).ok().map(String::from),
                     asked: is_asked.then_some(head).into_iter().collect(),
+                    is_edited: false,
                 });
                 return Made::Opened(id);
             }
@@ -224,16 +228,22 @@ impl Truth {
         // As the real one, it doesn't say that something wasn't made if a person can have
         // changed it since.
         if let LoopDeed::Describe { pr, part, was } = deed {
+            let is_edited = self.pr(pr).is_edited && sent.since.is_some();
             let now = self.pr(pr).part.clone();
             let hash = now.as_deref().map_or(PartHash(None), part_hash);
-            if now.as_ref() != Some(part) && hash != *was {
+            if now.as_ref() != Some(part) && (hash != *was || is_edited) {
                 return Sought::Unclear;
             }
         }
         let is_done = match deed {
             LoopDeed::Open { branch, .. } => {
                 // Without a time, a closed one can belong to something else.
-                let counts = |pr: &&FakePr| pr.state == State::Open || sent.since.is_some();
+                let counts = |pr: &&FakePr| match pr.state {
+                    State::Open => true,
+                    State::Merged(at) | State::Closed(at) => {
+                        sent.since.is_some_and(|since| at >= since)
+                    }
+                };
                 let mut of_branch = self.prs.iter().filter(|pr| pr.branch == *branch);
                 let pr = of_branch.find(counts);
                 return pr.map_or(Sought::NotMade(None), |pr| {

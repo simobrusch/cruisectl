@@ -39,6 +39,8 @@ pub struct FakePr {
     pub part: Option<String>,
     /// The commits for which Copilot was asked.
     pub asked: Vec<Sha>,
+    /// Whether a person has changed the description since it was opened.
+    pub is_edited: bool,
 }
 
 /// A test that is gone, with this ID.
@@ -127,6 +129,10 @@ pub struct Plan {
     pub is_public: bool,
     /// GitHub doesn't say anything about the repo.
     pub hides_repo: bool,
+    /// GitHub doesn't say what time it is.
+    pub has_no_time: bool,
+    /// GitHub gives no answer about the repo.
+    pub is_silent_about_repo: bool,
     /// Somebody else changes a description at the same moment as we do.
     pub has_busy_colleague: bool,
     /// People can change our part of a description.

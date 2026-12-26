@@ -11,6 +11,10 @@ use crate::domain::{Person, Pr, PrId, PrState, Sha, Verdict};
 use crate::ports::{self, GitHubAsk, Sent};
 use crate::store::SavedWork;
 
+const THEIRS: &str = "cruisectl can't tell whether its last text has reached the description of \
+    the pull request, since somebody seems to have changed it meanwhile. It leaves the \
+    description as it is now. Look at it on GitHub.";
+
 pub(super) async fn look_up(hub: &Hub, saved: &SavedWork, record: &StepRecord) -> Found {
     let look = Look { hub, saved, record };
     match record.step {
@@ -164,6 +168,12 @@ impl Look<'_> {
                 result_of(self.record.step, repo, made).map_or(Found::Unclear, Found::Done)
             }
             Ok(ports::Found::NotMade(_)) => Found::NotDone,
+            // Our part is neither the one from before nor the new one, or somebody can have
+            // put the old one back. Waiting doesn't change that, and the next text leaves the
+            // words of others alone too.
+            Ok(ports::Found::Unclear) if self.record.step == Step::Describe => {
+                Found::Done(Yield::Noted(THEIRS.into()))
+            }
             Ok(ports::Found::Unclear) => Found::Unclear,
             Err(error) => no_look(&error),
         }

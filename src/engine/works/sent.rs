@@ -184,8 +184,11 @@ async fn known_part(hub: &Hub, saved: &SavedWork, kept: &Kept) -> Result<PartHas
         part: part.into(),
         was: kept.part.clone(),
     };
+    // Without its time, a text for an open one could be any of its versions. But an opening is
+    // no version: as soon as there are two, somebody has changed what we opened.
+    let opened = matches!(draft.text, Text::Open { .. }).then_some(Timestamp::UNIX_EPOCH);
     let sent = Sent {
-        since: draft.since,
+        since: draft.since.or(opened),
         id: None,
     };
     let found = hub.outside.hands.find_out(&me(saved)?, &deed, &sent).await;
