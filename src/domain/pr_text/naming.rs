@@ -82,7 +82,8 @@ fn find(text: &str, form: &str) -> Option<usize> {
         let ends_open = form.ends_with(is_part);
         let starts_open = form.starts_with(is_part);
         let goes_on = ends_open && small[at + form.len()..].starts_with(is_part);
-        !goes_on && !(starts_open && small[..*at].ends_with(is_part))
+        let has_begun = starts_open && small[..*at].ends_with(is_part);
+        !(goes_on || has_begun)
     });
     found.map(|(at, _)| at)
 }

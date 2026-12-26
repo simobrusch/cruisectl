@@ -70,10 +70,14 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
         points.push("cruisectl found nothing that is left to do.".into());
     }
     let points: String = points.iter().map(|point| format!("* {point}\n")).collect();
-    let mut text = format!("### Checked at commit {}\n\n{points}", span(&commit));
-    if let Some(reviewed) = facts.reviewed.filter(|text| !text.is_empty()) {
-        text += &format!("\n### What the reviewing agent says\n\n{reviewed}");
-    }
+    let reviewed = facts.reviewed.filter(|text| !text.is_empty());
+    let reviewed = reviewed
+        .map(|reviewed| format!("\n### What the reviewing agent says\n\n{reviewed}"))
+        .unwrap_or_default();
+    let text = format!(
+        "### Checked at commit {}\n\n{points}{reviewed}",
+        span(&commit)
+    );
     match facts.said.and_then(|words| said(words, MOST_SAID)) {
         Some(words) => format!(
             "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"

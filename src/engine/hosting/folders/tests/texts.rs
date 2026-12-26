@@ -4,8 +4,8 @@ use super::*;
 use crate::domain::pr_text::without_places;
 use crate::engine::works::RepoTemplate;
 
-fn text(text: &str) -> Result<RepoTemplate, Failure> {
-    Ok(RepoTemplate::Text(text.into()))
+fn text(text: &str) -> RepoTemplate {
+    RepoTemplate::Text(text.into())
 }
 
 /// Otherwise an agent could write its own.
@@ -23,8 +23,8 @@ async fn the_template_comes_from_the_main_branch() {
     site.main_moves(".github/pull_request_template.md", "## Why\n");
     site.main_moves("docs/pr.md", "## What\n");
     site.folders.remote(&place()).await.expect("a fetch");
-    assert_eq!(ask(None).await, text("## Why\n"));
-    assert_eq!(ask(Some("docs/pr.md")).await, text("## What\n"));
+    assert_eq!(ask(None).await, Ok(text("## Why\n")));
+    assert_eq!(ask(Some("docs/pr.md")).await, Ok(text("## What\n")));
     // The user wanted another one than the usual one.
     assert_eq!(ask(Some("docs/gone.md")).await, Ok(RepoTemplate::Unread));
 }

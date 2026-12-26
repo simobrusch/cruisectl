@@ -369,7 +369,7 @@ async fn a_part_that_a_person_has_changed_stays_as_it_is() {
     stage.until_step(ids[0], Step::Describe).await;
     let ours = {
         let part = &mut stage.world.truth().prs[0].part;
-        std::mem::replace(part, Some("Mine now.".into()))
+        part.replace("Mine now.".into())
     };
 
     stage.until_phase(ids[0], Phase::Clean).await;

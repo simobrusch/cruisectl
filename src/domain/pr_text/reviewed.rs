@@ -144,7 +144,7 @@ fn met(criterion: &CriterionAnswer, word: &dyn Fn(&str) -> String) -> String {
 
 /// As many as fit. `more` were left out before.
 fn list(title: &str, points: impl IntoIterator<Item = String>, more: usize) -> Option<String> {
-    let mut text = format!("{title}\n\n");
+    let mut lines = String::new();
     let mut left = MOST;
     let mut hidden = more;
     for point in points {
@@ -155,12 +155,14 @@ fn list(title: &str, points: impl IntoIterator<Item = String>, more: usize) -> O
             continue;
         }
         left -= size;
-        text += &point;
+        lines += &point;
     }
-    if hidden > 0 {
-        text += &format!("* {hidden} more that aren't listed here\n");
-    }
-    (!text.ends_with("\n\n")).then_some(text)
+    let more = match hidden {
+        0 => String::new(),
+        _ => format!("* {hidden} more that aren't listed here\n"),
+    };
+    let is_empty = lines.is_empty() && more.is_empty();
+    (!is_empty).then(|| format!("{title}\n\n{lines}{more}"))
 }
 
 #[cfg(test)]

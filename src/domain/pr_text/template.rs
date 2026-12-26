@@ -47,7 +47,7 @@ pub fn find_template<'a>(paths: &[&'a str], wanted: Option<&str>) -> TemplateAt<
         let of_folder = paths
             .iter()
             .filter(|path| folder_of(path).eq_ignore_ascii_case(folder));
-        first_usual(of_folder)
+        first_usual(&of_folder)
     });
     if let Some(path) = usual {
         return TemplateAt::Path(path);
@@ -59,12 +59,12 @@ pub fn find_template<'a>(paths: &[&'a str], wanted: Option<&str>) -> TemplateAt<
 /// The same for the names that GitHub gives for its templates, which don't always have the
 /// folder.
 pub fn choose_template<'a>(names: &[&'a str]) -> TemplateAt<'a> {
-    first_usual(names.iter()).map_or_else(|| only_one(names.iter()), |name| TemplateAt::Path(name))
+    first_usual(&names.iter()).map_or_else(|| only_one(names.iter()), |name| TemplateAt::Path(name))
 }
 
 /// The one that GitHub takes if nobody chooses. Of two, it doesn't tell which one that is,
 /// so it is always the same here.
-fn first_usual<'a, 'b>(paths: impl Iterator<Item = &'b &'a str> + Clone) -> Option<&'b &'a str>
+fn first_usual<'a, 'b>(paths: &(impl Iterator<Item = &'b &'a str> + Clone)) -> Option<&'b &'a str>
 where
     'a: 'b,
 {
