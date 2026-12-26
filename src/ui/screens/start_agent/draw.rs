@@ -100,8 +100,8 @@ impl AgentSheet {
             self.draw_value(frame, &mut rows, value, theme, hits);
         }
         self.draw_branch(frame, branch, theme);
-        self.draw_name(frame, told_name, Row::Told, "You tell the agent:", theme);
-        self.draw_told(frame, told, hits);
+        let title = self.draw_told(frame, told, hits);
+        self.draw_name(frame, told_name, Row::Told, &title, theme);
         self.draw_task(frame, task_name, task, theme, hits);
         let reasons: Vec<Line> = reasons
             .into_iter()
@@ -261,7 +261,8 @@ impl AgentSheet {
         frame.render_widget(line, area);
     }
 
-    fn draw_told(&self, frame: &mut Frame, area: Rect, hits: &Hits) {
+    /// Returns the title, which says whether there is more than what is visible.
+    fn draw_told(&self, frame: &mut Frame, area: Rect, hits: &Hits) -> String {
         let area = indented(area);
         // The cursor behind the last letter needs a column too.
         let columns = usize::from(area.width).saturating_sub(1);
@@ -282,17 +283,15 @@ impl AgentSheet {
             let x = (area.x + small(place.column)).min(area.right().saturating_sub(1));
             frame.set_cursor_position(Position::new(x, y));
         }
+        let place = [visible.start + 1, visible.end, rows.len()];
+        titled("You tell the agent", visible.len(), place)
     }
 
     fn draw_task(&self, frame: &mut Frame, name: Rect, area: Rect, theme: Theme, hits: &Hits) {
         let area = indented(area);
         let columns = usize::from(area.width);
-        let (rows, [first, last, all]) = self.task.view(columns, usize::from(area.height));
-        let title = if rows.len() < all {
-            format!("It also gets this (rows {first} to {last} of {all}):")
-        } else {
-            "It also gets this:".into()
-        };
+        let (rows, place) = self.task.view(columns, usize::from(area.height));
+        let title = titled("It also gets this", rows.len(), place);
         self.draw_name(frame, name, Row::Task, &title, theme);
         let rows: Vec<Line> = rows.into_iter().map(Line::raw).collect();
         frame.render_widget(Paragraph::new(rows).style(theme.dim()), area);
@@ -336,6 +335,15 @@ impl AgentSheet {
             .into_iter()
             .chain(others.into_iter().flatten())
             .collect()
+    }
+}
+
+/// With the first and the last visible row and the number of all, if some are hidden.
+fn titled(name: &str, visible: usize, [first, last, all]: [usize; 3]) -> String {
+    if visible < all {
+        format!("{name} (rows {first} to {last} of {all}):")
+    } else {
+        format!("{name}:")
     }
 }
 

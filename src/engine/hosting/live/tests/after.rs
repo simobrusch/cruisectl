@@ -4,7 +4,7 @@ use super::stage::*;
 use crate::domain::{How, Session, SessionState, Sha};
 use crate::engine::hosting::folders::Look;
 
-fn has_said<'a>(part: &'a str) -> impl Fn(&Session) -> bool + 'a {
+fn has_said(part: &str) -> impl Fn(&Session) -> bool + '_ {
     move |session| session.notes.iter().any(|note| note.contains(part))
 }
 

@@ -180,6 +180,24 @@ fn the_whole_story_can_be_read() {
     assert!(ui.shows("Line 30 of the story"), "it can't be changed");
 }
 
+/// What isn't visible is sent too.
+#[test]
+fn long_instructions_say_that_there_is_more() {
+    let mut long = offer(STORY);
+    let lines = (1..=9).map(|line| format!("Order {line}"));
+    long.instructions = lines.collect::<Vec<_>>().join("\n");
+    let mut ui = with_form(long);
+    // The cursor is at the end, where most users add something.
+    assert!(ui.shows("Order 9") && !ui.shows("Order 1"), "{}", ui.text());
+    assert!(ui.shows("You tell the agent (rows 5 to 9 of 9):"));
+    ui.click("Order 5");
+    for _ in 0..4 {
+        ui.key(KeyCode::Up);
+    }
+    assert!(ui.shows("Order 1"), "{}", ui.text());
+    assert!(ui.shows("You tell the agent (rows 1 to "), "{}", ui.text());
+}
+
 #[test]
 fn the_text_can_be_written_in_the_users_editor() {
     let mut ui = form();
