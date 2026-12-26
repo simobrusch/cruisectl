@@ -1,7 +1,7 @@
 //! What the user can start for a story, and all that the agent would be told.
 
 use super::Live;
-use crate::agent::live::{Brief, INSTRUCTIONS, LiveError};
+use crate::agent::live::{Brief, INSTRUCTIONS, LiveError, check_model};
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
@@ -201,18 +201,17 @@ fn may_start(
     id: &str,
     program: Option<Program>,
 ) -> Result<Option<String>, String> {
-    match program {
-        Some(Program::Claude) => {}
+    let program = match program {
+        Some(program @ (Program::Claude | Program::OpenCode)) => program,
         Some(Program::Copilot) => {
             return Err(LiveError::UnknownRights(Program::Copilot).to_string());
         }
-        Some(Program::OpenCode) | None => {
-            let name = program.map_or_else(|| clean(id), |one| one.name().into());
-            return Err(LiveError::NotYet(name).to_string());
-        }
-    }
+        None => return Err(LiveError::NotYet(clean(id)).to_string()),
+    };
     agent_of(config, repo, Some(id))?;
-    model_of(config, repo, id)
+    let model = model_of(config, repo, id)?;
+    check_model(program, model.as_deref()).map_err(|error| error.to_string())?;
+    Ok(model)
 }
 
 #[cfg(test)]

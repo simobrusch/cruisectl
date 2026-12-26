@@ -3,17 +3,23 @@
 use super::*;
 
 #[test]
-fn a_provider_with_unknown_servers_is_refused() {
+fn a_model_that_agents_can_not_use_is_refused() {
     let mut job = job(Program::OpenCode);
     job.choice.model = Some("ollama/qwen3:8b".into());
 
-    let text = error(&job, OPEN_CODE_2).to_string();
+    let error = error(&job, "");
 
     assert_eq!(
-        text,
-        "cruisectl doesn't know which servers OpenCode needs for ollama, so an agent could not \
-         reach them. Choose a model of anthropic, github-copilot, openai, opencode or openrouter."
+        error.to_string(),
+        "OpenCode can't use ollama for agents, only anthropic, openai, opencode, openrouter. \
+         Choose another model in your settings."
     );
+    // The same before the start.
+    let check = |model| check_model(Program::OpenCode, model);
+    assert_eq!(check(Some("ollama/qwen3:8b")), Err(error));
+    assert_eq!(check(Some("anthropic/claude-x")), Ok(()));
+    assert_eq!(check(None), Err(LiveError::NoModel(Program::OpenCode)));
+    assert_eq!(check_model(Program::Claude, None), Ok(()));
 }
 
 /// The token of its login could do more on GitHub than use the model.
@@ -29,11 +35,7 @@ fn copilot_can_not_start_before_the_rights_of_its_login_are_known() {
              login on GitHub, and it isn't known for what. Choose another AI program."
         );
     }
-    for (program, version) in [
-        (Program::Claude, CLAUDE),
-        (Program::OpenCode, OPEN_CODE_1),
-        (Program::OpenCode, OPEN_CODE_2),
-    ] {
+    for (program, version) in [(Program::Claude, CLAUDE), (Program::OpenCode, "")] {
         assert!(live_start(&job(program), &places(), version).is_ok());
     }
 }
@@ -44,12 +46,6 @@ fn versions_that_nobody_looked_at_are_refused() {
         (Program::Copilot, "1.0.116", true),
         (Program::Copilot, "1.0.115", false),
         (Program::Copilot, "", false),
-        (Program::OpenCode, "1.3.4", true),
-        (Program::OpenCode, "1.3.3", false),
-        (Program::OpenCode, "2.2.6", true),
-        (Program::OpenCode, "2.2.5", false),
-        (Program::OpenCode, "3.0.0", false),
-        (Program::OpenCode, "local", false),
     ] {
         let start = describe(&job(program), &places(), version);
         match start {
@@ -72,20 +68,23 @@ fn only_what_the_user_chose_and_allowed_starts() {
 
     let mut unnamed = job(Program::OpenCode);
     unnamed.choice.model = None;
-    let expected = AiError::NoModel(Program::OpenCode);
-    assert_eq!(error(&unnamed, OPEN_CODE_1), expected.into());
+    let expected = LiveError::NoModel(Program::OpenCode);
+    assert_eq!(error(&unnamed, ""), expected);
 
     for (program, name) in [
         (Program::Claude, "a b"),
         (Program::Copilot, "-x"),
-        (Program::OpenCode, "claude-x"),
-        (Program::OpenCode, "anthropic/"),
         (Program::OpenCode, "{env:HOME}/x"),
     ] {
         let mut job = job(program);
         job.choice.model = Some(name.into());
         let expected = AiError::BadModel(name.into());
-        assert_eq!(error(&job, OPEN_CODE_1), expected.into());
+        assert_eq!(error(&job, ""), expected.into());
+    }
+    for name in ["claude-x", "anthropic/"] {
+        unnamed.choice.model = Some(name.into());
+        let text = error(&unnamed, "").to_string();
+        assert!(text.contains("has no service before it"), "{text}");
     }
 }
 
@@ -159,14 +158,14 @@ fn a_folder_that_is_not_named_in_full_is_refused() {
 
 #[test]
 fn a_slash_too_many_in_a_folder_does_no_harm() {
-    let usual = start(&job(Program::OpenCode), OPEN_CODE_1);
+    let usual = start(&job(Program::OpenCode), "");
     let places = Places {
         folder: "//w/".into(),
         home: "/h/".into(),
         temp: "/./t//".into(),
     };
 
-    let start = live_start(&job(Program::OpenCode), &places, OPEN_CODE_1);
+    let start = live_start(&job(Program::OpenCode), &places, "");
 
     let start = start.unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(start.arguments, usual.arguments);

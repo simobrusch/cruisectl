@@ -19,7 +19,7 @@ mod claude;
 mod copilot;
 mod error;
 mod open;
-pub(super) mod open_code;
+mod open_code;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +31,7 @@ pub use brief::{Brief, INSTRUCTIONS, story_data};
 pub use error::LiveError;
 pub use open::{LiveAgents, LiveLogin, NotOpened, Opened};
 
+use super::opencode::Service;
 use crate::ai::{AiError, Choice, Program, is_model};
 use crate::clean::clean;
 use crate::domain::work::Conversation;
@@ -55,8 +56,7 @@ pub struct LiveJob {
 pub struct Places {
     /// The work folder, in which the program starts.
     pub folder: PathBuf,
-    /// Has the login and this conversation, and nothing of another one:
-    /// `OpenCode` 1 goes on with the last conversation that it finds in there.
+    /// Has the login and this conversation, and nothing of another one.
     pub home: PathBuf,
     /// The temp folder of the agent, a new one for each start.
     pub temp: PathBuf,
@@ -167,6 +167,15 @@ struct Command {
     arguments: Vec<String>,
     environment: Vec<(&'static str, OsString)>,
     hosts: &'static [&'static str],
+}
+
+/// Whether an agent can use this model, or the usual one of the program.
+pub fn check_model(program: Program, model: Option<&str>) -> Result<(), LiveError> {
+    match (program, model) {
+        (Program::OpenCode, Some(model)) => Service::of(model).map(drop).map_err(LiveError::Model),
+        (Program::OpenCode, None) => Err(LiveError::NoModel(program)),
+        (Program::Claude | Program::Copilot, _) => Ok(()),
+    }
 }
 
 fn check(choice: &Choice) -> Result<(), LiveError> {

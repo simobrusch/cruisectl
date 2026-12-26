@@ -5,13 +5,28 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::home::{CONVERSATION, KEY};
+use super::home::{CONVERSATION, DATABASE, KEY};
 use super::{OpenCode, Service};
-use crate::agent::live::open_code::ALONE;
 use crate::agent::program::Call;
 use crate::agent::task::task;
 use crate::agent::{Rights, StepJob};
 use crate::ai;
+use crate::domain::work::Conversation;
+
+/// It never asks whether to trust a folder, so it doesn't get the settings, plugins and
+/// servers of the repo. The list of models is a part of it, so that it needs no other
+/// server for it.
+const ALONE: [&str; 5] = [
+    "OPENCODE_DISABLE_PROJECT_CONFIG",
+    "OPENCODE_DISABLE_CLAUDE_CODE",
+    "OPENCODE_DISABLE_AUTOUPDATE",
+    "OPENCODE_DISABLE_MODELS_FETCH",
+    "OPENCODE_DISABLE_LSP_DOWNLOAD",
+];
+/// The variable with our settings.
+pub(in crate::agent) const SETTINGS: &str = "OPENCODE_CONFIG_CONTENT";
+/// The one with the file of the conversations.
+pub(super) const CONVERSATIONS: &str = "OPENCODE_DB";
 
 /// An agent of ours, so that none of the user or a repo is used. If it is missing, that
 /// is an error.
@@ -44,20 +59,20 @@ pub(super) fn command(program: &OpenCode, job: &StepJob, home: &Path) -> Call {
         // In one argument, so that no name can become an option.
         format!("--model={}", program.model),
         // Goes on with it, or begins it under this ID.
-        format!("--session={}", session_of(job)),
+        format!("--session={}", session_of(job.conversation)),
     ];
     Call {
         program: ai::Program::OpenCode.command(),
         arguments,
-        environment: environment(program, home),
+        environment: environment(home, &settings(program, home)),
         input: task(job, form(job).as_deref()),
         hosts: program.service.hosts,
     }
 }
 
 /// The conversation, by the name that it has there.
-pub(super) fn session_of(job: &StepJob) -> String {
-    format!("ses_{}", job.conversation.id.simple())
+pub(in crate::agent) fn session_of(conversation: Conversation) -> String {
+    format!("ses_{}", conversation.id.simple())
 }
 
 /// It has no option for the form of an answer.
@@ -69,8 +84,11 @@ fn form(job: &StepJob) -> Option<String> {
     ))
 }
 
-/// The same for each start in this home. The key isn't in it, only its place.
-pub(super) fn environment(program: &OpenCode, home: &Path) -> Vec<(&'static str, OsString)> {
+/// For each start in this home, also in a terminal. The key isn't in it, only its place.
+pub(in crate::agent) fn environment(
+    home: &Path,
+    settings: &Value,
+) -> Vec<(&'static str, OsString)> {
     let folder = |name: &str| home.join(name).into_os_string();
     let mut environment = vec![
         // It looks for its settings in `opencode` in there, which stays empty.
@@ -78,22 +96,21 @@ pub(super) fn environment(program: &OpenCode, home: &Path) -> Vec<(&'static str,
         ("XDG_DATA_HOME", folder("data")),
         ("XDG_STATE_HOME", folder("state")),
         ("XDG_CACHE_HOME", folder("cache")),
-        // Has the conversations. All else in the home is gone after the step.
-        (
-            "OPENCODE_DB",
-            home.join(CONVERSATION).join("opencode.db").into(),
-        ),
-        (
-            "OPENCODE_CONFIG_CONTENT",
-            settings(program, home).to_string().into(),
-        ),
+        // All else in the home is gone after the step.
+        (CONVERSATIONS, home.join(CONVERSATION).join(DATABASE).into()),
+        (SETTINGS, settings.to_string().into()),
     ];
     environment.extend(ALONE.map(|name| (name, "1".into())));
     environment
 }
 
+/// For the settings: where the key for the service is.
+pub(in crate::agent) fn key_from(home: &Path) -> Value {
+    json!({ "apiKey": format!("{{file:{}}}", home.join(KEY).display()) })
+}
+
 /// These win over all others but those of a company on this computer.
-fn settings(program: &OpenCode, home: &Path) -> Value {
+pub(super) fn settings(program: &OpenCode, home: &Path) -> Value {
     let Service { name: provider, .. } = program.service;
     let rule = |action, resource: &str, effect| json!({ "action": action, "resource": resource, "effect": effect });
     let leave_nothing = match program.rights {
@@ -125,9 +142,7 @@ fn settings(program: &OpenCode, home: &Path) -> Value {
             rule("skill.use", "*", "deny"),
             rule("websearch.use", "*", "deny"),
         ],
-        "providers": { provider: { "settings": {
-            "apiKey": format!("{{file:{}}}", home.join(KEY).display()),
-        }}},
+        "providers": { provider: { "settings": key_from(home) } },
         "agents": { AGENT: {
             "mode": "primary",
             "system": format!("{SYSTEM}{leave_nothing}{say_what}"),

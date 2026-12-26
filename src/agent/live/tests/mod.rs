@@ -19,8 +19,6 @@ use crate::pty::is_host;
 const ID: &str = "00000000-0000-0000-0000-000000004a11";
 const CLAUDE: &str = "2.1.358 (Claude Code)";
 const COPILOT: &str = "GitHub Copilot CLI 1.0.129.";
-const OPEN_CODE_1: &str = "1.19.6";
-const OPEN_CODE_2: &str = "opencode v2.6.7";
 
 /// What the program is told at once.
 fn first_words(start: &LiveStart) -> String {
@@ -97,13 +95,13 @@ fn settings(start: &LiveStart) -> Value {
 
 const OPEN_CODE_SETTINGS: &str = "OPENCODE_CONFIG_CONTENT";
 
-/// Each program in each version that has a start of its own.
+/// Each program, with its version.
 fn every_start(job: fn(Program) -> LiveJob) -> Vec<LiveStart> {
     [
         (Program::Claude, CLAUDE),
         (Program::Copilot, COPILOT),
-        (Program::OpenCode, OPEN_CODE_1),
-        (Program::OpenCode, OPEN_CODE_2),
+        // It is asked before its home is made.
+        (Program::OpenCode, ""),
     ]
     .map(|(program, version)| start(&job(program), version))
     .into()

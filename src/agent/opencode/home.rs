@@ -23,7 +23,7 @@ use crate::paths::create_private_dir;
 use crate::pty::{AgentHome, HomeLock};
 
 /// The file with the key, in the home and beside it.
-pub(super) const KEY: &str = "key";
+pub(in crate::agent) const KEY: &str = "key";
 /// All that is left of a step for the next one in its conversation.
 pub(super) const CONVERSATION: &str = "conversation";
 /// The file in there.

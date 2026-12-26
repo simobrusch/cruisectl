@@ -114,22 +114,11 @@ fn copilot_goes_on_with_a_conversation() {
 }
 
 #[test]
-fn open_code_1_goes_on_with_the_only_conversation_in_its_home() {
-    let new = start(&job(Program::OpenCode), OPEN_CODE_1);
-    let old = start(&resumed(Program::OpenCode), OPEN_CODE_1);
+fn open_code_gets_an_id_that_it_accepts() {
+    let new = start(&job(Program::OpenCode), "");
+    let old = start(&resumed(Program::OpenCode), "");
 
     assert_eq!(new.program, "opencode");
-    let model = "--model=anthropic/claude-x";
-    let prompt = format!("--prompt={}", first_words(&new));
-    assert_eq!(new.arguments, ["--pure", model, &prompt]);
-    assert_eq!(old.arguments, ["--pure", model, "--continue"]);
-}
-
-#[test]
-fn open_code_2_gets_an_id_that_it_accepts() {
-    let new = start(&job(Program::OpenCode), OPEN_CODE_2);
-    let old = start(&resumed(Program::OpenCode), OPEN_CODE_2);
-
     // It makes the conversation if there is none with this ID.
     let session = "--session=ses_00000000000000000000000000004a11";
     let prompt = format!("--prompt={}", first_words(&new));
@@ -139,84 +128,36 @@ fn open_code_2_gets_an_id_that_it_accepts() {
 
 #[test]
 fn open_code_uses_nothing_but_its_home_and_our_settings() {
-    for version in [OPEN_CODE_1, OPEN_CODE_2] {
-        let start = start(&job(Program::OpenCode), version);
+    let start = start(&job(Program::OpenCode), "");
 
-        let mut all = variables(&start);
-        all.retain(|(name, _)| *name != OPEN_CODE_SETTINGS);
-        let expected = [
-            ("XDG_CONFIG_HOME", "/h/config"),
-            ("XDG_DATA_HOME", "/h/data"),
-            ("XDG_STATE_HOME", "/h/state"),
-            ("XDG_CACHE_HOME", "/h/cache"),
-            ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
-            ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
-            ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
-            ("OPENCODE_DISABLE_MODELS_FETCH", "1"),
-            ("OPENCODE_DISABLE_LSP_DOWNLOAD", "1"),
-        ];
-        assert_eq!(all, expected);
-        assert_eq!(start.network.hosts, ["api.anthropic.com"]);
-    }
+    let mut all = variables(&start);
+    all.retain(|(name, _)| *name != OPEN_CODE_SETTINGS);
+    let expected = [
+        ("XDG_CONFIG_HOME", "/h"),
+        ("XDG_DATA_HOME", "/h/data"),
+        ("XDG_STATE_HOME", "/h/state"),
+        ("XDG_CACHE_HOME", "/h/cache"),
+        ("OPENCODE_DB", "/h/conversation/opencode.db"),
+        ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
+        ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
+        ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
+        ("OPENCODE_DISABLE_MODELS_FETCH", "1"),
+        ("OPENCODE_DISABLE_LSP_DOWNLOAD", "1"),
+        // Nobody can turn the questions off in its window.
+        (
+            "OPENCODE_CLI_CONFIG_CONTENT",
+            r#"{"session":{"permissions":"prompt"}}"#,
+        ),
+    ];
+    assert_eq!(all, expected);
+    assert_eq!(start.network.hosts, ["api.anthropic.com"]);
 }
 
+/// By default it would ask for nothing. The last rule that fits counts, so the wide one
+/// has to be the first.
 #[test]
-fn open_code_1_asks_for_all_but_reading_the_work_folder_and_its_task() {
-    let settings = settings(&start(&job(Program::OpenCode), OPEN_CODE_1));
-
-    assert_eq!(
-        settings,
-        json!({
-            "share": "disabled",
-            "autoupdate": false,
-            "model": "anthropic/claude-x",
-            "enabled_providers": ["anthropic"],
-            "instructions": ["/w/AGENTS.md"],
-            "permission": {
-                "*": "ask",
-                "edit": { "*": "ask", "*/opencode/auth.json": "deny" },
-                "external_directory": { "*": "ask", "/t/*": "allow" },
-                "glob": "allow",
-                "grep": "allow",
-                "list": "allow",
-                "question": "allow",
-                "read": {
-                    "*": "allow",
-                    "*.env": "ask",
-                    "*.env.*": "ask",
-                    "*/opencode/auth.json": "deny",
-                },
-                "todowrite": "allow",
-            },
-            "agent": {
-                "explore": { "permission": { "edit": "deny", "task": "deny" } },
-                "plan": { "permission": { "edit": "deny", "task": { "general": "deny" } } },
-            },
-        })
-    );
-}
-
-/// The last rule that fits counts, so the wide one has to be the first.
-#[test]
-fn the_rules_of_open_code_1_begin_with_the_question() {
-    let start = start(&job(Program::OpenCode), OPEN_CODE_1);
-
-    let all = variables(&start);
-    let (_, text) = all[4];
-    for part in [
-        r#""permission":{"*":"ask","#,
-        r#""edit":{"*":"ask","#,
-        r#""external_directory":{"*":"ask","#,
-        r#""read":{"*":"allow","#,
-    ] {
-        assert!(text.contains(part), "{part} in {text}");
-    }
-}
-
-/// By default it would ask for nothing.
-#[test]
-fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
-    let settings = settings(&start(&job(Program::OpenCode), OPEN_CODE_2));
+fn open_code_asks_for_all_but_reading_the_work_folder_and_its_task() {
+    let settings = settings(&start(&job(Program::OpenCode), ""));
 
     let rule = |action: &str, resource: &str, effect: &str| json!({ "action": action, "resource": resource, "effect": effect });
     assert_eq!(
@@ -224,6 +165,9 @@ fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
         json!({
             "share": "disabled",
             "update": "disable",
+            "automations": false,
+            "formatter": false,
+            "lsp": false,
             "model": "anthropic/claude-x",
             "instructions": ["/w/AGENTS.md"],
             "policies": [
@@ -231,7 +175,10 @@ fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
                 rule("provider.use", "anthropic", "allow"),
                 rule("mcp.use", "*", "deny"),
                 rule("plugin.use", "*", "deny"),
+                rule("skill.use", "*", "deny"),
+                rule("websearch.use", "*", "deny"),
             ],
+            "providers": { "anthropic": { "settings": { "apiKey": "{file:/h/key}" } } },
             "permissions": [
                 rule("*", "*", "ask"),
                 rule("read", "*", "allow"),
@@ -241,8 +188,10 @@ fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
                 rule("grep", "*", "allow"),
                 rule("question", "*", "allow"),
                 rule("external_directory", "/t/*", "allow"),
-                rule("read", "*/opencode/opencode*.db*", "deny"),
-                rule("edit", "*/opencode/opencode*.db*", "deny"),
+                rule("external_directory", "/h/data/opencode/tool-output/*", "allow"),
+                rule("execute", "*", "deny"),
+                rule("read", "/h/key", "deny"),
+                rule("edit", "/h/key", "deny"),
             ],
             "agents": {
                 "explore": { "permissions": [
@@ -259,7 +208,7 @@ fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
 }
 
 #[test]
-fn open_code_reaches_only_the_provider_of_its_model() {
+fn open_code_reaches_only_the_service_of_its_model() {
     let mut job = job(Program::OpenCode);
     for (model, host) in [
         ("openai/gpt-5.4", "api.openai.com"),
@@ -267,20 +216,6 @@ fn open_code_reaches_only_the_provider_of_its_model() {
         ("opencode/zen", "opencode.ai"),
     ] {
         job.choice.model = Some(model.into());
-        assert_eq!(start(&job, OPEN_CODE_2).network.hosts, [host]);
+        assert_eq!(start(&job, "").network.hosts, [host]);
     }
-    job.choice.model = Some("github-copilot/gpt-5.4".into());
-    let hosts = |version| start(&job, version).network.hosts;
-    assert_eq!(hosts(OPEN_CODE_1), ["api.githubcopilot.com"]);
-    // Version 2 uses the one of the user's plan. An agent could write to
-    // api.github.com with any login, so that one has to stay out.
-    assert_eq!(
-        hosts(OPEN_CODE_2),
-        [
-            "api.githubcopilot.com",
-            "api.individual.githubcopilot.com",
-            "api.business.githubcopilot.com",
-            "api.enterprise.githubcopilot.com",
-        ]
-    );
 }

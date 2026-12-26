@@ -1,5 +1,7 @@
 //! Steps of a made-up `OpenCode` in the sandbox.
 
+mod live;
+
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
@@ -15,6 +17,8 @@ use crate::pty::tests::fake::{SECRET, wait_until};
 
 const BUILD: &str = include_str!("../opencode/tests/lines/build.jsonl");
 const KEY: &str = "made-up-key-0123456789";
+/// What it says about its agents. `RULES` are those of our settings for all of them.
+const AGENTS: &str = r#"[{"id":"build","permissions":RULES},{"id":"plan","permissions":RULES}]"#;
 
 /// The same stage with another program on it.
 struct Open(Stage);
@@ -54,6 +58,11 @@ impl Open {
                  [ ! -e \"$more\" ] || . \"$more\"
                  echo \"{{\\\"data\\\": {{\\\"id\\\": \\\"$id\\\", \\\"cost\\\": ${{cost:-0.025}},\"
                  echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $rights}}}}\"; exit $code;;
+             debug) [ \"$2 $3\" = 'agents --standalone' ] || exit 2
+                 rules=$(printf %s \"$OPENCODE_CONFIG_CONTENT\" |
+                     sed 's/.*\"permissions\":\\[\\([^]]*\\)\\],\"policies\".*/\\1/')
+                 sed \"s|RULES|[$rules]|g;s|MORE|$rules|\" <<'AGENTS'\n{AGENTS}\nAGENTS
+                 exit;;
              esac
              {body}\n"
         );

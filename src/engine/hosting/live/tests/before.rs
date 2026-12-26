@@ -60,12 +60,34 @@ agents = [\"claude\"]
     assert_eq!(api.agents[0].model.as_deref(), Some("opus"));
     let why_not = |at: usize| api.agents[at].why_not.as_deref().expect("a reason");
     assert!(why_not(1).contains("known for what"), "{}", why_not(1));
-    assert!(why_not(2).starts_with("OpenCode can't work in a terminal"));
+    assert!(
+        why_not(2).starts_with("OpenCode needs a model"),
+        "{}",
+        why_not(2)
+    );
 
     assert_eq!(offer.story, key(STORY));
     assert!(offer.task.contains(&offer.title), "{}", offer.task);
     assert!(!offer.instructions.is_empty());
     assert_eq!(stage.fake.did(), [""; 0], "only the settings and Jira");
+}
+
+#[tokio::test]
+async fn open_code_starts_with_the_model_of_the_settings() {
+    let stage = Stage::new().await;
+    let with = |model: &str| of_repo("").replace("claude", &format!("opencode: {model}"));
+    *stage.settings.lock().expect("no panic") = with("ollama/qwen3:8b");
+    let offer = stage.look().await;
+    let why = offer.repos[0].why_not().expect("its service is not known");
+    assert!(why.contains("can't use ollama for agents"), "{why}");
+    assert_eq!(stage.fake.did(), [""; 0]);
+
+    *stage.settings.lock().expect("no panic") = with("anthropic/claude-x");
+    stage.start().await;
+
+    let choice = stage.fake.job().choice;
+    assert_eq!(choice.program, Program::OpenCode);
+    assert_eq!(choice.model.as_deref(), Some("anthropic/claude-x"));
 }
 
 #[tokio::test]

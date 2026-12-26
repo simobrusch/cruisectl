@@ -13,6 +13,8 @@ mod events;
 mod fault;
 mod home;
 mod key;
+mod live;
+mod service;
 mod session;
 mod start;
 
@@ -23,28 +25,18 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::ending::micro_dollars;
-use super::live::open_code::PROVIDERS;
 use super::program::{Call, Program};
-use super::words::{Words, identifier};
+use super::words::Words;
 use super::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::domain::work::{LimitKind, Spent, StepEnd, Yield};
+pub(super) use command::{environment, key_from, session_of};
 use fault::Fault;
-pub(super) use home::{login_command, tidy_up};
+pub(super) use home::{KEY, login_command, tidy_up};
+pub(super) use service::Service;
 use session::Total;
 pub(super) use start::OpenStep;
 
 const NAME: &str = "OpenCode";
-/// Has no key, and nobody knows what else its login may do.
-const WITHOUT_KEY: &str = "github-copilot";
-/// In bytes, for the name of a service.
-const MOST_NAME: usize = 24;
-
-/// Who runs the model.
-#[derive(Clone, Copy)]
-struct Service {
-    name: &'static str,
-    hosts: &'static [&'static str],
-}
 
 /// What a step has used up as its conversation says it, with the summaries.
 #[derive(Clone, Copy)]
@@ -102,14 +94,7 @@ impl OpenCode {
     pub fn new(job: &StepJob) -> Result<Self, String> {
         let model = job.choice.model.clone();
         let model = model.ok_or_else(|| format!("The settings name no model for {NAME}"))?;
-        let provider = match model.split_once('/') {
-            Some((provider, name)) if !name.is_empty() => provider,
-            _ => {
-                let why = "The model in the settings has no service before it, as in openai/gpt-5";
-                return Err(why.into());
-            }
-        };
-        let service = service(provider)?;
+        let service = Service::of(&model)?;
         let dollars = job.limits.dollars;
         Ok(Self {
             now: Timestamp::now,
@@ -264,19 +249,6 @@ impl Program for OpenCode {
     fn has_lost(&self, _errors: &str) -> bool {
         false
     }
-}
-
-fn service(provider: &str) -> Result<Service, String> {
-    let known = || PROVIDERS.iter().filter(|(name, _)| *name != WITHOUT_KEY);
-    if let Some((name, hosts)) = known().find(|(name, _)| *name == provider) {
-        return Ok(Service { name, hosts });
-    }
-    let names: Vec<_> = known().map(|(name, _)| *name).collect();
-    let provider = identifier(provider, MOST_NAME);
-    Err(format!(
-        "{NAME} can't use {provider} for agents, only {}",
-        names.join(", ")
-    ))
 }
 
 fn failed(why: impl Into<String>, again: bool) -> StepEnd {
