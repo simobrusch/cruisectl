@@ -143,6 +143,9 @@ pub struct HandOver {
     pub repo: String,
     /// The program, or `None` for the one from the settings.
     pub agent: Option<String>,
+    /// As the user saw them. If one of them isn't so any more, nothing begins.
+    pub model: Option<String>,
+    pub branch: String,
 }
 
 /// What the user wants from a work. The engine adds what only it can know.

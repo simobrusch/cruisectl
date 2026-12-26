@@ -19,6 +19,7 @@ pub fn agent(id: &str, name: &str, why_not: Option<&str>) -> AgentKind {
         name: name.into(),
         model: None,
         why_not: why_not.map(Into::into),
+        by_itself: why_not.map_or(Ok(None), |why| Err(why.into())),
     }
 }
 
@@ -40,15 +41,18 @@ pub fn offer(story: &str) -> AgentOffer {
                 name: "shop/billing-api".into(),
                 branch: Ok(branch.clone()),
                 agents: vec![claude],
+                has_tests: true,
             },
             AgentRepo {
                 name: "shop/web-shop".into(),
                 branch: Ok(branch),
                 agents: vec![with_model, copilot],
+                has_tests: false,
             },
         ],
         instructions: "Work on the story.\nDon't push.".into(),
         task: lines.collect::<Vec<_>>().join("\n"),
+        by_itself: None,
     }
 }
 

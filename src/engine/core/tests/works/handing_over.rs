@@ -2,6 +2,9 @@
 
 use super::*;
 
+const OTHER_OFFER: &str =
+    "The branch or the model changed, so no agent has begun. Look at the story again first.";
+
 #[tokio::test(start_paused = true)]
 async fn a_story_that_is_handed_over_is_shown_and_built() {
     let office = Office::open(Plan::default()).await;
@@ -67,6 +70,20 @@ async fn nothing_begins_if_something_is_in_the_way() {
                 ..right.clone()
             },
             "Your settings don't allow copilot in shop/billing-api. Add it to \"agents\" there.",
+        ),
+        (
+            HandOver {
+                model: Some("opus".into()),
+                ..right.clone()
+            },
+            OTHER_OFFER,
+        ),
+        (
+            HandOver {
+                branch: "feat/PAY-155".into(),
+                ..right.clone()
+            },
+            OTHER_OFFER,
         ),
     ];
     for (wrong, text) in cases {

@@ -65,6 +65,24 @@ async fn a_story_without_a_folder_gets_one_with_the_newest_main() {
 
 /// They would be found out only when the build fails.
 #[tokio::test]
+async fn an_agent_in_a_terminal_gets_the_programs_that_the_settings_name() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let tools = site.world.path("home/tools");
+    let more = format!("tools = [\"{}\"]", tools.display());
+    site.write_settings(settings(&site.world, &more));
+
+    let refused = LiveFolders::open(&site.folders, &place()).await;
+    let why = refused.err().expect("the folder is missing").why;
+    assert!(why.contains("tools is missing"), "{why}");
+
+    fs::create_dir_all(&tools).expect("folder");
+    assert_eq!(site.open().await.place.tools, [tools]);
+}
+
+#[tokio::test]
 async fn the_user_hears_what_a_new_folder_lacks() {
     let site = Site::new().await;
     if !has_sandbox(&site.world.git) {

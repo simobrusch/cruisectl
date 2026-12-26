@@ -18,7 +18,7 @@ use crate::agent::live::{LiveAgents, LiveJob, LiveLogin, NotOpened, Opened};
 use crate::agent::{AgentPlace, Logins};
 use crate::config::Config;
 use crate::domain::fixtures::key;
-use crate::domain::work::WorkPlace;
+use crate::domain::work::{HandOver, WorkPlace, WorkRequest};
 use crate::domain::{
     AgentAnswer, AgentOffer, AgentRequest, AgentStart, JiraAccount, Session, Sha, Snapshot,
 };
@@ -29,6 +29,7 @@ use crate::engine::hosting::{AgentLogins, Host};
 use crate::engine::works::Failure;
 use crate::engine::works::tests::stage::outside;
 use crate::engine::works::tests::world::{Plan, World};
+use crate::protocol::ActionOutcome;
 use crate::pty::{self, Launch, Limits, Network};
 use crate::store::{SavedSession, Store};
 use crate::terminal::{Colors, Size};
@@ -269,7 +270,7 @@ pub struct Stage {
 
 impl Stage {
     pub async fn new() -> Self {
-        let mut stage = Self::without_agents().await;
+        let stage = Self::without_agents().await;
         stage.begin();
         stage
     }
@@ -298,14 +299,31 @@ impl Stage {
         stage
     }
 
-    fn begin(&mut self) {
-        let agents = Arc::new(self.fake.clone());
-        let mut live = Live::new(self.fake.clone(), agents, self.dir.path());
-        live.pause = Duration::from_millis(10);
+    fn begin(&self) {
+        let live = self.live();
         self.begin_with_live(live);
     }
 
-    pub fn begin_with_live(&mut self, live: Live) {
+    fn live(&self) -> Live {
+        let agents = Arc::new(self.fake.clone());
+        let mut live = Live::new(self.fake.clone(), agents, self.dir.path());
+        live.pause = Duration::from_millis(10);
+        live
+    }
+
+    /// No story can be handed over there.
+    pub async fn closed() -> Self {
+        let stage = Self::without_agents().await;
+        let host = stage.host().closed("Not yet.");
+        stage.engine.set_host(host.with_live(stage.live()));
+        stage
+    }
+
+    pub fn begin_with_live(&self, live: Live) {
+        self.engine.set_host(self.host().with_live(live));
+    }
+
+    fn host(&self) -> Host {
         let (settings, home) = (self.settings.clone(), self.dir.path().to_path_buf());
         let read = move |_| {
             let text = settings.lock().expect("no panic").clone();
@@ -313,8 +331,7 @@ impl Stage {
             config.map_err(|problems| problems[0].to_string())
         };
         let outside = outside(&self.world, Arc::new(self.engine.book()));
-        let host = Host::new(outside, Arc::new(NoLogins), Arc::new(read));
-        self.engine.set_host(host.with_live(live));
+        Host::new(outside, Arc::new(NoLogins), Arc::new(read))
     }
 
     /// From now on, the engine does what it does by itself.
@@ -371,6 +388,23 @@ impl Stage {
     /// As the user agrees to it, without a change.
     pub async fn seen(&self) -> AgentStart {
         yes_to(&self.look().await)
+    }
+
+    pub fn handing_over(&self, branch: &str) -> HandOver {
+        HandOver {
+            story: key(STORY),
+            account: self.account(),
+            me: Some("github-alex".into()),
+            repo: REPO.into(),
+            agent: Some("claude".into()),
+            model: None,
+            branch: branch.into(),
+        }
+    }
+
+    pub async fn hand_over(&self, branch: &str) -> ActionOutcome {
+        let request = WorkRequest::Start(self.handing_over(branch));
+        self.engine.work(request).await
     }
 
     pub async fn begin_with(&self, start: AgentStart) -> AgentAnswer {

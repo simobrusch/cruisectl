@@ -202,6 +202,8 @@ pub fn work_requests() -> Vec<WorkRequest> {
             me: is_known.then(|| "a1".into()),
             repo: "shop/pay".into(),
             agent: is_known.then(|| "claude".into()),
+            model: is_known.then(|| "opus".into()),
+            branch: "feat/PAY-2".into(),
         })
     };
     let wishes = [

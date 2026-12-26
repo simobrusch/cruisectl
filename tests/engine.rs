@@ -440,6 +440,8 @@ async fn no_story_can_be_handed_over_yet() {
         me: None,
         repo: "shop/pay".into(),
         agent: None,
+        model: None,
+        branch: "feat/PAY-1".into(),
     });
     let request = Box::new(request);
     client

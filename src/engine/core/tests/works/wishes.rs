@@ -142,10 +142,7 @@ async fn the_user_decides_which_story_comes_first() {
     *office.settings.lock().expect("no panic") = Ok(format!("{}[loop]\nagents = 1\n", of_repo("")));
     sleep(MINUTE + Duration::from_secs(1)).await;
     for story in ["PAY-155", "PAY-157", "PAY-158"] {
-        let start = HandOver {
-            story: key(story),
-            ..office.handing_over()
-        };
+        let start = office.handing_over_of(story);
         let outcome = office.t.engine.work(WorkRequest::Start(start)).await;
         assert!(matches!(outcome, Done(_)), "{outcome:?}");
     }

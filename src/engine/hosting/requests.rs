@@ -3,6 +3,7 @@
 use jiff::Timestamp;
 
 use super::Host;
+use super::live::is_taken;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
@@ -18,6 +19,8 @@ use crate::store::Beside;
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Look at the story again first.";
+const OTHER_OFFER: &str =
+    "The branch or the model changed, so no agent has begun. Look at the story again first.";
 const OTHER_QUESTION: &str =
     "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
@@ -56,13 +59,34 @@ impl Engine {
         let config = self.loop_settings(host).await?;
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
-        model_of(&config, repo, &agent)?;
+        let model = model_of(&config, repo, &agent)?;
         let story = self.story_for(&order)?;
-        let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+        let name = repo.github.clone().unwrap_or(order.repo);
+        let live = host.live.as_ref();
+        let kept = match live {
+            Some(live) => {
+                let account = order.account.as_ref();
+                self.kept_branch(live, account, &story.key, &name).await
+            }
+            None => None,
+        };
+        let usual = || {
+            let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+            branch.map_err(|error| error.to_string())
+        };
+        let branch = kept.unwrap_or_else(usual)?;
+        if (&branch, &model) != (&order.branch, &order.model) {
+            return Err(OTHER_OFFER.into());
+        }
+        // Whoever asks for the branch afterwards finds the work.
+        let _claim = match live.map(|live| live.claim(&name, &branch)) {
+            Some(None) => return Err(is_taken(&branch)),
+            claim => claim.flatten(),
+        };
         let new = NewWork {
             story: story.key,
-            repo: repo.github.clone().unwrap_or(order.repo),
-            branch: branch.map_err(|error| error.to_string())?,
+            repo: name,
+            branch,
             beside: Beside {
                 account: order.account,
                 agent: Some(agent.clone()),

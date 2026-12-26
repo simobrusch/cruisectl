@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::stage::*;
 use crate::domain::fixtures::key;
-use crate::domain::work::{HandOver, WorkRequest};
+use crate::domain::work::WorkRequest;
 use crate::domain::{AgentAnswer, How, JiraAccount, SessionState};
 use crate::engine::hosting::folders::Look;
 use crate::protocol::ActionOutcome;
@@ -67,13 +67,7 @@ async fn an_agent_that_works_by_itself_keeps_its_branch() {
     let mut stage = Stage::new().await;
     stage.run().await;
     let seen = stage.seen().await;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
+    let hand_over = stage.handing_over(&seen.branch);
     let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
 
@@ -81,6 +75,63 @@ async fn an_agent_that_works_by_itself_keeps_its_branch() {
 
     assert!(is_busy(&answer), "{answer:?}");
     assert_eq!(stage.fake.did(), [""; 0]);
+    stage.stop().await;
+}
+
+/// Both would change the same files.
+#[tokio::test]
+async fn nobody_works_by_itself_on_the_branch_of_an_agent_in_a_terminal() {
+    let mut stage = Stage::new().await;
+    stage.run().await;
+    let branch = stage.seen().await.branch;
+    stage.fake.now().is_slow = true;
+    let id = stage.start().await;
+    let is_refused = |outcome: ActionOutcome| matches!(outcome, ActionOutcome::Failed(why) if why.starts_with(BUSY));
+    assert!(is_refused(stage.hand_over(&branch).await));
+
+    // Its work is still being put away.
+    stage.engine.terminals().stop(id).expect("runs");
+    stage
+        .until_session(id, |session| session.state.is_over())
+        .await;
+    assert!(is_refused(stage.hand_over(&branch).await));
+    assert_eq!(stage.snapshot().works, Some(Vec::new()));
+
+    stage.fake.now().is_slow = false;
+    stage.fake.go_on.notify_one();
+    stage.until_put_away(id).await;
+    let mut outcome = stage.hand_over(&branch).await;
+    while is_refused(outcome.clone()) {
+        outcome = stage.hand_over(&branch).await;
+    }
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+    stage.stop().await;
+}
+
+/// The title of the story has changed since, and the usual name of its branch with it.
+#[tokio::test]
+async fn by_itself_an_agent_goes_on_on_the_branch_of_the_last_one() {
+    let mut stage = Stage::new().await;
+    stage.run().await;
+    let usual = stage.seen().await.branch;
+    let id = stage.start().await;
+    stage.engine.terminals().stop(id).expect("runs");
+    stage.until_put_away(id).await;
+    stage.fake.now().before = Ok(Some("feat/older-title".into()));
+
+    assert_eq!(stage.seen().await.branch, "feat/older-title");
+    let outcome = stage.hand_over(&usual).await;
+    let why = "The branch or the model changed, so no agent has begun. Look at the story again \
+               first.";
+    assert_eq!(outcome, ActionOutcome::Failed(why.into()));
+    let mut outcome = stage.hand_over("feat/older-title").await;
+    while matches!(&outcome, ActionOutcome::Failed(why) if why.starts_with(BUSY)) {
+        outcome = stage.hand_over("feat/older-title").await;
+    }
+
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+    let works = stage.snapshot().works.clone().expect("works");
+    assert_eq!(works[0].branch, "feat/older-title");
     stage.stop().await;
 }
 
@@ -169,13 +220,7 @@ async fn what_an_agent_left_is_not_touched_beside_another_work() {
     let mut stage = Stage::new().await;
     stage.run().await;
     let branch = stage.seen().await.branch;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
+    let hand_over = stage.handing_over(&branch);
     let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
     stage.fake.now().before = Ok(Some(branch));

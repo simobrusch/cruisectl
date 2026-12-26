@@ -4,7 +4,8 @@ use super::stage::*;
 use crate::agent::live::NotOpened;
 use crate::ai::Program;
 use crate::domain::fixtures::key;
-use crate::domain::{AgentAnswer, AgentRequest, AgentStart, JiraAccount};
+use crate::domain::{AgentAnswer, AgentRequest, AgentStart, ByItself, JiraAccount};
+use crate::protocol::ActionOutcome;
 use crate::terminal::Colors;
 
 fn failed(answer: AgentAnswer) -> String {
@@ -334,4 +335,58 @@ async fn an_agent_that_leaves_the_settings_meanwhile_does_not_start() {
         assert_eq!(did[1..], ["login", "login back", "leave"]);
         assert_eq!(stage.snapshot().sessions, before);
     }
+}
+
+#[tokio::test]
+async fn an_offer_says_who_can_work_by_itself_and_how_far() {
+    let stage = Stage::new().await;
+    *stage.settings.lock().expect("no panic") = "
+[loop]
+hours = 2
+dollars = 5
+
+[[repos]]
+path = \"~/billing\"
+github = \"shop/billing-api\"
+agents = [\"claude\", \"copilot\", \"opencode: anthropic/claude-sonnet-5\"]
+test = \"just test\"
+
+[[repos]]
+path = \"~/api\"
+github = \"shop/api\"
+agents = [\"claude: opus\", \"opencode\"]
+"
+    .into();
+
+    let offer = stage.look().await;
+
+    let limits = ByItself {
+        hours: 2,
+        dollars: 5,
+    };
+    assert_eq!(offer.by_itself, Some(limits));
+    let has_tests: Vec<_> = offer.repos.iter().map(|repo| repo.has_tests).collect();
+    assert_eq!(has_tests, [true, false]);
+    let of = |repo: &str, agent: &str| {
+        let repo = offer.repo(repo).expect("a repo");
+        repo.agent(agent).expect("an agent").by_itself.clone()
+    };
+    assert_eq!(of("shop/billing-api", "claude"), Ok(None));
+    let model = Some("anthropic/claude-sonnet-5".into());
+    assert_eq!(of("shop/billing-api", "opencode"), Ok(model));
+    let why = of("shop/billing-api", "copilot").expect_err("it can't");
+    assert!(why.contains("can't work on a story by itself yet"), "{why}");
+    assert_eq!(of("shop/api", "claude"), Ok(Some("opus".into())));
+    let why = of("shop/api", "opencode").expect_err("it has no model");
+    assert!(why.contains("no single model"), "{why}");
+}
+
+/// Nobody should see a choice that can't be made.
+#[tokio::test]
+async fn as_long_as_no_story_can_be_handed_over_nothing_is_offered_by_itself() {
+    let stage = Stage::closed().await;
+    assert_eq!(stage.look().await.by_itself, None);
+    let branch = stage.seen().await.branch;
+    let outcome = stage.hand_over(&branch).await;
+    assert_eq!(outcome, ActionOutcome::Failed("Not yet.".into()));
 }
