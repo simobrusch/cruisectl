@@ -298,31 +298,88 @@ fn a_program_gets_only_one_row_for_its_words() {
     assert!(open.ui.bottom().ends_with('…'), "{}", open.ui.text());
 }
 
-#[test]
-fn what_a_program_did_can_be_read_behind_a_long_name() {
+/// Two shells in folders like these, and what the second one makes us say.
+fn said_of(folders: [&str; 2], size: (u16, u16), signals: &[Signal], keys: &str) -> String {
     let mut data = with_shells(2);
-    for shell in &mut data.shells {
-        shell.folder = format!("/work/{}", "payment-service-".repeat(5)).into();
+    for (shell, folder) in data.shells.iter_mut().zip(folders) {
+        shell.folder = format!("/work/{folder}").into();
     }
     let session = data.shells[1].id;
-    let long = "x".repeat(200);
-    for (signal, start, end) in [
-        (
-            Signal::CopyTooLong,
-            " A text of shell in ",
-            "… 2 is too long to copy.",
-        ),
-        (Signal::Attention(long), " shell in ", "x…"),
-    ] {
-        let mut ui = Ui::showing(data.clone());
-        ui.size = (80, 24);
-        ui.command(":agents");
+    let mut ui = Ui::showing(data);
+    ui.size = size;
+    ui.command(":agents");
+    for (at, signal) in signals.iter().cloned().enumerate() {
+        if at > 0 {
+            ui.keys(keys);
+        }
         ui.app.on_message(ToUi::Signal { session, signal });
         ui.app.on_tick(now());
-        let bottom = ui.bottom();
-        assert!(bottom.starts_with(start), "{bottom}");
-        assert!(bottom.trim_end().ends_with(end), "{bottom}");
     }
+    ui.text()
+}
+
+#[test]
+fn what_a_program_did_can_be_read_behind_a_long_name() {
+    let folder = "payment-service-".repeat(5);
+    let of = |signals: &[Signal], keys| {
+        let text = said_of([&folder, &folder], (80, 24), signals, keys);
+        text.lines().last().expect("a row").trim_end().to_string()
+    };
+    let copy = || Signal::Copy("evil".into());
+    for (text, start, end) in [
+        (
+            of(&[Signal::CopyTooLong], ""),
+            " A text of shell in payment-",
+            "… 2 is too long to copy.",
+        ),
+        (
+            of(&[copy(), copy()], "nk"),
+            " Copied nothing, as you didn't allow it to shell in payment-",
+            "… 2.",
+        ),
+        (
+            of(&[copy(), copy()], "yk"),
+            " Copied 4 characters for shell in payment-",
+            "… 2.",
+        ),
+        (
+            of(&[Signal::Attention("x".repeat(200))], ""),
+            " shell in payment-",
+            "x…",
+        ),
+    ] {
+        assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+    }
+}
+
+/// These have no number, because their names differ.
+#[test]
+fn a_message_says_which_program_it_is_about_as_far_as_there_is_room() {
+    let folders = ["customer-notification-web", "customer-notification-api"];
+    let long = "x".repeat(200);
+    for (signal, size) in [
+        (Signal::Attention("Done.".into()), (80, 24)),
+        (Signal::CopyTooLong, (80, 24)),
+        (Signal::Attention(long), LARGE),
+    ] {
+        let text = said_of(folders, size, &[signal], "");
+        let bottom = text.lines().last().expect("a row");
+        assert!(
+            bottom.contains("shell in customer-notification-api"),
+            "{text}"
+        );
+    }
+}
+
+/// The user says yes to exactly that one.
+#[test]
+fn the_question_before_a_copy_has_the_full_name() {
+    let folder = "payment-service-".repeat(5);
+    let copy = Signal::Copy("evil".into());
+    let text = said_of([&folder, &folder], LARGE, &[copy], "");
+    assert!(text.contains("clipboard"), "{text}");
+    let words: String = text.split(['│', '\n', ' ']).collect();
+    assert!(words.contains(&format!("shellin{folder}2")), "{text}");
 }
 
 /// Else the rows would move away under the pointer.

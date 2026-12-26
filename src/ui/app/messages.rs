@@ -39,6 +39,7 @@ struct Programs {
 
 struct Note {
     text: String,
+    name: String,
     must_be_seen: bool,
 }
 
@@ -46,6 +47,8 @@ struct Message {
     text: String,
     /// What a click on it does.
     offer: Option<Target>,
+    /// The name of the program in the text, without its number.
+    name: Option<String>,
 }
 
 /// The message to draw.
@@ -58,6 +61,8 @@ pub(super) struct Shown<'a> {
     /// Whether this is about what the user did, and not about a program. One of
     /// those could cover the others with its messages.
     pub is_ours: bool,
+    /// The name of the program in the text, which can be shorter.
+    pub name: Option<&'a str>,
 }
 
 impl Programs {
@@ -73,26 +78,32 @@ impl Messages {
 
     pub fn inform_with(&mut self, text: &str, offer: Option<Target>) {
         let text = clean(text);
-        let message = Message { text, offer };
+        let name = None;
+        let message = Message { text, offer, name };
         self.news = Some(message).filter(|message| !message.text.is_empty());
         self.news_seen.set(false);
     }
 
-    /// Something that a program says.
-    pub fn pass_on(&mut self, text: &str) {
-        let text = clean(text);
+    /// Something that a program says. `name` is what the text calls it.
+    pub fn pass_on(&mut self, text: &str, name: &str) {
+        let (text, name) = (clean(text), clean(name));
         let waits = self.programs.next.as_ref();
         if !text.trim().is_empty() && !waits.is_some_and(|note| note.must_be_seen) {
             let must_be_seen = false;
-            self.programs.next = Some(Note { text, must_be_seen });
+            self.programs.next = Some(Note {
+                text,
+                name,
+                must_be_seen,
+            });
         }
     }
 
     /// Something that a program did to the user. Nothing that programs say can
     /// hide it.
-    pub fn report(&mut self, text: &str) {
+    pub fn report(&mut self, text: &str, name: &str) {
         self.programs.next = Some(Note {
             text: clean(text),
+            name: clean(name),
             must_be_seen: true,
         });
     }
@@ -108,9 +119,13 @@ impl Messages {
         if since.is_some_and(|since| (SignedDuration::ZERO..PAUSE).contains(&since)) {
             return;
         }
-        if let Some(Note { text, must_be_seen }) = self.programs.next.take() {
-            self.programs.shown = Some(Message { text, offer: None });
-            self.programs.must_be_seen = must_be_seen;
+        if let Some(note) = self.programs.next.take() {
+            self.programs.shown = Some(Message {
+                text: note.text,
+                offer: None,
+                name: Some(note.name),
+            });
+            self.programs.must_be_seen = note.must_be_seen;
             self.programs.seen.set(false);
             self.programs.changed_at = Some(now);
         }
@@ -147,7 +162,11 @@ impl Messages {
         let empty = text.trim().is_empty();
         let text = if empty { NO_REASON.into() } else { text };
         if self.failures.iter().all(|failure| failure.text != text) {
-            self.failures.push_back(Message { text, offer });
+            self.failures.push_back(Message {
+                text,
+                offer,
+                name: None,
+            });
         }
     }
 
@@ -167,7 +186,7 @@ impl Messages {
 
     /// Failures first, and programs last. Call this only to draw it, because it counts as seen.
     pub fn show(&self) -> Option<Shown<'_>> {
-        if let Some(Message { text, offer }) = self.failures.front() {
+        if let Some(Message { text, offer, .. }) = self.failures.front() {
             self.failure_seen.set(true);
             return Some(Shown {
                 text,
@@ -175,9 +194,10 @@ impl Messages {
                 more: self.failures.len() - 1,
                 offer: offer.as_ref(),
                 is_ours: true,
+                name: None,
             });
         }
-        let (Message { text, offer }, seen) = match (&self.news, &self.programs.shown) {
+        let (Message { text, offer, name }, seen) = match (&self.news, &self.programs.shown) {
             (Some(news), _) => (news, &self.news_seen),
             (None, program) => (program.as_ref()?, &self.programs.seen),
         };
@@ -188,6 +208,7 @@ impl Messages {
             more: 0,
             offer: offer.as_ref(),
             is_ours: self.news.is_some(),
+            name: name.as_deref(),
         })
     }
 }

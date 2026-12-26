@@ -38,6 +38,8 @@ struct Message {
     offer: Option<Target>,
     /// Whether it takes more rows if one is too short for it.
     may_grow: bool,
+    /// A name in the text that gives way if one row is too short.
+    name: Option<String>,
 }
 
 /// The last rows of the window.
@@ -60,6 +62,7 @@ impl Message {
             style,
             offer: None,
             may_grow: true,
+            name: None,
         }
     }
 }
@@ -67,6 +70,14 @@ impl Message {
 /// These rows with the padding beside them.
 fn across(rows: Rect) -> Rect {
     rows.outer(Margin::new(1, 0))
+}
+
+/// The text with a shorter `name`, if it doesn't fit otherwise. Whose text it is
+/// matters too, so it keeps two fifths of the room.
+fn with_short_name(text: &str, name: &str, room: usize) -> String {
+    let rest = width(text).saturating_sub(width(name));
+    let limit = room.saturating_sub(rest).max(room * 2 / 5);
+    text.replacen(name, &fit(name, limit), 1)
 }
 
 /// The text in rows of `columns`, with `more` at its end. The last row has only
@@ -325,6 +336,10 @@ impl App {
             };
         };
         let Message { text, more, .. } = message;
+        let text = match &message.name {
+            Some(name) => with_short_name(&text, name, room),
+            None => text,
+        };
         let more = match more {
             0 => String::new(),
             more => format!(" ({more} more)"),
@@ -386,6 +401,7 @@ impl App {
                     .filter(|offer| self.still_offers(offer))
                     .cloned(),
                 may_grow: shown.is_ours,
+                name: shown.name.map(Into::into),
                 ..Message::new(shown.text.into(), style)
             });
         }
@@ -510,5 +526,21 @@ mod tests {
         assert_eq!(in_rows("one two three", " (1)", 10, 10, 1), ["one t… (1)"]);
         let text = "one two three four five six";
         assert_eq!(in_rows(text, "", 10, 10, 2), ["one two", "three fou…"]);
+        // Half a row is enough for that, and with less the last one stays free.
+        assert_eq!(in_rows(text, "", 10, 5, 2), ["one two", "thre…"]);
+        assert_eq!(in_rows(text, "", 10, 4, 2), ["one two …", ""]);
+    }
+
+    #[test]
+    fn a_name_is_only_cut_as_far_as_that_is_needed() {
+        let long = "a name of some length";
+        let text = format!("From {long} 2.");
+        assert_eq!(with_short_name(&text, long, 29), text);
+        assert_eq!(
+            with_short_name(&text, long, 28),
+            "From a name of some leng… 2."
+        );
+        // If that isn't enough, the end is cut as well.
+        assert_eq!(with_short_name(&text, long, 10), "From a n… 2.");
     }
 }

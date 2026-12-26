@@ -271,38 +271,39 @@ impl App {
 
     pub(super) fn on_signal(&mut self, session: Uuid, signal: Signal) {
         // A new shell isn't in the snapshot yet.
-        let or_new = |name: Option<String>| name.unwrap_or_else(|| "the program".into());
-        let name = or_new(self.name_in_message(session));
+        let named = self.session_name(session).map(|(name, _)| name);
+        let name = named.unwrap_or_else(|| "the program".into());
+        let own = self.own_name(session);
         match signal {
             // The user sees the program already.
             Signal::Bell => {}
-            Signal::Attention(text) => self.tell_of_program(&format!("{name}: {}", clean(&text))),
+            Signal::Attention(text) => {
+                self.tell_of_program(&format!("{name}: {}", clean(&text)), &own);
+            }
             Signal::CopyTooLong => {
                 let text = format!("A text of {name} is too long to copy.");
-                self.tell_of_program(&text);
+                self.tell_of_program(&text, &own);
             }
             Signal::Copy(text) => match self.panes.may_copy.get(&session) {
                 Some(true) => {
                     let text_size = amount(&text);
                     let note = format!("Copied {text_size} for {name}.");
-                    self.messages.report(&note);
+                    self.messages.report(&note, &own);
                     self.messages.on_tick(self.drawn_at.get());
                     self.panes.to_copy = Some(text);
                 }
                 Some(false) => {
                     let text = format!("Copied nothing, as you didn't allow it to {name}.");
-                    self.tell_of_program(&text);
+                    self.tell_of_program(&text, &own);
                 }
-                None => {
-                    let named = self.session_name(session).map(|(name, _)| name);
-                    self.ask_to_copy(session, &or_new(named), text);
-                }
+                None => self.ask_to_copy(session, &name, text),
             },
         }
     }
 
-    fn tell_of_program(&mut self, text: &str) {
-        self.messages.pass_on(text);
+    /// `name` is the part of the text that can be shorter.
+    fn tell_of_program(&mut self, text: &str, name: &str) {
+        self.messages.pass_on(text, name);
         self.messages.on_tick(self.drawn_at.get());
     }
 

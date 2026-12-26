@@ -254,8 +254,8 @@ impl Pipelines {
                 Span::raw(row.repo.clone()),
                 Span::raw(match &row.event {
                     // Behind a long branch, what tells the rows apart would be cut off.
-                    Some(event) => format!("{event}  {}", row.place),
-                    None => row.place.clone(),
+                    Some(event) if !event.is_empty() => format!("{event}  {}", row.place),
+                    _ => row.place.clone(),
                 }),
                 Span::styled(jobs, view.theme.dim()),
                 Span::styled(age(view.now, run.at), view.theme.dim()),

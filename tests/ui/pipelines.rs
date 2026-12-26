@@ -466,6 +466,25 @@ fn the_same_workflow_of_another_repo_or_another_name_says_nothing_of_it() {
     }
 }
 
+/// GitHub didn't tell what started one of them.
+#[test]
+fn a_row_without_a_reason_begins_where_the_others_do() {
+    let mut data = snapshot();
+    data.runs.push(Run {
+        id: 70,
+        state: RunState::Passed,
+        event: String::new(),
+        at: ago(1),
+        ..data.runs[1].clone()
+    });
+    let ui = open(":pipelines", data);
+    let lines = ui.lines();
+    let row = lines.iter().find(|x| x.contains("✓  Nightly e2e"));
+    let row = row.expect("the run without a reason");
+    assert!(row.contains("billing-api  main"), "{row}");
+    assert_shows(&ui, &["billing-api  by schedule  main"]);
+}
+
 /// It would only name a difference that nobody sees.
 #[test]
 fn a_row_does_not_say_what_started_a_run_if_the_other_one_is_gone() {
