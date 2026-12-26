@@ -351,7 +351,8 @@ async fn while_it_is_asked_about_its_rules_it_reaches_and_changes_nothing() {
     if !has_sandbox() {
         return;
     }
-    let stage = Open::in_terminal("env >\"$TMPDIR/env\"; echo made >made");
+    let mut stage = Open::in_terminal("env >\"$TMPDIR/env\"; echo made >made");
+    stage.0.network.hosts = vec!["packages.example".into()];
     stage.see(live_job()).await;
 
     assert_eq!(stage.0.note("question"), "");
@@ -417,7 +418,7 @@ async fn a_company_that_can_allow_more_stops_the_start_before_anything_runs() {
     // Its programs need no settings.
     write(&company.join("plugins/own.js"), "");
     let why = failed(stage.open(live_job()).await);
-    let name = company.join("plugins").display().to_string();
+    let name = format!("and {} can allow more", company.join("plugins").display());
     assert!(why.contains(&name), "{why}");
     // Not a folder.
     stage.0.runner.company = file;
