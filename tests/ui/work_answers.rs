@@ -171,6 +171,11 @@ fn an_answer_survives_the_end_of_the_engine() {
     ui.ctrl('s');
     ui.app.on_disconnect();
     assert!(ui.shows("Use the mock"), "{}", ui.text());
+    assert!(
+        ui.bottom().contains("Look at the work again."),
+        "{}",
+        ui.text()
+    );
     assert_eq!(asked_for(&ui.ctrl('s')), []);
     assert!(ui.shows("Use the mock"), "{}", ui.text());
 }
@@ -243,8 +248,8 @@ fn a_work_is_dropped_only_after_a_yes() {
     assert!(ui.bottom().contains("over"), "{}", ui.text());
 }
 
-#[test]
-fn a_key_is_for_the_work_with_the_cursor() {
+/// One that asks about its tests, and one below it in another repo that is paused.
+fn two_works() -> Ui {
     let mut s = asking(asks_about_tests());
     let mut other = works_in(&mut s)[0].clone();
     other.id = id(2);
@@ -257,6 +262,12 @@ fn a_key_is_for_the_work_with_the_cursor() {
     for _ in 0..2 {
         tell_page(&mut ui, Ok(red_page()));
     }
+    ui
+}
+
+#[test]
+fn a_key_is_for_the_work_with_the_cursor() {
+    let mut ui = two_works();
     ui.keys("x");
     assert!(ui.shows("shop/billing-api?"), "{}", ui.text());
     ui.keys("n");
@@ -265,6 +276,18 @@ fn a_key_is_for_the_work_with_the_cursor() {
     assert!(ui.shows("shop/web?"), "{}", ui.text());
     let (_, request) = asked_once(&ui.keys("y"));
     assert_eq!(request, told(2, 20, UserWish::Drop));
+}
+
+#[test]
+fn a_click_is_for_the_work_that_the_user_saw() {
+    let mut ui = two_works();
+    let place = ui.place_of("a Go on");
+    ui.buffer();
+    // The cursor is on the paused one now, but nobody has seen that yet.
+    ui.blind_key(KeyCode::Char('G'));
+    assert_eq!(asked_for(&ui.blind_mouse(LEFT, place, 5_000)), []);
+    // Once it was drawn, the same click counts.
+    assert_eq!(asked_for(&ui.click("a Go on")).len(), 1);
 }
 
 #[test]
