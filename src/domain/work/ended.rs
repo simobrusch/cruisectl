@@ -13,6 +13,10 @@ use super::{
     StepRecord, Why, Work, Yield,
 };
 
+/// Short enough to be read as a whole in the question.
+const WRONG_WORDS: &str = "the title or the description is wrong. Correct it on GitHub, or leave \
+    the finding for a reason";
+
 impl Turn<'_> {
     pub(super) fn ended(self, work: Work, id: Uuid, end: &StepEnd, spent: Spent) -> Next {
         let has_spoken = matches!(end, StepEnd::Done(_) | StepEnd::GaveUp(_));
@@ -216,6 +220,7 @@ impl Turn<'_> {
             // Nobody expects a change: there was no agent, or it only had to put the files in
             // order that a try before has left.
             (Step::Fix, _) if was_told_nothing && !is_old => self.go_to(work, Step::Test),
+            (_, Yield::OnlyWords { points, .. }) => self.ask_for_words(work, points),
             (Step::Build | Step::Fix, _) => self.built(work, seen, &later),
             _ if seen == Seen::Old => self.stands_still(work, Standstill::OldTree, &later),
             _ if seen == Seen::MaybeOld => {
@@ -238,6 +243,16 @@ impl Turn<'_> {
             (Step::Review, _) => self.reviewed(work),
             _ => self.check(work),
         }
+    }
+
+    /// The next thing to do is a look at GitHub and not a fix, since there is nothing to fix
+    /// here. See [`Work::asks_for_words`].
+    fn ask_for_words(self, work: Work, points: &[Open]) -> Next {
+        let orders = work.open.iter().filter(|open| open.order().is_some());
+        let open = orders.chain(points).cloned().collect();
+        let work = self.enter(Work { open, ..work }, Phase::Checking);
+        let (step, why) = (Step::Fix, WRONG_WORDS.into());
+        self.ask(work, Need::StepFailed { step, why })
     }
 
     fn reviewed(self, work: Work) -> Next {

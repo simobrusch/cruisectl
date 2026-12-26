@@ -43,6 +43,10 @@ fn ends_of_steps_are_kept() {
             }],
             not_told: vec![Open::Conflict(Vec::new())],
         },
+        Yield::OnlyWords {
+            tree: tree(),
+            points: vec![Open::Finding(FindingId("f".into()))],
+        },
         Yield::Tested {
             tree: tree(),
             passed: false,

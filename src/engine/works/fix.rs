@@ -23,9 +23,6 @@ const LEFT_OVER: &str = "Your change is in a pull request, and by now nothing is
     came to its end, and all files here are going to be committed. Compare the folder with the \
     newest commit. Finish a change if the story needs it, and take back all others.";
 
-const ONLY_WORDS: &str = "only the title or the description of the pull request is wrong, and no \
-    agent can change them yet. Correct them on GitHub, or leave the finding for a reason";
-
 /// What the writer was given. Its answer names the comments by their number.
 #[derive(Clone)]
 pub struct Given {
@@ -82,14 +79,18 @@ impl Words {
             let tree = self.folders.tree(&work.place()).await?;
             // Only an agent that comes to its end can say that other files are finished.
             if work.files.committed.as_ref() == Some(&tree) {
-                let mut whys = order.not_told.iter().map(|(_, why)| why);
-                if whys.any(|why| *why == NotTold::Description) {
-                    return Err(NoJob::Failed(Failure {
-                        why: ONLY_WORDS.into(),
-                        again: false,
-                    }));
-                }
-                return Err(NoJob::NothingToDo { tree, not_told });
+                let is_about_words = |why| why == NotTold::Description;
+                let words = order.not_told.into_iter();
+                let words = words.filter(|(_, why)| is_about_words(*why));
+                let words: Vec<Open> = words.map(|(point, _)| point).collect();
+                return Err(if words.is_empty() {
+                    NoJob::NothingToDo { tree, not_told }
+                } else {
+                    NoJob::OnlyWords {
+                        tree,
+                        points: words,
+                    }
+                });
             }
         }
         let given = Given {

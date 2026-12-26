@@ -129,6 +129,17 @@ impl Turn<'_> {
                     Next::rest(Work { hold, ..work })
                 }
             }
+            (Some(_), _) if !is_wanted && work.asks_for_words() => {
+                let left = work.open.iter().filter(|other| *other != point);
+                let open: Vec<Open> = left.cloned().collect();
+                let is_settled = open.is_empty();
+                let work = Work { open, ..work };
+                if is_settled {
+                    self.look_anew(new_rounds(start_afresh(work)))
+                } else {
+                    Next::rest(work)
+                }
+            }
             (None, Phase::Checking | Phase::Clean) => {
                 let described = None;
                 self.look_anew(Work { described, ..work })
@@ -216,6 +227,12 @@ impl Turn<'_> {
             Hold::AskPush if needs_a_word(&work) => self.ask_to_finish(work),
             Hold::AskPush => self.go_at_once(start_afresh(work), Step::Push),
             Hold::Paused => self.resume(Work { hold: None, ..work }),
+            // The commit is the same, so only another review can tell whether the words are
+            // right now.
+            Hold::Needs(_) if work.asks_for_words() => self.check(Work {
+                reviewed: None,
+                ..new_rounds(start_afresh(work))
+            }),
             Hold::Needs(need) => self.answer(start_afresh(work), &need),
         }
     }
@@ -276,6 +293,24 @@ impl Turn<'_> {
             }
             _ => self.proceed(work),
         }
+    }
+}
+
+impl Work {
+    /// Whether it asks the user to correct the title or the description. Any other question
+    /// about a fix comes while the work is still in that step.
+    fn asks_for_words(&self) -> bool {
+        let is_about_fix = |need: &Need| {
+            matches!(
+                need,
+                Need::StepFailed {
+                    step: Step::Fix,
+                    ..
+                }
+            )
+        };
+        matches!(&self.hold, Some(Hold::Needs(need)) if is_about_fix(need))
+            && self.phase == Phase::Checking
     }
 }
 

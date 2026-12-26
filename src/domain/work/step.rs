@@ -125,6 +125,13 @@ pub enum Yield {
         #[serde(default)]
         not_told: Vec<Open>,
     },
+    /// No agent began, since these points are all that is left, and they are about the title
+    /// or the description of the pull request. No change of the files helps there.
+    OnlyWords {
+        /// The files that the folder has.
+        tree: Tree,
+        points: Vec<Open>,
+    },
     Tested {
         /// The files as the tests have left them.
         tree: Tree,

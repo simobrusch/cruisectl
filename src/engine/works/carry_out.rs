@@ -316,6 +316,9 @@ async fn let_agent(task: &Task) -> Outcome {
                 not_told,
             }));
         }
+        Err(NoJob::OnlyWords { tree, points }) => {
+            return unspent(StepEnd::Done(Yield::OnlyWords { tree, points }));
+        }
     };
     let Told { story, given } = told;
     let (told, notes) = task.result(&place, given.as_ref(), &end).await;

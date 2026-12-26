@@ -117,6 +117,7 @@ pub(super) fn learn(work: Work, record: &StepRecord, result: &Yield) -> Option<W
             ..work
         },
         (Step::Plan, Yield::Plan(_))
+        | (Step::Fix, Yield::OnlyWords { .. })
         | (Step::Test, Yield::Tested { .. })
         | (Step::ReadFolder, Yield::Read(_))
         | (Step::Inspect, Yield::Inspected(_))

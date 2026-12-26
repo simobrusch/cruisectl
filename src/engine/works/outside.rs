@@ -251,6 +251,12 @@ pub enum NoJob {
         tree: Tree,
         not_told: Vec<Open>,
     },
+    /// The same, but these points are about the title or the description of the pull request,
+    /// which no agent can change.
+    OnlyWords {
+        tree: Tree,
+        points: Vec<Open>,
+    },
 }
 
 impl From<Failure> for NoJob {
