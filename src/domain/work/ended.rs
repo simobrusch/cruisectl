@@ -5,6 +5,7 @@ use uuid::Uuid;
 use super::files::{Seen, see_result, with_all_open};
 use super::judge::is_rejected;
 use super::learn::{count, learn};
+use super::readiness::{question, without_check};
 use super::rules::{RED_TESTS, TRIES, WaitKind};
 use super::turn::{Turn, tried};
 use super::waiting::forget;
@@ -43,7 +44,8 @@ impl Turn<'_> {
             StepEnd::Stalled => self.failed(work, &record, Need::Stalled(step), true),
             StepEnd::Limit(kind) => {
                 let kind = *kind;
-                self.ask(closed(work), Need::StepLimit { step, kind })
+                let need = without_check(step, Need::StepLimit { step, kind });
+                self.ask(closed(work), need)
             }
             StepEnd::UsageLimit { until } => {
                 let work = tried(work, &record);
@@ -56,7 +58,10 @@ impl Turn<'_> {
                 }
             }
             StepEnd::Login(command) => self.ask(closed(work), Need::Login(command.clone())),
-            StepEnd::GaveUp(words) => self.ask(closed(work), Need::GaveUp(words.clone())),
+            StepEnd::GaveUp(words) => {
+                let need = without_check(step, Need::GaveUp(words.clone()));
+                self.ask(closed(work), need)
+            }
         }
     }
 
@@ -205,7 +210,11 @@ impl Turn<'_> {
             }
             (_, Yield::MergedMain(merged)) => self.merged(work, merged),
             (Step::Push, _) if work.pr.is_none() => self.go_to(work, Step::Open),
-            (Step::Folder, _) => self.go_to(work, Step::Plan),
+            (Step::Folder, _) => self.go_to(work, Step::Readiness),
+            (_, Yield::Judged(answer)) => match question(answer) {
+                Some(need) => self.ask(work, need),
+                None => self.go_to(work, Step::Plan),
+            },
             (Step::Plan, _) => self.go_to(work, Step::Build),
             (Step::Inspect, _) => self.go_to(work, Step::Push),
             (Step::Push | Step::Open, _) => self.go_to(work, Step::AskCopilot),

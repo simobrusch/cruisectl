@@ -2,6 +2,7 @@
 
 use super::files::see_theirs;
 use super::finishing::needs_a_word;
+use super::readiness;
 use super::turn::Turn;
 use super::{
     Counts, Hold, Need, Next, Open, Order, OrderId, Phase, Standstill, Step, StepRecord, Tree,
@@ -127,6 +128,7 @@ impl Turn<'_> {
         let is_finishing = work.is_finishing
             || work.phase == Phase::WithTeam
             || matches!(&work.hold, Some(Hold::Needs(Need::NotFinished { .. })));
+        let is_answer = readiness::is_asked(&work);
         let text = text.to_owned();
         let work = with_order(work, |id| Open::Wish { id, text });
         let work = Work {
@@ -142,6 +144,7 @@ impl Turn<'_> {
                 let round = u8::from(record.step == Step::Fix);
                 Self::look(Work { round, ..work }, record)
             }
+            _ if is_answer => self.go_to(work, Step::Plan),
             _ if work.pushed.is_some() => self.start_round(work),
             _ => self.repair(work),
         }
@@ -163,6 +166,7 @@ impl Turn<'_> {
     /// "Go on" allows once more what the question was about.
     fn answer(self, work: Work, need: &Need) -> Next {
         match need {
+            Need::NotReady(_) | Need::NotChecked(_) => self.go_to(work, Step::Plan),
             Need::WorkLimit(_) => {
                 let counts = Counts {
                     more: work.counts.more.saturating_add(1),

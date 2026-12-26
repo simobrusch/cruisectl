@@ -6,13 +6,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::{
     Block, Fingerprint, LeftOut, Missing, Readiness, ReadyAnswer, ReadyRecord, RichComment, Span,
-    Story, StoryDetails, fixtures, samples,
+    StoryDetails, fixtures, samples,
 };
 use crate::jira::adf;
-
-fn story() -> Story {
-    fixtures::story("PAY-1")
-}
 
 fn paragraph(text: &str) -> Block {
     let text = text.into();
@@ -74,7 +70,7 @@ fn no_criteria_is_unclear_without_ai() {
             ..details()
         };
 
-        let found = rules(&story(), &details).expect("no AI needed");
+        let found = rules(&details).expect("no AI needed");
 
         assert!(matches!(found, Readiness::Unclear(_)), "{found:?}");
         assert!(
@@ -100,7 +96,7 @@ fn a_definition_of_done_alone_is_unclear_without_ai() {
             criteria,
             ..details()
         };
-        why(&rules(&story(), &details).expect("no AI needed")).to_string()
+        why(&rules(&details).expect("no AI needed")).to_string()
     };
     let done = || vec![heading("Definition of done"), paragraph("Code is reviewed")];
     let empty = vec![heading("Acceptance criteria"), paragraph("TBD")];
@@ -131,7 +127,7 @@ fn criteria_that_nobody_can_read_are_named() {
             criteria,
             ..details()
         };
-        why(&rules(&story(), &details).expect("no AI needed")).to_string()
+        why(&rules(&details).expect("no AI needed")).to_string()
     };
     let code = Block::Unknown("Visa works".into());
     let below_another_title = [paragraph("TBD"), bold("API"), paragraph("Returns 200")];
@@ -159,7 +155,7 @@ fn criteria_that_nobody_can_read_are_named() {
         description: plain.to_vec(),
         ..details()
     };
-    let found = rules(&story(), &details).expect("no AI needed");
+    let found = rules(&details).expect("no AI needed");
     assert!(why(&found).contains("could be read"), "{found:?}");
     assert!(why(&found).contains("“Acceptance criteria”"), "{found:?}");
 }
@@ -172,7 +168,7 @@ fn no_description_is_unclear_without_ai() {
             ..details()
         };
 
-        let found = rules(&story(), &details).expect("no AI needed");
+        let found = rules(&details).expect("no AI needed");
 
         assert!(matches!(found, Readiness::Unclear(_)), "{found:?}");
         assert!(why(&found).contains("description"), "{found:?}");
@@ -194,24 +190,26 @@ fn a_description_of_headings_says_nothing() {
         ..details()
     };
 
-    let found = rules(&story(), &details).expect("no AI needed");
+    let found = rules(&details).expect("no AI needed");
 
     assert!(why(&found).contains("only headings"), "{found:?}");
 }
 
 #[test]
 fn no_title_is_unclear_without_ai() {
-    let mut story = story();
-    story.title = " \u{200b}".into();
+    let details = StoryDetails {
+        title: " \u{200b}".into(),
+        ..details()
+    };
 
-    let found = rules(&story, &details()).expect("no AI needed");
+    let found = rules(&details).expect("no AI needed");
 
     assert!(why(&found).contains("title"), "{found:?}");
 }
 
 #[test]
 fn a_whole_story_needs_the_ai() {
-    assert_eq!(rules(&story(), &details()), None);
+    assert_eq!(rules(&details()), None);
 }
 
 /// The answer to a question may be in one of them.
@@ -219,9 +217,9 @@ fn a_whole_story_needs_the_ai() {
 fn nobody_knows_while_the_comments_are_missing() {
     let mut details = details();
     details.comments_problem = Some("You're offline.".into());
-    assert_eq!(rules(&story(), &details), Some(Readiness::Unknown));
+    assert_eq!(rules(&details), Some(Readiness::Unknown));
 
     details.criteria.clear();
-    let found = rules(&story(), &details);
+    let found = rules(&details);
     assert!(matches!(found, Some(Readiness::Unclear(_))), "{found:?}");
 }

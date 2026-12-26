@@ -47,7 +47,7 @@
 //! - A [`Tree`] is made in the same way each time, from all files that a commit
 //!   would take. So the tested files have the ID of the commit made from them.
 //!   If a new version makes it in another way, every folder looks changed.
-//! - `Plan` and `Review` only read.
+//! - `Readiness`, `Plan` and `Review` only read.
 //! - A review reads `before.head`, which is the pushed commit.
 //! - The facts are from after the last push, and `findings` is `None` until our
 //!   review of exactly that commit has been read.
@@ -65,6 +65,7 @@ mod order_text;
 mod points;
 mod progress;
 mod queue;
+mod readiness;
 mod recover;
 mod rules;
 mod saved;

@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 
 use super::answer::{PARTS, QUESTIONS, READY, TOO_BIG, UNCLEAR};
 use crate::ai::{Field, Job, Shape};
-use crate::domain::{
-    Fingerprint, LeftOut, Story, StoryDetails, is_cut, missing, plain, read_criteria,
-};
+use crate::domain::{Fingerprint, LeftOut, StoryDetails, is_cut, missing, plain, read_criteria};
 
 /// All that we say to the AI. Nothing of a story may ever get in here.
 const INSTRUCTIONS: &str = "\
@@ -60,10 +58,10 @@ pub(super) const GUIDE: usize = 20_000;
 const CUT: &str = "\n[cut here]";
 
 /// `guide` is what the repository tells coding agents, such as its `AGENTS.md`.
-pub fn ready_job(story: &Story, details: &StoryDetails, guide: Option<&str>) -> Job {
+pub fn ready_job(details: &StoryDetails, guide: Option<&str>) -> Job {
     Job {
         instructions: INSTRUCTIONS.into(),
-        data: Material::new(story, details, guide).data(),
+        data: Material::new(details, guide).data(),
         shape: shape(),
     }
 }
@@ -71,8 +69,8 @@ pub fn ready_job(story: &Story, details: &StoryDetails, guide: Option<&str>) -> 
 /// What the job for the same story and guide doesn't have, because it is too
 /// long or can't be read here. The user has to see it beside the answer. Take it
 /// from what Jira gave, since not all of it can be told after details were sent.
-pub fn left_out(story: &Story, details: &StoryDetails, guide: Option<&str>) -> Vec<LeftOut> {
-    Material::new(story, details, guide).left_out
+pub fn left_out(details: &StoryDetails, guide: Option<&str>) -> Vec<LeftOut> {
+    Material::new(details, guide).left_out
 }
 
 /// More is allowed than we ask for. An answer that is a little too long is cut
@@ -120,8 +118,8 @@ struct Material {
 }
 
 impl Material {
-    fn new(story: &Story, details: &StoryDetails, guide: Option<&str>) -> Self {
-        let (title, is_title_cut) = cut(&story.title, TITLE);
+    fn new(details: &StoryDetails, guide: Option<&str>) -> Self {
+        let (title, is_title_cut) = cut(&details.title, TITLE);
         let (description, is_description_cut) = cut(&plain(&details.description), DESCRIPTION);
         let (criteria, are_criteria_cut) = fill(details.criteria.clone(), CRITERIA);
         let found = read_criteria(&details.description);

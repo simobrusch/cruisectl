@@ -2,7 +2,7 @@
 
 use super::{account, at, key, pr_id, sha};
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, StoryKey};
+use crate::domain::{Gap, Readiness, ReadyAnswer, RemarkId, StoryKey};
 use uuid::Uuid;
 
 /// Fails to compile when a variant is added. Then add it to [`work_requests`].
@@ -114,6 +114,11 @@ pub fn holds() -> Vec<Hold> {
         Need::NotCleanWithTeam(points()),
         Need::WaitedTooLong(Why::AiReview),
         Need::NotReadable(vec!["phase".into()]),
+        Need::NotReady(ReadyAnswer {
+            readiness: Readiness::Unclear("Nobody says who pays.".into()),
+            questions: vec!["Who pays?".into()],
+        }),
+        Need::NotChecked("The answer could not be read".into()),
     ];
     let others = [
         Hold::Paused,

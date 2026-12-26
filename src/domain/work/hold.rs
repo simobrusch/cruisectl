@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{LimitKind, Step};
 use crate::domain::weakened::WeakId;
-use crate::domain::{Gap, PrId, RemarkId, Sha};
+use crate::domain::{Gap, PrId, ReadyAnswer, RemarkId, Sha};
 
 /// A finding of our own reviewer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -31,6 +31,10 @@ pub enum Hold {
 /// A question to the user. The words for it are in `text.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Need {
+    /// The story isn't ready for an agent.
+    NotReady(ReadyAnswer),
+    /// Why nobody could tell whether the story is ready.
+    NotChecked(String),
     StepFailed {
         step: Step,
         #[serde(default)]

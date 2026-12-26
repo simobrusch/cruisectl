@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::domain::checks::tests::check;
 use crate::domain::fixtures::{at, key, pr_id};
 use crate::domain::work::*;
-use crate::domain::{AiRemark, Check, CheckState, Evidence, RemarkId, RemarkKind, Sha};
+use crate::domain::{AiRemark, Check, CheckState, Evidence, Readiness, RemarkId, RemarkKind, Sha};
 
 pub const NOW: i64 = 1_000_000;
 
@@ -112,6 +112,7 @@ pub fn good(work: &Work) -> Yield {
             base: Sha("base".into()),
             tree: Tree("start".into()),
         },
+        Step::Readiness => Yield::Judged(Readiness::Ready.into()),
         Step::Plan => Yield::Plan("First the form".into()),
         Step::Build | Step::Fix => files(tree),
         Step::Test => Yield::Tested {

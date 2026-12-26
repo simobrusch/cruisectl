@@ -7,11 +7,13 @@ use super::{
     Standstill, Step, Why,
 };
 use crate::domain::checks::quoted;
+use crate::domain::{Readiness, ReadyAnswer};
 
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             Self::Folder => "making the work folder",
+            Self::Readiness => "checking whether the story is ready",
             Self::Plan => "planning",
             Self::Build => "building the story",
             Self::Test => "testing",
@@ -76,6 +78,14 @@ impl fmt::Display for Need {
 /// Every question has its own arm here, so that none can lack its words.
 fn question(need: &Need) -> String {
     match need {
+        Need::NotReady(answer) => not_ready(answer),
+        Need::NotChecked(why) => {
+            let why = quoted(why.trim_end_matches('.'));
+            format!(
+                "Nobody could check whether the story is ready: {why}. \
+                 Go on to begin without that, or drop the work."
+            )
+        }
         Need::StepFailed { step, why } => {
             let (step, why) = (capital(*step), quoted(why));
             format!("{step} failed: {why}. Fix the cause and go on.")
@@ -159,6 +169,28 @@ fn question(need: &Need) -> String {
     }
 }
 
+/// The whole reason and the questions stand beside it.
+fn not_ready(answer: &ReadyAnswer) -> String {
+    let (what, why) = match &answer.readiness {
+        Readiness::TooBig(why) => ("is too big for one pull request", why.as_str()),
+        Readiness::Unclear(why) => ("isn't clear enough", why.as_str()),
+        Readiness::Ready | Readiness::Unknown => ("may not be ready", ""),
+    };
+    let why = if why.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", quoted(why.trim_end_matches('.')))
+    };
+    let (asks, advice) = match answer.questions.len() {
+        0 => (String::new(), "Tell the agent what to do"),
+        many => {
+            let questions = count(many, "question is", "questions are");
+            (format!(" {questions} open."), "Answer the agent")
+        }
+    };
+    format!("The story {what}{why}.{asks} {advice}, or go on anyway.")
+}
+
 const USAGE_LIMIT: &str =
     "The usage limit of the agent is reached. Go on when you can use it again.";
 const NO_CHANGE: &str = "The agent changed nothing. Tell it what is missing, or drop the work.";
@@ -236,7 +268,7 @@ fn joined(all: &[String]) -> String {
     }
 }
 
-fn limit(kind: LimitKind) -> &'static str {
+pub(super) fn limit(kind: LimitKind) -> &'static str {
     match kind {
         LimitKind::Time => "time",
         LimitKind::Turns => "turn",

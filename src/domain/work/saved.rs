@@ -192,7 +192,7 @@ fn safe_phase(work: &Work) -> Phase {
     let is_open = work.pushed.is_some() && work.pr.is_some();
     match work.phase {
         Phase::Doing(_) if work.base.is_none() => Phase::Doing(Step::Folder),
-        Phase::Doing(Step::Folder | Step::Plan) => Phase::Doing(Step::Folder),
+        Phase::Doing(Step::Folder | Step::Readiness | Step::Plan) => Phase::Doing(Step::Folder),
         Phase::Doing(_) => Phase::Doing(Step::Test),
         Phase::Checking | Phase::Clean if !is_open => Phase::Doing(Step::Test),
         Phase::Clean => Phase::Checking,

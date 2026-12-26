@@ -3,7 +3,7 @@
 use super::support::*;
 use crate::domain::fixtures::pr_id;
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, Sha};
+use crate::domain::{Gap, Readiness, ReadyAnswer, RemarkId, Sha};
 
 fn questions() -> Vec<(Need, &'static str)> {
     let open = || vec![open_check("lint"), Open::Remark(RemarkId("r".into()))];
@@ -92,6 +92,37 @@ fn questions() -> Vec<(Need, &'static str)> {
     ]
 }
 
+fn questions_about_the_story() -> Vec<(Need, &'static str)> {
+    let unclear = |questions: &[&str]| {
+        Need::NotReady(ReadyAnswer {
+            readiness: Readiness::Unclear("Nobody says who pays.".into()),
+            questions: questions.iter().map(ToString::to_string).collect(),
+        })
+    };
+    vec![
+        (
+            unclear(&[]),
+            "The story isn't clear enough: \"Nobody says who pays\". Tell the agent what to do, or go on anyway.",
+        ),
+        (
+            unclear(&["Who pays?"]),
+            "The story isn't clear enough: \"Nobody says who pays\". 1 question is open. Answer the agent, or go on anyway.",
+        ),
+        (
+            unclear(&["Who pays?", "When?"]),
+            "The story isn't clear enough: \"Nobody says who pays\". 2 questions are open. Answer the agent, or go on anyway.",
+        ),
+        (
+            Need::NotReady(Readiness::TooBig("It is two stories.".into()).into()),
+            "The story is too big for one pull request: \"It is two stories\". Tell the agent what to do, or go on anyway.",
+        ),
+        (
+            Need::NotChecked("the agent kept stalling".into()),
+            "Nobody could check whether the story is ready: \"the agent kept stalling\". Go on to begin without that, or drop the work.",
+        ),
+    ]
+}
+
 fn questions_about_the_pr() -> Vec<(Need, &'static str)> {
     let open = vec![open_check("lint"), Open::Remark(RemarkId("r".into()))];
     vec![
@@ -136,7 +167,12 @@ fn questions_about_the_pr() -> Vec<(Need, &'static str)> {
 
 #[test]
 fn each_question_says_what_to_do_next() {
-    for (need, text) in questions().into_iter().chain(questions_about_the_pr()) {
+    let all = [
+        questions(),
+        questions_about_the_story(),
+        questions_about_the_pr(),
+    ];
+    for (need, text) in all.into_iter().flatten() {
         assert_eq!(need.to_string(), text);
     }
 }

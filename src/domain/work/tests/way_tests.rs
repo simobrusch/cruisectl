@@ -34,7 +34,8 @@ fn a_story_becomes_a_clean_pr() {
         .collect();
 
     let expected = [
-        Folder, Plan, Build, Test, Commit, Inspect, Push, Open, Review, Describe, Describe,
+        Folder, Readiness, Plan, Build, Test, Commit, Inspect, Push, Open, Review, Describe,
+        Describe,
     ];
     assert_eq!(steps, expected);
 }
@@ -110,7 +111,7 @@ fn an_agent_needs_a_slot_and_nothing_else_does() {
     let waiting = send(&folder.work, &well(&folder.work));
     assert_eq!(waiting.order, None);
     assert!(waiting.work.waits_for_agent());
-    assert_eq!(does(&send(&waiting.work, &Event::Start)), Step::Plan);
+    assert_eq!(does(&send(&waiting.work, &Event::Start)), Step::Readiness);
 }
 
 #[test]
