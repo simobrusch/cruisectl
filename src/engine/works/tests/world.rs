@@ -94,6 +94,8 @@ pub struct Plan {
     pub has_other_login: bool,
     /// GitHub doesn't tell what a pull request says about itself.
     pub hides_texts: bool,
+    /// How the next looks at these texts end, the last one first.
+    pub bad_texts: Vec<PortError>,
     /// GitHub names a pull request, but doesn't show it.
     pub hides_prs: bool,
     /// So many pushes are refused by a hook of the repo.

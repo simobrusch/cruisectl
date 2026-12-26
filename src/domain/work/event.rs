@@ -63,6 +63,8 @@ pub struct Facts {
     /// What the agent has rejected and the reviewer still holds up. Only the user can
     /// settle it.
     pub disputes: Vec<Open>,
+    /// What the agent has rejected and no reviewer has judged since.
+    pub unjudged: Vec<Open>,
     /// Our review of this commit isn't enough: the agent has rejected something since that
     /// no reviewer has seen, or it found more than we keep.
     pub wants_review: bool,

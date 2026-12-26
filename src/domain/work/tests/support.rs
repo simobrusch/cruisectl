@@ -176,6 +176,7 @@ pub fn facts(work: &Work) -> Facts {
         },
         findings: Some(Vec::new()),
         disputes: Vec::new(),
+        unjudged: Vec::new(),
         wants_review: false,
         weakened: Vec::new(),
         errors: Vec::new(),

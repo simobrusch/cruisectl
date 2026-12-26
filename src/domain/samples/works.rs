@@ -115,6 +115,7 @@ pub fn holds() -> Vec<Hold> {
         Need::NotCleanWithTeam(points()),
         Need::WaitedTooLong(Why::AiReview),
         Need::NotReadable(vec!["phase".into()]),
+        Need::ReviewerLogin("opencode auth login".into()),
     ];
     let others = [
         Hold::Paused,

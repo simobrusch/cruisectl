@@ -268,6 +268,7 @@ impl Truth {
             },
             findings: (work.reviewed.as_ref() == Some(&remote.sha)).then(Vec::new),
             disputes: Vec::new(),
+            unjudged: Vec::new(),
             wants_review: false,
             weakened: Vec::new(),
             errors: is_red.then_some(error).into_iter().collect(),

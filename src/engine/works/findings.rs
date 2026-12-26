@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::domain::review::{
     About, AiFinding, Decision, FindingState, Place, Reply, ReviewAnswer, Said, Weight,
 };
-use crate::domain::work::{FindingId, Open, Work};
+use crate::domain::work::{FindingId, Hold, Need, Open, Work};
 use crate::domain::{RemarkId, Sha};
 use crate::store::{Loaded, Note};
 
@@ -27,6 +27,11 @@ const NOT_KNOWN: &str =
     "Nobody has asked about this, so nothing was changed. Look at the work again.";
 const NO_WORDS_LEFT: &str = "The words of this finding can't be read any more, so no agent can fix \
      it. Leave it for a reason, or take the work over. Nothing was changed.";
+
+const IS_ANSWERED: &str = "This is decided already, so nothing was changed. If you want to \
+     change it, decide the other points first.";
+const IS_GONE: &str = "The reviewer doesn't see this any more, so nothing was changed. If it is \
+     still wrong, write what, and send the work back.";
 
 /// A comment on the pull request that another AI wrote and the writer has rejected.
 #[derive(Clone, PartialEq, Eq)]
@@ -43,6 +48,11 @@ pub(super) struct Findings {
     /// What the writer has rejected and no reviewer can judge: the review doesn't have it,
     /// or the reason says nothing. The user hasn't left it either.
     lost: Vec<FindingId>,
+    /// What the user has decided about these can't be read any more, so they have to be asked
+    /// again.
+    unread: Vec<FindingId>,
+    /// What the user has decided about, as far as it can be read.
+    answered: Vec<FindingId>,
     /// Comments that the writer has rejected and no review has seen.
     unseen: Vec<RemarkId>,
     /// Whether everything could be read.
@@ -57,6 +67,8 @@ pub(super) struct Standing {
     pub findings: Option<Vec<FindingId>>,
     /// What only the user can settle.
     pub disputes: Vec<Open>,
+    /// What the writer has rejected and no reviewer has judged since.
+    pub unjudged: Vec<Open>,
     pub wants_review: bool,
 }
 
@@ -65,6 +77,8 @@ impl Findings {
         let mut found = Self {
             review: None,
             lost: Vec::new(),
+            unread: Vec::new(),
+            answered: Vec::new(),
             unseen: Vec::new(),
             is_complete: notes.problems.is_empty(),
         };
@@ -78,6 +92,7 @@ impl Findings {
             } else if let Ok(decision) = serde_json::from_value(json) {
                 decisions.push((&note.id, decision));
             } else {
+                found.unread.push(FindingId(note.id.clone()));
                 found.is_complete = false;
             }
         }
@@ -85,6 +100,8 @@ impl Findings {
             let decision = decisions.iter().find(|(its, _)| *its == id.0);
             decision.map(|(_, decision)| decision.clone())
         };
+        let answered = decisions.iter().map(|(id, _)| FindingId((*id).into()));
+        found.answered = answered.collect();
         let known = found.review.as_mut().map(|review| &mut review.findings);
         let mut known: Vec<&mut AiFinding> = known.into_iter().flatten().collect();
         for finding in &mut known {
@@ -154,23 +171,31 @@ impl Findings {
     }
 
     pub fn standing(&self, head: &Sha) -> Standing {
-        let review = self.review.as_ref();
-        let Some((review, open)) = review.and_then(|it| Some((it, it.open_for(head)?))) else {
+        let Some(review) = &self.review else {
             return Standing::default();
         };
+        let is_unread = |id: &FindingId| self.unread.contains(id);
         // A comment is here only if the writer has rejected it. If it is open all the
         // same, the user wants it fixed.
-        let (findings, comments): (Vec<_>, Vec<_>) = open
-            .into_iter()
+        let open = review.open_for(head);
+        let (findings, comments): (Vec<_>, Vec<_>) = (open.iter().flatten())
+            .filter(|id| !is_unread(id))
+            .cloned()
             .partition(|id| matches!(point_of(id), Open::Finding(_)));
-        let disputes = review.disputes().into_iter().map(|finding| &finding.id);
-        let disputes = disputes.chain(&comments).chain(&self.lost);
+        let is_there = |one: &&AiFinding| !matches!(one.state, FindingState::Gone { .. });
+        let unread = review.findings.iter().filter(is_there);
+        let unread = unread.map(|one| &one.id).filter(|id| is_unread(id));
+        let disputes = review.disputes().into_iter().map(|one| &one.id);
+        let disputes = disputes.filter(|id| !is_unread(id));
+        let disputes = disputes.chain(&comments).chain(&self.lost).chain(unread);
+        let unjudged = review.unanswered().into_iter().map(|one| point_of(&one.id));
+        let unseen = self.unseen.iter().cloned().map(Open::Remark);
+        let unjudged: Vec<Open> = unjudged.chain(unseen).collect();
         Standing {
             disputes: disputes.map(point_of).collect(),
-            findings: Some(findings),
-            wants_review: !review.unanswered().is_empty()
-                || !self.unseen.is_empty()
-                || review.left_out.high > 0,
+            findings: open.is_some().then_some(findings),
+            wants_review: !unjudged.is_empty() || review.left_out.high > 0,
+            unjudged,
         }
     }
 
@@ -182,11 +207,18 @@ impl Findings {
         decision: &Decision,
     ) -> Result<FindingId, String> {
         let id = id_of(point).ok_or(NOT_KNOWN)?;
-        let known = self.review.iter().flat_map(|review| &review.findings);
-        let is_known = known.into_iter().any(|finding| finding.id == id);
+        let mut known = self.review.iter().flat_map(|review| &review.findings);
+        let known = known.find(|finding| finding.id == id);
+        let is_gone = known.is_some_and(|one| matches!(one.state, FindingState::Gone { .. }));
         let is_rejected = work.rejected.iter().any(|old| old.point == *point);
+        // While other points are still asked about, a window can show the question as it was
+        // before this answer.
+        let is_answered = self.answered.contains(&id)
+            && matches!(&work.hold, Some(Hold::Needs(Need::Disputed(open))) if !open.contains(point));
         match point {
-            Open::Finding(_) if is_known => Ok(id),
+            _ if is_answered => Err(IS_ANSWERED.into()),
+            _ if is_gone && *decision == Decision::Wants => Err(IS_GONE.into()),
+            Open::Finding(_) if known.is_some() => Ok(id),
             Open::Finding(_) if is_rejected && *decision == Decision::Wants => {
                 Err(NO_WORDS_LEFT.into())
             }
@@ -374,6 +406,7 @@ mod tests {
     fn a_rejection_since_the_review_has_to_be_reviewed() {
         let work = work(&[(ours("f1"), WHY)]);
         let unseen = Standing {
+            unjudged: vec![ours("f1")],
             wants_review: true,
             ..settled()
         };
@@ -432,6 +465,46 @@ mod tests {
                 assert_eq!(earlier[0].state, FindingState::Open, "{state:?}");
             }
         }
+    }
+
+    /// Nobody knows any more whether the user wants it fixed.
+    #[test]
+    fn a_decision_that_can_not_be_read_is_asked_for_again() {
+        let id = FindingId("f1".into());
+        let odd = Note {
+            version: 2,
+            ..decision_note(&id, &Decision::Wants)
+        };
+        let gone = FindingState::Gone { fixed: None };
+        for (state, expected) in [
+            (FindingState::Open, vec![ours("f1")]),
+            (rejected(WHY, Reply::No), vec![ours("f1")]),
+            (rejected(WHY, Reply::Agrees), vec![ours("f1")]),
+            (gone, Vec::new()),
+        ] {
+            for work in [work(&[]), work(&[(ours("f1"), WHY)])] {
+                let notes = vec![review(vec![finding("f1", state.clone())]), odd.clone()];
+                let known = standing(notes, &work);
+                assert_eq!(known.disputes, expected, "{state:?}");
+                assert_eq!(known.findings, Some(Vec::new()), "{state:?}");
+            }
+        }
+        let others = vec![review(vec![finding("f2", FindingState::Open)]), odd];
+        let open = Some(vec![FindingId("f2".into())]);
+        assert_eq!(standing(others, &work(&[])).findings, open);
+    }
+
+    /// Somebody can mark the pull request as ready before the next review.
+    #[test]
+    fn a_dispute_is_known_while_the_newest_commit_has_no_review() {
+        let notes = vec![review(vec![finding("f1", rejected(WHY, Reply::No))])];
+        let work = work(&[(ours("f1"), WHY)]);
+        let known = Findings::of(&loaded(notes), &work).standing(&Sha("b2".into()));
+        let expected = Standing {
+            findings: None,
+            ..disputed(ours("f1"))
+        };
+        assert_eq!(known, expected);
     }
 
     /// Nobody can judge it, and the writer must not settle it alone.

@@ -383,6 +383,7 @@ impl Task {
             Step::Build | Step::Fix => Rights::Write,
             _ => Rights::Read,
         };
+        let program = job.choice.program;
         let agent_place = match record.step {
             Step::Review => {
                 let commit = record.before.head.as_ref();
@@ -395,7 +396,11 @@ impl Task {
         let run = outside
             .runner
             .run(&id, &agent_place, job, self.stop.clone());
-        let end = run.await;
+        let mut end = run.await;
+        // The user has handed the story to another program, maybe, and it isn't that one.
+        if let (Step::Review, StepEnd::Failed { why, .. }) = (record.step, &mut end.end) {
+            *why = format!("{}: {why}", program.name());
+        }
         outside.folders.leave_place(&agent_place).await;
         Ok((end, Told { story, given }))
     }

@@ -9,8 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::work::WorkId;
+use crate::store::cache::{parse, problems};
 use crate::store::{Loaded, Store, StoreError};
 
+/// The version of a note whose row can't be read. Only its ID is known.
+const UNREAD: u32 = 0;
 const NAMES: [&str; 2] = ["note about a work", "notes about a work"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +41,7 @@ pub struct Note {
     /// No other note of this kind and work has it.
     pub id: String,
     /// The version of the form of `json`. Whoever reads one that they don't know
-    /// has to say so.
+    /// has to say so. Nobody knows [`UNREAD`].
     pub version: u32,
     pub json: Value,
 }
@@ -69,14 +72,30 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// In the order in which they were saved first.
+    /// In the order in which they were saved first. Those that can't be read are there too,
+    /// in a version that nobody knows, so that whoever needs one hears which one it is.
     pub fn notes(&self, kind: NoteKind, work: WorkId) -> Result<Loaded<Note>, StoreError> {
         let sql = format!(
-            "SELECT json FROM {} WHERE work = ?1 ORDER BY rowid",
+            "SELECT id, json FROM {} WHERE work = ?1 ORDER BY rowid",
             kind.table()
         );
         let mut query = self.conn.prepare(&sql)?;
-        Loaded::from_rows(query.query([work.0.to_string()])?, NAMES)
+        let mut rows = query.query([work.0.to_string()])?;
+        let (mut items, mut unread) = (Vec::new(), 0);
+        while let Some(row) = rows.next()? {
+            let note = parse(row.get_ref(1)?).unwrap_or_else(|| {
+                unread += 1;
+                let id = row.get_ref(0).ok().and_then(|id| id.as_str().ok());
+                Note {
+                    id: id.unwrap_or_default().into(),
+                    version: UNREAD,
+                    json: Value::Null,
+                }
+            });
+            items.push(note);
+        }
+        let problems = problems(unread, NAMES);
+        Ok(Loaded { items, problems })
     }
 }
 

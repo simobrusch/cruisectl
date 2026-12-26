@@ -55,7 +55,13 @@ impl Turn<'_> {
                     self.wait_for_usage(work, *until)
                 }
             }
-            StepEnd::Login(command) => self.ask(closed(work), Need::Login(command.clone())),
+            StepEnd::Login(command) => {
+                let need = match step {
+                    Step::Review => Need::ReviewerLogin,
+                    _ => Need::Login,
+                };
+                self.ask(closed(work), need(command.clone()))
+            }
             StepEnd::GaveUp(words) => self.ask(closed(work), Need::GaveUp(words.clone())),
         }
     }

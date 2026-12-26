@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::RemarkId;
 use crate::domain::review::{AiFinding, Decision, FindingState, Reply, ReviewAnswer};
+use crate::engine::works::review::MOST_OF_DESCRIPTION;
 
-const WHY: &str = "Nobody pays in yen";
+pub const WHY: &str = "Nobody pays in yen";
 
 fn plan() -> Plan {
     Plan {
@@ -16,7 +17,7 @@ fn plan() -> Plan {
 }
 
 /// A review that says this about the story and has these parts.
-fn review(criterion: &str, findings: &Value, earlier: &Value) -> Turn {
+pub fn review(criterion: &str, findings: &Value, earlier: &Value) -> Turn {
     Turn::answers(json!({
         "criteria": [{
             "number": 1,
@@ -31,11 +32,11 @@ fn review(criterion: &str, findings: &Value, earlier: &Value) -> Turn {
     }))
 }
 
-fn finds_nothing() -> Turn {
+pub fn finds_nothing() -> Turn {
     review("met", &json!([]), &json!([]))
 }
 
-fn finding(words: &str, weight: &str) -> Value {
+pub fn finding(words: &str, weight: &str) -> Value {
     json!({
         "about": "code",
         "criterion": null,
@@ -46,7 +47,7 @@ fn finding(words: &str, weight: &str) -> Value {
     })
 }
 
-fn finds_one() -> Turn {
+pub fn finds_one() -> Turn {
     review(
         "met",
         &json!([finding("It forgets yen", "high")]),
@@ -55,18 +56,18 @@ fn finds_one() -> Turn {
 }
 
 /// What the reviewer says to the only finding from before.
-fn says(now: &str) -> Turn {
+pub fn says(now: &str) -> Turn {
     let words = "Yen are in the story";
     let earlier = json!([{ "number": 1, "now": now, "line": null, "words": words }]);
     review("met", &json!([]), &earlier)
 }
 
 /// The writer changes nothing.
-fn rejects(why: &str) -> Turn {
+pub fn rejects(why: &str) -> Turn {
     Turn::answers(json!({ "cannot": null, "against": why }))
 }
 
-async fn office(turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
+pub async fn office(turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
     office_in(plan(), turns).await
 }
 
@@ -80,11 +81,11 @@ async fn office_in(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage,
     (stage, id)
 }
 
-fn jobs(stage: &Stage) -> Vec<StepJob> {
+pub fn jobs(stage: &Stage) -> Vec<StepJob> {
     stage.team.as_ref().expect("a team").jobs()
 }
 
-fn notes(stage: &Stage, id: WorkId) -> Vec<Note> {
+pub fn notes(stage: &Stage, id: WorkId) -> Vec<Note> {
     let store = stage.store.lock().expect("the store");
     store.notes(NoteKind::Finding, id).expect("load").items
 }
@@ -95,7 +96,7 @@ fn kept(stage: &Stage, id: WorkId) -> ReviewAnswer {
     serde_json::from_value(note.expect("a review").json.clone()).expect("a review")
 }
 
-fn only_finding(stage: &Stage, id: WorkId) -> AiFinding {
+pub fn only_finding(stage: &Stage, id: WorkId) -> AiFinding {
     let [finding] = &kept(stage, id).findings[..] else {
         panic!("one finding");
     };
@@ -103,11 +104,11 @@ fn only_finding(stage: &Stage, id: WorkId) -> AiFinding {
 }
 
 /// The point of the only finding.
-fn point(stage: &Stage, id: WorkId) -> Open {
+pub fn point(stage: &Stage, id: WorkId) -> Open {
     Open::Finding(only_finding(stage, id).id)
 }
 
-fn leaves(reason: &str) -> Decision {
+pub fn leaves(reason: &str) -> Decision {
     Decision::Rejects(crate::domain::review::Said::of(reason).expect("words"))
 }
 
@@ -120,7 +121,7 @@ fn last_review(stage: &Stage, id: WorkId) -> StepRecord {
     *reviews.next_back().expect("a review")
 }
 
-async fn until_disputed(stage: &Stage, id: WorkId) {
+pub async fn until_disputed(stage: &Stage, id: WorkId) {
     let hold = stage.until_held(id).await;
     assert_eq!(hold, Hold::Needs(Need::Disputed(vec![point(stage, id)])));
 }
@@ -163,6 +164,39 @@ async fn the_reviewer_gets_the_change_and_what_it_should_do() {
         assert!(job.instructions.contains(&format!("`{part}`")), "{part}");
     }
     assert!(!job.instructions.contains("Pay by card"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_reviewer_knows_the_rules_of_the_repo() {
+    let guide = Guide {
+        files: vec![("AGENTS.md".into(), "Use tabs.".into())],
+        left_out: vec!["OTHER.md, since it is no text".into()],
+    };
+    let plan = Plan { guide, ..plan() };
+    let (stage, id) = office_in(plan, [finds_nothing()]).await;
+    stage.until_phase(id, Phase::Clean).await;
+
+    let data = &jobs(&stage)[2].data;
+
+    let guide = json!([{ "file": "AGENTS.md", "text": "Use tabs." }]);
+    assert_eq!(data["guide"], guide);
+    assert_eq!(data["left_out"], json!(["OTHER.md, since it is no text"]));
+}
+
+/// Or the reviewer would say that the text lacks what comes at its end.
+#[tokio::test(start_paused = true)]
+async fn the_reviewer_hears_that_a_long_description_goes_on() {
+    let (stage, id) = office([finds_nothing()]).await;
+    stage.until_step(id, Step::AskCopilot).await;
+    stage.world.truth().prs[0].body = "ä".repeat(MOST_OF_DESCRIPTION);
+    stage.until_phase(id, Phase::Clean).await;
+
+    let data = &jobs(&stage)[2].data;
+
+    let text = data["pull_request"]["description"].as_str();
+    assert_eq!(text.expect("a text").len(), MOST_OF_DESCRIPTION);
+    let what = "the end of the description of the pull request, which is too long";
+    assert_eq!(data["left_out"], json!([what]));
 }
 
 /// Only fresh eyes see what the writer has overlooked.
@@ -299,6 +333,41 @@ async fn a_rejection_counts_once_the_reviewer_agrees() {
         panic!("rejected");
     };
     assert_eq!(reply, Reply::Agrees);
+}
+
+/// It would look for the same things again and again.
+#[tokio::test(start_paused = true)]
+async fn the_next_reviewer_hears_what_is_settled() {
+    let two = json!([
+        finding("It forgets yen", "high"),
+        finding("An odd name", "low")
+    ]);
+    let answers = json!([
+        { "number": 1, "now": "gone", "line": null, "words": "Nobody has yen" },
+        { "number": 2, "now": "still_there", "line": null, "words": "It is odd" },
+    ]);
+    let turns = [
+        review("met", &two, &json!([])),
+        rejects(WHY),
+        review("met", &json!([finding("It pays twice", "high")]), &answers),
+        Turn::builds("+once"),
+        Turn::answers(json!(null)),
+        Turn::answers(json!(null)),
+    ];
+    let (stage, id) = office(turns).await;
+    stage.until_step(id, Step::Fix).await;
+    let odd = Open::Finding(kept(&stage, id).findings[1].id.clone());
+    let left = stage.works.decide(id, odd, leaves("It is a joke")).await;
+    assert_eq!(left, Ok(()));
+    stage.until_held(id).await;
+
+    let earlier = &jobs(&stage)[6].data["earlier"];
+
+    let agreed = "rejected by the writer, and an earlier review agreed";
+    assert_eq!(earlier[0]["state"], agreed);
+    assert_eq!(earlier[0]["reason"], WHY);
+    assert_eq!(earlier[1]["user"], "leaves it as it is: It is a joke");
+    assert_eq!(earlier[2].get("user"), None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -445,6 +514,82 @@ async fn without_the_texts_of_the_pull_request_nobody_reviews() {
         (Step::Review, "GitHub doesn't show it")
     );
     assert_eq!(jobs(&stage).len(), 2);
+}
+
+fn reviews(stage: &Stage, id: WorkId) -> usize {
+    let steps = stage.steps(id).into_iter();
+    let its = steps.filter(
+        |line| matches!(&line.part, StepPart::Began(record) if record.step == Step::Review),
+    );
+    its.count()
+}
+
+/// Jira gets as long for the story.
+#[tokio::test(start_paused = true)]
+async fn a_review_waits_some_minutes_for_github() {
+    let away = |minutes| PortError::Busy {
+        until: fixtures::at(1_000_000) + SignedDuration::from_mins(minutes),
+    };
+    for (errors, is_short) in [
+        (vec![PortError::Offline; 6], true),
+        (vec![PortError::NoAnswer("It is down.".into())], true),
+        (vec![away(30); 3], false),
+        // Nobody waits for days.
+        (vec![away(60 * 24 * 7); 3], true),
+    ] {
+        let plan = Plan {
+            bad_texts: errors.clone(),
+            ..plan()
+        };
+        let (stage, id) = office_in(plan, [finds_nothing()]).await;
+        stage.until_phase(id, Phase::Clean).await;
+        assert_eq!(reviews(&stage, id), 1, "{errors:?} costs a try");
+        assert!(stage.world.truth().plan.bad_texts.is_empty());
+        let took = stage.work(id).since.duration_since(fixtures::at(1_000_000));
+        assert_eq!(took < SignedDuration::from_mins(20), is_short, "{took:?}");
+        assert!(took < SignedDuration::from_mins(40), "{took:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_that_is_gone_is_asked_about_at_once() {
+    let error = PortError::Login {
+        problem: LoginProblem::Rejected,
+        text: "GitHub refused the login.".into(),
+    };
+    let plan = Plan {
+        bad_texts: vec![error],
+        ..plan()
+    };
+    let (stage, id) = office_in(plan, []).await;
+    let text = stage.until_held(id).await.to_string();
+    assert!(text.contains("GitHub refused the login"), "{text}");
+    assert_eq!(reviews(&stage, id), 1);
+}
+
+/// The user has handed the story to another program, and cruisectl has picked this one.
+#[tokio::test(start_paused = true)]
+async fn a_question_about_the_reviewer_names_it() {
+    let missing = StepEnd::Failed {
+        why: "The program of the agent isn't installed".into(),
+        again: false,
+    };
+    for (end, words) in [
+        (
+            StepEnd::Login("opencode auth login".into()),
+            "The second agent, which reviews the change, needs a login. Run \"opencode auth login\"",
+        ),
+        (
+            missing,
+            "The review by a second agent failed: \"Claude Code: The program of the agent isn't \
+             installed\".",
+        ),
+    ] {
+        let (stage, id) = office([Turn::ends(end)]).await;
+        let text = stage.until_held(id).await.to_string();
+        assert!(text.starts_with(words), "{text}");
+        assert!(text.contains("another \"reviewer\""), "{text}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

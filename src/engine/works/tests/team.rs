@@ -254,6 +254,7 @@ impl Script for WithPr {
         Facts {
             findings: ours.findings,
             disputes: ours.disputes,
+            unjudged: ours.unjudged,
             wants_review: ours.wants_review,
             ..self.world.facts(github, saved).await
         }

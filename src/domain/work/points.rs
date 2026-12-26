@@ -87,7 +87,7 @@ fn as_point(check: &Check) -> Open {
     }
 }
 
-fn each_once(points: impl Iterator<Item = Open>) -> Vec<Open> {
+pub(super) fn each_once(points: impl Iterator<Item = Open>) -> Vec<Open> {
     points.fold(Vec::new(), |mut all, point| {
         if !all.contains(&point) {
             all.push(point);

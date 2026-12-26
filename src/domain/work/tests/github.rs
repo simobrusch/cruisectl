@@ -63,6 +63,8 @@ pub fn random_facts(random: Rng, world: &World, work: &Work) -> Facts {
     }
     if pick(12) {
         facts.wants_review = true;
+        let rejected = work.rejected.iter().map(|old| old.point.clone());
+        facts.unjudged = rejected.skip(1).take(1).collect();
     }
     if pick(12) {
         facts.findings = None;

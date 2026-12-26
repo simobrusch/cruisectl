@@ -3,6 +3,7 @@
 mod agents;
 mod closing_tests;
 mod crash_tests;
+mod decision_tests;
 mod folders;
 mod form_tests;
 mod github;

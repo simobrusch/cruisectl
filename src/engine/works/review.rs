@@ -7,10 +7,13 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 use similar::TextDiff;
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 
+use super::deeds::no_look;
 use super::findings::{Comment, Findings, review_note};
 use super::outside::{Assignment, Failure, Reading};
 use super::test_run;
@@ -20,8 +23,9 @@ use crate::agent::{Rights, StepJob, start_of};
 use crate::domain::proof::CriterionId;
 use crate::domain::review::{AiFinding, Asked, Decision, FindingState, Reply, read_review, shape};
 use crate::domain::weakened::{FilePair, Text};
-use crate::domain::work::{Conversation, Step, StepRecord};
-use crate::domain::{RemarkId, Sha};
+use crate::domain::work::{Conversation, Found, Step, StepRecord};
+use crate::domain::{PrId, RemarkId, Sha};
+use crate::ports::{PortError, PrTexts};
 use crate::store::{NoteKind, SavedWork};
 
 /// In bytes, of the changes of one file and of all together, as the agent gets them. An agent hardly keeps more in
@@ -33,7 +37,15 @@ const MOST_NAMED: usize = 100;
 /// For all files. After that, a change is shown larger than it is.
 const COMPARING: Duration = Duration::from_secs(10);
 /// In bytes.
-const MOST_OF_DESCRIPTION: usize = 64 * 1024;
+pub(super) const MOST_OF_DESCRIPTION: usize = 64 * 1024;
+
+/// Between two tries to read the pull request, each twice as long as the one before. That
+/// gives GitHub about five minutes.
+const FIRST_PAUSE: Duration = Duration::from_secs(5);
+const PAUSES: u32 = 6;
+/// GitHub counts requests by the hour, so it hardly stays busy for longer. Its clock can be
+/// some minutes ahead. A time that is further away is wrong, so nothing waits for it.
+const MOST_BUSY: Duration = Duration::from_secs(70 * 60);
 
 const FACTS: &str = "Another agent has built a story of a software team. You review its work. \
     The current folder is a copy of the repo at the \
@@ -112,10 +124,7 @@ impl Words {
         let comments = comments(known.unseen())?;
         let guide = self.folders.guide(&place).await?;
         let changed = self.folders.changed(&place, &commit).await?;
-        let texts = self.github.pr_texts(pr).await.map_err(|error| Failure {
-            why: error.to_string().trim_end_matches('.').into(),
-            again: true,
-        })?;
+        let texts = self.texts(pr).await?;
         let story = self.sources.story(saved).await?;
         let proof = self.book.notes(NoteKind::Proof, work.id).await;
         let tests = test_run::said_about(&proof.map_err(|error| unread(&error))?, &changed.tree);
@@ -180,6 +189,33 @@ impl Words {
             story: None,
             given: Some(given),
         })
+    }
+}
+
+impl Words {
+    /// What the pull request says about itself. If GitHub is away for some minutes, that costs
+    /// no try of the step.
+    async fn texts(&self, pr: &PrId) -> Result<PrTexts, Failure> {
+        let mut pauses = (0..PAUSES).map(|time| FIRST_PAUSE * 2_u32.pow(time));
+        loop {
+            let error = match self.github.pr_texts(pr).await {
+                Ok(texts) => return Ok(texts),
+                Err(error) => error,
+            };
+            let left = match &error {
+                PortError::Busy { until } => until.duration_since(self.clock.now()),
+                _ => SignedDuration::ZERO,
+            };
+            let busy = Duration::try_from(left)
+                .ok()
+                .filter(|left| *left <= MOST_BUSY);
+            let again = !matches!(no_look(&error), Found::Failed { again: false, .. });
+            let Some(pause) = pauses.next().filter(|_| again) else {
+                let why = error.to_string().trim_end_matches('.').into();
+                return Err(Failure { why, again });
+            };
+            sleep(pause.max(busy.unwrap_or_default())).await;
+        }
     }
 }
 

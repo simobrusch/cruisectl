@@ -201,8 +201,13 @@ pub fn saved_works() -> Vec<SavedWork> {
         Phase::Merged,
         Phase::Dropped,
     ];
-    // It came later, and the rows of a sample never change.
-    let is_new = |hold: &Hold| matches!(hold, Hold::Needs(Need::Disputed(_)));
+    // They came later, and the rows of a sample never change.
+    let is_new = |hold: &Hold| {
+        matches!(
+            hold,
+            Hold::Needs(Need::Disputed(_) | Need::ReviewerLogin(_))
+        )
+    };
     let (new, old): (Vec<Hold>, Vec<Hold>) = holds().into_iter().partition(is_new);
     let held = old.into_iter().map(|hold| (Phase::Checking, Some(hold)));
     let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
@@ -718,6 +723,33 @@ fn notes_belong_to_one_work_and_one_kind() {
     assert_eq!(of(NoteKind::Proof, 1), notes[1..]);
     assert_eq!(of(NoteKind::Accepted, 1), notes[..1]);
     assert_eq!(of(NoteKind::Finding, 2), []);
+}
+
+#[test]
+fn a_note_that_can_not_be_read_is_still_named() {
+    let (_dir, mut store) = temp_store();
+    let kind = NoteKind::Finding;
+    store.save_notes(kind, work_id(1), &notes()).expect("save");
+    let id = notes()[0].id.clone();
+    let damage = "UPDATE findings SET json = 'x' WHERE id = ?1";
+    store.conn.execute(damage, [&id]).expect("damage");
+
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+
+    let unread = Note {
+        id,
+        version: 0,
+        json: json!(null),
+    };
+    assert_eq!(loaded.items, [unread, notes()[1].clone()]);
+    let problem = "Could not read 1 note about a work, so it was skipped.";
+    assert_eq!(loaded.problems, [problem]);
+
+    store
+        .save_notes(kind, work_id(1), &notes()[..1])
+        .expect("save again");
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+    assert_eq!((loaded.items, loaded.problems), (notes(), vec![]));
 }
 
 #[test]

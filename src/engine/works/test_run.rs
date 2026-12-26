@@ -119,3 +119,31 @@ pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
         "blocked": kept.blocked,
     })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rest is counted, so that nobody takes a test for missing.
+    #[test]
+    fn a_reviewer_gets_only_so_many_names_of_tests() {
+        let tree = Tree("t1".into());
+        let run = None;
+        let tested = Tested {
+            tree: tree.clone(),
+            run,
+        };
+        let mut note = note(&tested, Timestamp::UNIX_EPOCH);
+        let name = "a".repeat(1024);
+        note.json["names"] = json!(vec![name.clone(); 70]);
+        let notes = Loaded {
+            items: vec![note],
+            problems: Vec::new(),
+        };
+
+        let said = said_about(&notes, &tree).expect("it is about these files");
+
+        assert_eq!(said["names"], json!(vec![name; 64]));
+        assert_eq!(said["more_names"], 6);
+    }
+}

@@ -451,6 +451,7 @@ impl Script for Words {
             evidence,
             findings: standing.findings,
             disputes: standing.disputes,
+            unjudged: standing.unjudged,
             wants_review: standing.wants_review,
             weakened: Vec::new(),
             errors: Vec::new(),

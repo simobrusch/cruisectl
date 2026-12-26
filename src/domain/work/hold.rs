@@ -46,6 +46,8 @@ pub enum Need {
     UsageLimit,
     /// The command to log in with.
     Login(String),
+    /// The same for the agent that reviews, which can be another program.
+    ReviewerLogin(String),
     /// What the agent says.
     GaveUp(String),
     /// The step gave something that doesn't belong to it.

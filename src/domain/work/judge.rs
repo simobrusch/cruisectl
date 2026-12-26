@@ -73,7 +73,7 @@ pub fn judge(work: &Work, facts: &Facts) -> Verdict {
 
 /// What only the user can settle. A finding that counts although the agent has rejected it
 /// belongs to these: it would be left out of every fix, and nobody would notice.
-fn disputes(work: &Work, facts: &Facts) -> Vec<Open> {
+pub(super) fn disputes(work: &Work, facts: &Facts) -> Vec<Open> {
     let findings = facts.findings.iter().flatten().cloned().map(Open::Finding);
     let rejected = findings.filter(|point| is_rejected(work, point));
     let mut all = facts.disputes.clone();

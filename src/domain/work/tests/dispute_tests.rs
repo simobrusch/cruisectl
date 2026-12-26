@@ -1,5 +1,7 @@
 //! What the agent rejects and the reviewer holds up. Only the user can settle that.
 
+use jiff::{SignedDuration, Timestamp};
+
 use super::support::*;
 use crate::domain::work::*;
 use crate::domain::{AiRemark, Answered};
@@ -198,4 +200,61 @@ fn a_decision_never_gets_in_the_way() {
     let taken = wish(&work, Wish::TakeOver).work;
     let next = decide(&taken, finding("f"), true);
     assert_eq!((next.hold, next.rejected), (taken.hold, vec![]));
+}
+
+/// Nobody reviews it any more, so the agent would settle it alone.
+#[test]
+fn the_team_never_gets_a_dispute_in_silence() {
+    let points = [finding("f"), comment("r")];
+    let work = rejecting(&points);
+    let is_ready = |disputes: &[Open], unjudged: &[Open]| Facts {
+        pr: PrState::Ready,
+        disputes: disputes.to_vec(),
+        unjudged: unjudged.to_vec(),
+        wants_review: !unjudged.is_empty(),
+        ..facts(&work)
+    };
+    for facts in [
+        is_ready(&points, &[]),
+        is_ready(&[], &points),
+        is_ready(&points[..1], &points[1..]),
+        is_ready(&points, &points),
+        // The newest commit has no review yet.
+        Facts {
+            findings: None,
+            ..is_ready(&points, &[])
+        },
+    ] {
+        let next = told(&work, facts.clone());
+        assert_eq!((next.work.phase, &next.order), (Phase::WithTeam, &None));
+        let open = Need::NotCleanWithTeam(points.to_vec());
+        assert_eq!(need(&next.work), &open);
+        let left = wish(&next.work, Wish::Go).work;
+        assert_eq!(told(&left, facts).work.hold, None, "it asks only once");
+    }
+    // What is settled is no news.
+    assert_eq!(told(&work, is_ready(&[], &[])).work.hold, None);
+}
+
+/// The user has seen the question and sent the work all the same.
+#[test]
+fn a_dispute_that_the_user_knows_is_no_news() {
+    let points = [finding("f")];
+    let sent = wish(&asked(&points), Wish::Sent).work;
+    assert_eq!((sent.phase, &sent.hold), (Phase::WithTeam, &None));
+    assert_eq!(told(&sent, disputing(&sent, &points)).work.hold, None);
+}
+
+/// Two windows can show the same question, and the clock can go back between two answers.
+#[test]
+fn an_answered_question_is_over_by_the_clock_too() {
+    let work = Work {
+        since: Timestamp::MAX - SignedDuration::from_hours(1),
+        ..asked(&[finding("f")])
+    };
+    let next = decide(&work, finding("f"), false);
+    assert_eq!(next.hold, None);
+    assert!(next.since > work.since);
+    let again = decide(&next, finding("f"), true);
+    assert!(again.since > next.since);
 }

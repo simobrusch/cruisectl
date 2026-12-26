@@ -40,6 +40,9 @@ impl GitHub for World {
     async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
         self.connected().await?;
         let mut truth = self.truth();
+        if let Some(error) = truth.plan.bad_texts.pop() {
+            return Err(error);
+        }
         if truth.plan.hides_texts {
             return Err(PortError::Refused("GitHub doesn't show it.".into()));
         }

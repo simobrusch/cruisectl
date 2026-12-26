@@ -1,5 +1,7 @@
 //! What the user wants from a work.
 
+use jiff::SignedDuration;
+
 use super::files::see_theirs;
 use super::finishing::needs_a_word;
 use super::turn::Turn;
@@ -119,7 +121,7 @@ impl Turn<'_> {
                 let left = open.iter().filter(|other| *other != point);
                 let left: Vec<Open> = left.cloned().collect();
                 if left.is_empty() {
-                    self.check(new_rounds(start_afresh(work)))
+                    self.look_anew(new_rounds(start_afresh(work)))
                 } else {
                     let hold = Some(Hold::Needs(Need::Disputed(left)));
                     Next::rest(Work { hold, ..work })
@@ -127,9 +129,21 @@ impl Turn<'_> {
             }
             (None, Phase::Checking | Phase::Clean) => {
                 let described = None;
-                self.check(Work { described, ..work })
+                self.look_anew(Work { described, ..work })
             }
             _ => Next::rest(work),
+        }
+    }
+
+    /// An answer from a window that still shows the time before doesn't count any more, also
+    /// if the clock of the computer went back meanwhile.
+    fn look_anew(self, work: Work) -> Next {
+        let later = work.since.saturating_add(SignedDuration::from_millis(1));
+        let since = later.map_or(self.now, |later| later.max(self.now));
+        let next = self.check(work);
+        Next {
+            work: Work { since, ..next.work },
+            ..next
         }
     }
 

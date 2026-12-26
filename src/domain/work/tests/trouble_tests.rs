@@ -110,6 +110,24 @@ fn limits_and_logins_are_questions() {
     assert!(looked(wish(&login, Wish::Go)).work.waits_for_agent());
 }
 
+/// It can be another program than the one that the user has chosen for the story.
+#[test]
+fn a_login_for_the_reviewer_is_a_question_of_its_own() {
+    let work = checking(queued());
+    let facts = Facts {
+        wants_review: true,
+        ..facts(&work)
+    };
+    let work = until(told(&work, facts).work, Step::Review);
+    let login = send(
+        &work,
+        &ends(&work, StepEnd::Login("opencode auth login".into())),
+    )
+    .work;
+    let command = "opencode auth login".into();
+    assert_eq!(need(&login), &Need::ReviewerLogin(command));
+}
+
 #[test]
 fn a_work_that_used_too_much_asks_before_the_next_agent() {
     let spent = |seconds, micro_dollars| Spent {
