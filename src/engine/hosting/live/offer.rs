@@ -110,7 +110,7 @@ impl Engine {
     }
 }
 
-fn offer_of(story: StoryDetails, repos: Vec<AgentRepo>) -> Result<Offer, String> {
+fn offer_of(story: Box<StoryDetails>, repos: Vec<AgentRepo>) -> Result<Offer, String> {
     let brief = Brief::new(INSTRUCTIONS, &story);
     // It can be too long for any agent.
     brief.text().map_err(|error| error.to_string())?;
@@ -217,9 +217,11 @@ mod tests {
     #[test]
     fn a_story_that_is_too_long_for_an_agent_is_not_offered() {
         let mut story = details();
-        assert!(offer_of(story.clone(), Vec::new()).is_ok());
+        assert!(offer_of(Box::new(story.clone()), Vec::new()).is_ok());
         story.criteria = vec!["A line of it.".into(); 20_000];
-        let why = offer_of(story, Vec::new()).err().expect("it is too long");
+        let why = offer_of(Box::new(story), Vec::new())
+            .err()
+            .expect("it is too long");
         assert!(why.contains("too long for an agent"), "{why}");
     }
 }
