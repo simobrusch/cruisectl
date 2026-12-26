@@ -105,6 +105,14 @@ async fn what_the_engine_sees_in_the_folder_is_shown_as_long_as_it_is_so() {
     look(None);
     let session = stage.until_session(id, |x| x.notes.is_empty()).await;
     assert!(!session.state.is_over());
+
+    // What is there in the end stays.
+    look(Some("There is another repo."));
+    stage.until_session(id, has_said("another repo")).await;
+    stage.engine.terminals().stop(id).expect("runs");
+    let session = stage.until_put_away(id).await;
+    let files = stage.files_are_there();
+    assert_eq!(session.notes, ["There is another repo.", &files]);
 }
 
 /// A folder that can't be read isn't fine, but it's no reason to end the agent either.

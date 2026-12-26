@@ -69,11 +69,13 @@ fn the_user_hears_what_changed() {
 fn a_second_start_right_after_a_change_does_not_count() {
     let (mut ui, ask) = sent();
     answer(&mut ui, ask, AgentAnswer::Changed(Box::new(offer(STORY))));
-    ui.buffer();
+    let later = now() + std::time::Duration::from_secs(10);
+    ui.buffer_at(later);
     let event = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    let soon = now() + std::time::Duration::from_millis(100);
+    let soon = later + std::time::Duration::from_millis(100);
     assert_eq!(ui.app.on_key(event, soon), []);
-    starts(&ui.ctrl('s'));
+    let then = later + std::time::Duration::from_secs(1);
+    starts(&ui.app.on_key(event, then));
 }
 
 #[test]
@@ -168,6 +170,31 @@ fn another_account_closes_the_form_and_moves_nothing() {
     assert!(!ui.shows("You tell the agent"), "{}", ui.text());
     answer(&mut ui, ask, AgentAnswer::Started(SESSION));
     assert!(!ui.app.on_tick(now()).iter().any(is_act));
+}
+
+#[test]
+fn the_words_are_there_again_with_the_account_they_were_written_for() {
+    let mut ui = form();
+    ui.click("Work on the story.");
+    ui.key(KeyCode::End);
+    ui.keys(&format!(" {OWN}"));
+    let other = Snapshot {
+        account: Some(JiraAccount {
+            site: "other.example.com".into(),
+            email: "somebody@example.com".into(),
+            board: 1,
+        }),
+        ..snapshot()
+    };
+    for (data, is_there) in [(other, false), (snapshot(), true)] {
+        ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+        ui.command(":board");
+        ui.click(STORY);
+        let (ask, _) = asked(&ui.keys("s"));
+        answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
+        assert_eq!(ui.shows(OWN), is_there, "{}", ui.text());
+        ui.key(ESC);
+    }
 }
 
 #[test]

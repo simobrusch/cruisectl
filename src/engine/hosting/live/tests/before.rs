@@ -205,7 +205,12 @@ async fn nothing_is_shown_or_started_for_another_account() {
     let start = Box::new(stage.seen().await);
     let other = Some(other_account());
     assert_ne!(stage.account(), other);
-    for request in [AgentRequest::Look(key(STORY)), AgentRequest::Start(start)] {
+    for request in [
+        AgentRequest::Look(key(STORY)),
+        // A story that isn't on the board says nothing about the account.
+        AgentRequest::Look(key("PAY-9999")),
+        AgentRequest::Start(start),
+    ] {
         let screen = (SIZE, Colors::default());
         let answer = stage.engine.agent(other.clone(), request, screen).await;
         let why = failed(answer);
@@ -215,6 +220,18 @@ async fn nothing_is_shown_or_started_for_another_account() {
 }
 
 /// Opening the folder can take minutes.
+/// The answer of Jira is about the story of the account before.
+#[tokio::test]
+async fn an_account_that_changes_while_jira_answers_gets_no_offer() {
+    let stage = Stage::new().await;
+    let changes = async {
+        stage.engine.lock().whose.account = Some(other_account());
+    };
+    let (answer, ()) = tokio::join!(stage.ask(AgentRequest::Look(key(STORY))), changes);
+    let why = failed(answer);
+    assert!(why.starts_with("The account changed"), "{why}");
+}
+
 #[tokio::test]
 async fn an_account_that_changes_meanwhile_starts_nothing_and_leaves_nothing() {
     let stage = Stage::new().await;

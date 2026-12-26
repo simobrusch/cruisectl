@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::stage::*;
 use crate::domain::fixtures::key;
 use crate::domain::work::{HandOver, WorkRequest};
-use crate::domain::{AgentAnswer, How, SessionState};
+use crate::domain::{AgentAnswer, How, JiraAccount, SessionState};
 use crate::protocol::ActionOutcome;
 use crate::store::{Program, SavedSession};
 
@@ -160,6 +160,62 @@ async fn what_an_agent_left_when_the_engine_was_killed_is_taken_over_once() {
         format!("take over {REPO} feat/PAY-155"),
     ];
     assert_eq!(stage.fake.did(), expected, "it has one folder");
+}
+
+/// The same branch has a work that goes on by itself.
+#[tokio::test]
+async fn what_an_agent_left_is_not_touched_beside_another_work() {
+    let mut stage = Stage::new().await;
+    stage.run().await;
+    let branch = stage.seen().await.branch;
+    let hand_over = HandOver {
+        story: key(STORY),
+        account: stage.account(),
+        me: Some("github-alex".into()),
+        repo: REPO.into(),
+        agent: None,
+    };
+    let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+    stage.fake.now().before = Ok(Some(branch));
+    stage.lost(&[(STORY, SessionState::Working)]).await;
+
+    stage.run().await;
+
+    let asked = format!("branch of {REPO}");
+    timeout(Duration::from_secs(20), async {
+        while !stage.fake.did().contains(&asked) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("it looks");
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(stage.fake.did(), [asked]);
+    stage.stop().await;
+}
+
+/// The branch of somebody else's story could have the same name.
+#[tokio::test]
+async fn the_folder_of_another_account_is_not_gone_on_with() {
+    let mut stage = Stage::new().await;
+    let program = Program::Agent {
+        agent: "claude".into(),
+        story: key(STORY),
+        repo: REPO.into(),
+    };
+    let mut session = stage.saved(program, SessionState::Finished);
+    session.account = Some(JiraAccount {
+        site: "other.example.com".into(),
+        email: "somebody@example.com".into(),
+        board: 1,
+    });
+    stage.stop().await;
+    stage.save(&[session]);
+    stage.next_engine().await;
+    stage.fake.now().before = Ok(Some("feat/of-somebody-else".into()));
+
+    assert_ne!(stage.seen().await.branch, "feat/of-somebody-else");
 }
 
 #[tokio::test]

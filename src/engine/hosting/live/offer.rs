@@ -55,19 +55,7 @@ impl Engine {
         let details = self.details(key.clone(), None).await;
         let details = details.map_err(|unread| unread.why)?;
         self.check_account(account)?;
-        let brief = Brief::new(INSTRUCTIONS, &details);
-        // It can be too long for any agent.
-        brief.text().map_err(|error| error.to_string())?;
-        Ok(Offer {
-            shown: AgentOffer {
-                story: key.clone(),
-                title: details.title.clone(),
-                repos,
-                instructions: INSTRUCTIONS.into(),
-                task: brief.task(),
-            },
-            story: details,
-        })
+        offer_of(details, repos)
     }
 
     /// An agent goes on where the last one was, although the title of the story can have
@@ -120,6 +108,22 @@ impl Engine {
             Err(OTHER_ACCOUNT.into())
         }
     }
+}
+
+fn offer_of(story: StoryDetails, repos: Vec<AgentRepo>) -> Result<Offer, String> {
+    let brief = Brief::new(INSTRUCTIONS, &story);
+    // It can be too long for any agent.
+    brief.text().map_err(|error| error.to_string())?;
+    Ok(Offer {
+        shown: AgentOffer {
+            story: story.key.clone(),
+            title: story.title.clone(),
+            repos,
+            instructions: INSTRUCTIONS.into(),
+            task: brief.task(),
+        },
+        story,
+    })
 }
 
 /// Each repo once, those for the project of the story first.
@@ -203,4 +207,19 @@ fn may_start(
     }
     agent_of(config, repo, Some(id))?;
     model_of(config, repo, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offer_of;
+    use crate::domain::samples::details;
+
+    #[test]
+    fn a_story_that_is_too_long_for_an_agent_is_not_offered() {
+        let mut story = details();
+        assert!(offer_of(story.clone(), Vec::new()).is_ok());
+        story.criteria = vec!["A line of it.".into(); 20_000];
+        let why = offer_of(story, Vec::new()).err().expect("it is too long");
+        assert!(why.contains("too long for an agent"), "{why}");
+    }
 }

@@ -62,6 +62,33 @@ async fn a_story_without_a_folder_gets_one_with_the_newest_main() {
     assert!(opening.place.folder.exists(), "the work stays");
 }
 
+/// They would be found out only when the build fails.
+#[tokio::test]
+async fn the_user_hears_what_a_new_folder_lacks() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    site.main_moves(".gitattributes", "*.bin filter=lfs\n");
+    fs::create_dir_all(site.world.path("repo/libs/tax")).expect("folder");
+    let commit = site.world.commit_of("repo", "HEAD");
+    let link = format!("160000,{commit},libs/tax");
+    site.world
+        .git_in("repo", &["update-index", "--add", "--cacheinfo", &link]);
+    site.main_moves("logo.bin", "a pointer\n");
+
+    let notes = site.open().await.notes;
+
+    let [filters, repos] = &notes[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(filters.contains("Git LFS"), "{filters}");
+    assert_eq!(
+        repos,
+        "Other repos inside of this one stay empty: libs/tax."
+    );
+}
+
 /// Also files that nobody has committed: the user sees them there and goes on with them.
 #[tokio::test]
 async fn an_agent_goes_on_in_the_folder_that_is_there() {
@@ -160,6 +187,18 @@ async fn a_look_warns_of_other_repos_in_the_folder() {
     }
     let opening = site.open().await;
     assert_eq!(site.remarks().await, Vec::<String>::new());
+
+    let deep: PathBuf = std::iter::repeat_n("d", 210).collect();
+    fs::create_dir_all(opening.place.folder.join(deep)).expect("folders");
+    let remarks = site.remarks().await;
+    let [remark] = &remarks[..] else {
+        panic!("{remarks:?}");
+    };
+    assert!(
+        remark.starts_with("Nobody could look into d/d/"),
+        "{remark}"
+    );
+    fs::remove_dir_all(opening.place.folder.join("d")).expect("remove");
 
     let git = git_of(&opening.place);
     for name in ["a", "b", "c", "d"] {
