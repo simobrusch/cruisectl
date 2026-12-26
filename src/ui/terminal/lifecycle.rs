@@ -1,6 +1,7 @@
 //! Takes the terminal for the UI, and gives it back however the program ends.
 
 use std::io::{self, Write, stdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -42,6 +43,19 @@ const ISSUES: &str = "https://github.com/simobrusch/cruisectl/issues";
 /// How long a stuck terminal may keep the program from ending.
 const PATIENCE: Duration = Duration::from_millis(500);
 
+static ENDS_ON_CTRL_C: AtomicBool = AtomicBool::new(false);
+
+/// From now on, a single Ctrl+C ends the program. Call this once the UI has closed
+/// and the user knows what the program still waits for. Not before: a Ctrl+C right
+/// after closing is for the shell, and would only cost the last panes.
+pub fn end_on_ctrl_c() {
+    ENDS_ON_CTRL_C.store(true, Ordering::SeqCst);
+}
+
+pub fn ends_on_ctrl_c() -> bool {
+    ENDS_ON_CTRL_C.load(Ordering::SeqCst)
+}
+
 /// Ends the UI in the normal way when it is told to stop or its terminal is
 /// closed. `end` has to end the program if that is not enough.
 pub(super) fn listen_for_signals(
@@ -53,20 +67,34 @@ pub(super) fn listen_for_signals(
     thread::spawn(move || {
         // Some editors leave Ctrl+C to the terminal, which tells all programs.
         let is_meant = |signal: &i32| *signal != SIGINT || !LOAN.is_for_editor();
-        on_signals(signals.forever().filter(is_meant), &sender, end);
+        on_signals(
+            signals.forever().filter(is_meant),
+            &sender,
+            ends_on_ctrl_c,
+            end,
+        );
     });
     Ok(())
 }
 
 /// The first signal is a request. A second one means that the UI is stuck, and
-/// so does a first one that nobody receives any more.
+/// so does a first one that nobody receives any more. Not a second one about a
+/// closed terminal, since the shell and the system both tell of that.
 pub(super) fn on_signals(
     signals: impl IntoIterator<Item = i32>,
     sender: &Sender,
+    ends_on_ctrl_c: impl Fn() -> bool,
     end: impl Fn(i32),
 ) {
-    for (index, signal) in signals.into_iter().enumerate() {
-        if index > 0 || sender.send(Input::Ended).is_err() {
+    let mut was_asked = false;
+    for signal in signals {
+        let is_again = std::mem::replace(&mut was_asked, true);
+        let is_enough = match signal {
+            SIGHUP => false,
+            SIGINT => is_again || ends_on_ctrl_c(),
+            _ => is_again,
+        };
+        if is_enough || (!is_again && sender.send(Input::Ended).is_err()) {
             end(signal);
         }
     }

@@ -1,12 +1,13 @@
 //! The program in a pseudo-terminal, as a person sees and uses it.
 
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write, sink};
 use std::num::NonZeroU16;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
@@ -28,6 +29,9 @@ pub struct Ui {
     screen: Arc<Mutex<Parser>>,
     /// Everything that the program has written.
     written: Arc<Mutex<Vec<u8>>>,
+    drawing: Option<JoinHandle<()>>,
+    /// Whether the window of the terminal was closed.
+    is_closed: Arc<AtomicBool>,
 }
 
 type Keys = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -93,8 +97,10 @@ impl Ui {
         let keys = terminal.master.take_writer().expect("writer");
         let keys: Keys = Arc::new(Mutex::new(keys));
         let written = Arc::default();
+        let is_closed = Arc::<AtomicBool>::default();
         let (shown, noted, typed) = (screen.clone(), Arc::clone(&written), keys.clone());
-        thread::spawn(move || show(output, &shown, &noted, &typed, answers));
+        let ends = is_closed.clone();
+        let drawing = thread::spawn(move || show(output, &shown, &noted, &typed, answers, &ends));
         let child = terminal.slave.spawn_command(command).expect("start");
         Self {
             terminal,
@@ -103,6 +109,8 @@ impl Ui {
             keys,
             screen,
             written,
+            drawing: Some(drawing),
+            is_closed,
         }
     }
 
@@ -203,13 +211,30 @@ impl Ui {
 
     /// Like Ctrl+S in a terminal: whoever writes to it has to wait.
     pub fn pause_output(&self) {
+        tcflow(self.side_of_program(), Action::OOff).expect("should pause");
+    }
+
+    fn side_of_program(&self) -> File {
         let path = self.terminal.master.tty_name().expect("a name");
         let mut options = OpenOptions::new();
         options
             .write(true)
             .custom_flags(OFlags::NOCTTY.bits().cast_signed());
-        let terminal = options.open(path).expect("open");
-        tcflow(terminal, Action::OOff).expect("should pause");
+        options.open(path).expect("open")
+    }
+
+    /// The terminal is gone, as when its window is closed: the system tells the
+    /// program, and whatever that writes from now on fails.
+    pub fn close_window(&mut self) {
+        let mut theirs = self.side_of_program();
+        self.is_closed.store(true, Ordering::SeqCst);
+        // The thread that draws has our side as well, and waits for this.
+        theirs.write_all(b" ").expect("should write");
+        let drawing = self.drawing.take().expect("a window");
+        drawing.join().expect("should end");
+        *self.keys.lock().expect("lock") = Box::new(sink());
+        let size = PtySize::default();
+        self.terminal = native_pty_system().openpty(size).expect("open");
     }
 
     /// Waits until the terminal doesn't show what is typed.
@@ -270,11 +295,12 @@ fn show(
     written: &Mutex<Vec<u8>>,
     keys: &Mutex<Box<dyn Write + Send>>,
     answers: &[u8],
+    is_closed: &AtomicBool,
 ) {
     let mut bytes = [0; 4096];
     let mut has_answered = false;
     while let Ok(count) = output.read(&mut bytes) {
-        if count == 0 {
+        if count == 0 || is_closed.load(Ordering::SeqCst) {
             return;
         }
         screen.lock().expect("lock").process(&bytes[..count]);

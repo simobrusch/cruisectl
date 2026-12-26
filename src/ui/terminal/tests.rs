@@ -10,7 +10,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 use ratatui::style::Style;
-use signal_hook::consts::{SIGHUP, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 use super::lifecycle::*;
 use super::*;
@@ -163,18 +163,49 @@ fn the_first_signal_asks_and_the_second_one_ends_at_once() {
     assert!(matches!(input, Ok(Input::Ended)), "{input:?}");
     assert!(ended.try_recv().is_err());
 
-    signal_hook::low_level::raise(SIGHUP).expect("raise");
-    assert_eq!(ended.recv_timeout(limit), Ok(SIGHUP));
+    signal_hook::low_level::raise(SIGINT).expect("raise");
+    assert_eq!(ended.recv_timeout(limit), Ok(SIGINT));
 }
 
 #[test]
 fn a_signal_ends_at_once_if_nobody_listens() {
     let (sender, receiver) = channel();
     drop(receiver);
-    let ended = RefCell::new(Vec::new());
-    on_signals([SIGTERM], &sender, |signal| ended.borrow_mut().push(signal));
+    for signal in [SIGTERM, SIGHUP, SIGINT] {
+        assert_eq!(ending([signal], &sender, false), [signal]);
+    }
+}
 
-    assert_eq!(ended.into_inner(), [SIGTERM]);
+/// The signals that end the program at once.
+fn ending(
+    signals: impl IntoIterator<Item = i32>,
+    sender: &Sender,
+    ends_on_ctrl_c: bool,
+) -> Vec<i32> {
+    let ended = RefCell::new(Vec::new());
+    let end = |signal| ended.borrow_mut().push(signal);
+    on_signals(signals, sender, || ends_on_ctrl_c, end);
+    ended.into_inner()
+}
+
+#[test]
+fn a_closed_terminal_is_told_twice_and_still_only_asks() {
+    let (sender, receiver) = channel();
+    assert!(ending([SIGHUP, SIGHUP], &sender, false).is_empty());
+    assert_eq!(receiver.try_iter().count(), 1, "it asks once");
+
+    // The user has quit already.
+    assert!(ending([SIGTERM, SIGHUP], &sender, true).is_empty());
+    // Whoever asks again means it.
+    assert_eq!(ending([SIGHUP, SIGTERM], &sender, false), [SIGTERM]);
+}
+
+#[test]
+fn one_ctrl_c_ends_a_wait_that_the_user_knows_of() {
+    let (sender, _receiver) = channel();
+    assert!(ending([SIGINT], &sender, false).is_empty());
+    assert_eq!(ending([SIGINT], &sender, true), [SIGINT]);
+    assert!(ending([SIGTERM], &sender, true).is_empty());
 }
 
 #[test]
