@@ -9,6 +9,7 @@ mod forms;
 mod go;
 mod java;
 mod loops;
+mod more;
 mod near;
 mod odd;
 mod python;

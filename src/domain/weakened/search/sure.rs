@@ -556,6 +556,7 @@ fn origins<'a>(scan: &Scan<'a>, name: &str) -> Vec<Option<&'a str>> {
             let is_required = scan.code(end + 1) == "require";
             all.push(from(end + 3).filter(|_| is_required));
         } else if matches!(scan.before(i), "function" | "class")
+            // `expect = cards()` and `expect => ...`
             || scan.code(i + 1) == "=" && scan.code(i + 2) != "="
             || is_value
             || is_given(scan, i)
@@ -566,11 +567,8 @@ fn origins<'a>(scan: &Scan<'a>, name: &str) -> Vec<Option<&'a str>> {
     all
 }
 
-/// Whether a function is given this name: `({ expect }) => ...`, `expect => ...`.
+/// Whether a function is given this name: `({ expect }) => ...`, `(expect) => ...`.
 fn is_given(scan: &Scan, i: usize) -> bool {
-    if scan.code(i + 1) == "=" && scan.code(i + 2) == ">" {
-        return true;
-    }
     let mut open = scan.outer(i);
     for _ in 0..3 {
         let Some(at) = open else {
