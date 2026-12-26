@@ -304,11 +304,11 @@ fn forget(left: Option<LeftOver>) -> UserWish {
     UserWish::Forget { left }
 }
 
-fn with_change(change: Change) -> Option<LeftOver> {
-    Some(LeftOver {
+fn with_change(change: Change) -> LeftOver {
+    LeftOver {
         change,
         ..LeftOver::default()
-    })
+    }
 }
 
 /// One that was dropped, with this left behind.
@@ -390,7 +390,7 @@ fn a_question_does_not_promise_that_all_is_deleted() {
 
 #[test]
 fn commits_may_be_only_here_if_a_part_can_not_be_read() {
-    let mut ui = opened(over(with_change(Change::Yes)));
+    let mut ui = opened(over(Some(with_change(Change::Yes))));
     ui.keys("x");
     let text = question(&ui);
     assert!(text.contains("Nothing here tells you of it"), "{text}");
@@ -404,7 +404,7 @@ fn a_question_about_a_work_asks_again_with_what_is_left_now() {
     ui.keys("x");
     assert!(!question(&ui).contains("Nothing here tells you"));
 
-    show(&mut ui, over(with_change(Change::Yes)));
+    show(&mut ui, over(Some(with_change(Change::Yes))));
 
     assert!(
         question(&ui).contains("uncommitted changes"),
@@ -415,7 +415,7 @@ fn a_question_about_a_work_asks_again_with_what_is_left_now() {
     let early = ui.key_after(100, KeyCode::Char('y'));
     assert_eq!(asked_for(&early), []);
     let (_, request) = asked_once(&ui.keys("y"));
-    assert_eq!(request, told(1, 9, forget(with_change(Change::Yes))));
+    assert_eq!(request, told(1, 9, forget(Some(with_change(Change::Yes)))));
 }
 
 /// It reads the same, but the engine would take no answer to the old one.
@@ -535,7 +535,7 @@ fn a_work_that_never_began_has_nothing_that_stays() {
 fn from_the_list_no_work_is_forgotten_that_left_something_behind() {
     let mut s = queue();
     works_in(&mut s).retain(|work| work.phase == Phase::Dropped);
-    works_in(&mut s)[0].left = with_change(Change::Yes);
+    works_in(&mut s)[0].left = Some(with_change(Change::Yes));
     let mut ui = Ui::showing(s);
     ui.command(":queue");
     ui.keys("x");
