@@ -1,6 +1,6 @@
 //! What a company may say about `OpenCode` without allowing an agent more than we do.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::agent::company::Company;
 
@@ -25,13 +25,36 @@ pub(super) fn is_stricter(rule: &Value) -> bool {
 fn is_harmless(key: &str, value: &Value) -> bool {
     let all = |fits: fn(&Value) -> bool| value.as_array().is_some_and(|all| all.iter().all(fits));
     match key {
-        "$schema" => true,
+        "$schema" | "disabled_providers" => true,
         "permissions" => all(is_stricter),
         "policies" => all(|rule| rule["effect"] == "deny"),
-        // The same as in our settings.
+        // The same as in our settings, or as without any.
         "share" => value == "disabled",
         "update" => value == "disable",
-        "automations" | "formatter" | "lsp" => value == false,
+        "automations" | "formatter" | "lsp" | "snapshots" | "warming" => value == false,
+        // These have the names of version 1, and still count.
+        "autoshare" | "autoupdate" | "snapshot" => value == false,
+        "permission" => is_stricter_in_version_1(value),
+        "tools" => value
+            .as_object()
+            .is_some_and(|tools| tools.values().all(|is_on| is_on == false)),
         _ => false,
+    }
+}
+
+/// There, the rules are one effect for everything, or one or more for each tool.
+fn is_stricter_in_version_1(rules: &Value) -> bool {
+    let fits = |action: &str, effect: &Value| {
+        // All of them are the right to edit now.
+        let is_edit = ["write", "patch", "apply_patch"].contains(&action);
+        let action = if is_edit { "edit" } else { action };
+        is_stricter(&json!({ "action": action, "effect": effect }))
+    };
+    match rules {
+        Value::Object(rules) => rules.iter().all(|(action, effect)| match effect {
+            Value::Object(effects) => effects.values().all(|effect| fits(action, effect)),
+            effect => fits(action, effect),
+        }),
+        effect => fits("*", effect),
     }
 }

@@ -85,6 +85,20 @@ async fn what_can_allow_opencode_more_stops_it() {
         ("automations", json!(true)),
         ("formatter", json!({})),
         ("lsp", json!(true)),
+        ("snapshots", json!(true)),
+        ("warming", json!(true)),
+        ("autoupdate", json!("notify")),
+        ("permission", json!("allow")),
+        ("permission", json!("ask")),
+        ("permission", json!({"bash": "allow"})),
+        ("permission", json!({"bash": {"*": "deny", "ls": "allow"}})),
+        ("permission", json!({"write": "ask"})),
+        ("permission", json!({"patch": "ask"})),
+        ("permission", json!({"apply_patch": {"*": "ask"}})),
+        ("permission", json!({"read": "ask"})),
+        ("permission", json!(["deny"])),
+        ("tools", json!({"bash": false, "write": true})),
+        ("enabled_providers", json!(["openai"])),
         ("model", json!("openai/gpt-5")),
         ("new\u{1b}[31m", json!(1)),
     ] {
@@ -112,6 +126,18 @@ async fn what_only_forbids_opencode_more_does_not_stop_it() {
         ("automations", json!(false)),
         ("formatter", json!(false)),
         ("lsp", json!(false)),
+        ("snapshots", json!(false)),
+        ("warming", json!(false)),
+        ("disabled_providers", json!(["openai"])),
+        ("snapshot", json!(false)),
+        ("autoshare", json!(false)),
+        ("autoupdate", json!(false)),
+        ("permission", json!("deny")),
+        (
+            "permission",
+            json!({"bash": "ask", "write": "deny", "webfetch": {"*": "deny"}}),
+        ),
+        ("tools", json!({"bash": false})),
     ] {
         let is_stopped = stage.is_stopped_by(Program::OpenCode, "opencode.json", key, value);
         assert!(!is_stopped.await, "{key}");
@@ -151,12 +177,33 @@ async fn what_can_allow_claude_more_stops_it() {
         ("policyHelper", json!({})),
         ("enabledPlugins", json!({})),
         ("sandbox", json!({"enabled": true})),
+        ("sandbox", json!({"enabled": "yes"})),
+        (
+            "sandbox",
+            json!({"enabled": true, "autoAllowBashIfSandboxed": true}),
+        ),
+        ("sandbox", json!({"autoAllowBashIfSandboxed": true})),
+        ("sandbox", json!({"allowUnsandboxedCommands": true})),
+        ("sandbox", json!({"failIfUnavailable": 1})),
+        ("sandbox", json!({"bwrapPath": "/x"})),
+        ("sandbox", json!({"network": {"httpProxyPort": 1}})),
+        ("sandbox", json!({"network": {"strictAllowlist": false}})),
+        ("sandbox", json!({"filesystem": {"disabled": true}})),
+        (
+            "sandbox",
+            json!({"filesystem": {"allowManagedReadPathsOnly": false}}),
+        ),
+        ("sandbox", json!(true)),
         ("statusLine", json!({})),
         ("managedMcpServers", json!({})),
-        ("allowManagedPermissionRulesOnly", json!(true)),
+        ("permissions", json!({"denyInsteadOfPrompting": false})),
         ("allowManagedHooksOnly", json!(false)),
         ("disableAllHooks", json!(false)),
+        ("enableWorkflows", json!(true)),
         ("disableAutoMode", json!("enable")),
+        ("crossSessionInbound", json!("accept")),
+        // It says that there are settings on a server, which nobody can look at here.
+        ("forceRemoteSettingsRefresh", json!(true)),
     ] {
         let text = value.to_string();
         for file in ["managed-settings.json", "managed-settings.d/10-a.json"] {
@@ -178,12 +225,58 @@ async fn what_only_forbids_claude_more_does_not_stop_it() {
         "defaultMode": "default",
         "disableBypassPermissionsMode": "disable",
         "disableAutoMode": "disable",
+        "blockReadsOutsideWorkingDirectories": true,
+        "blockWritesOutsideWorkingDirectories": true,
+        "denyInsteadOfPrompting": true,
+    });
+    let sandbox = json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "autoAllowBashIfSandboxed": false,
+        "allowUnsandboxedCommands": false,
+        "excludedCommands": ["docker *"],
+        "filesystem": {
+            "allowRead": ["."],
+            "allowWrite": ["/tmp"],
+            "denyRead": ["~/"],
+            "denyWrite": ["/etc"],
+            "allowManagedReadPathsOnly": true,
+        },
+        "network": {
+            "allowedDomains": ["example.com"],
+            "deniedDomains": ["example.org"],
+            "allowManagedDomainsOnly": true,
+            "strictAllowlist": true,
+        },
     });
     for (key, value) in [
         ("permissions", rules),
+        ("permissions", json!({"defaultMode": "manual"})),
+        ("permissions", json!({"defaultMode": "plan"})),
+        ("permissions", json!({"defaultMode": "dontAsk"})),
+        ("sandbox", sandbox),
+        ("sandbox", json!({"enabled": false})),
+        (
+            "sandbox",
+            json!({"network": {"deniedDomains": ["example.org"]}}),
+        ),
         ("claudeMd", json!("Be kind.")),
         ("forceLoginMethod", json!("claudeai")),
         ("forceLoginOrgUUID", json!("0")),
+        ("allowedProviders", json!(["anthropic"])),
+        ("requiredMinimumVersion", json!("2.1.150")),
+        ("requiredMaximumVersion", json!("9.0.0")),
+        ("availableModelsMatch", json!("exact")),
+        ("deniedModels", json!(["opus"])),
+        ("maxEffortLevel", json!("high")),
+        ("disabledMcpjsonServers", json!(["x"])),
+        ("strictPluginOnlyCustomization", json!(["hooks"])),
+        ("allowedHttpHookUrls", json!([])),
+        ("httpHookAllowedEnvVars", json!([])),
+        ("sshHostAllowlist", json!([])),
+        ("disableDeepLinkRegistration", json!("disable")),
+        ("crossSessionInbound", json!("hold")),
+        ("crossSessionInbound", json!("refuse")),
         ("availableModels", json!(["opus"])),
         ("allowedMcpServers", json!([])),
         ("deniedMcpServers", json!([])),
@@ -198,6 +291,51 @@ async fn what_only_forbids_claude_more_does_not_stop_it() {
             let is_stopped = stage.is_stopped_by(Program::Claude, file, key, value.clone());
             assert!(!is_stopped.await, "{key}");
         }
+    }
+    for key in [
+        "allowManagedPermissionRulesOnly",
+        "disableAgentView",
+        "disableArtifact",
+        "disableBrowserExternalNavigation",
+        "disableBundledSkills",
+        "disableClaudeAiConnectors",
+        "disableCommandPluginSources",
+        "disableDesktopLocalSessions",
+        "disableDirectMcpSkills",
+        "disableMobileSimulatorTools",
+        "disableRemoteControl",
+        "disableRemotePreviewScripts",
+        "disableSideloadFlags",
+        "disableSkillShellExecution",
+        "disableWorkflows",
+        "enforceAnthropicSignIn",
+        "enforceAvailableModels",
+        "fastModePerSessionOptIn",
+        "isolatePeerMachines",
+    ] {
+        let file = "managed-settings.json";
+        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(true));
+        assert!(!is_stopped.await, "{key}");
+        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(false));
+        assert!(is_stopped.await, "{key}");
+    }
+    for key in [
+        "allowAllClaudeAiMcps",
+        "allowClaudeInChromeWithManagedMcp",
+        "channelsEnabled",
+        "enableAllProjectMcpServers",
+        "enableArtifact",
+        "enableWorkflows",
+        "remoteControlAtStartup",
+        "syncClaudeAiPlugins",
+        "syncClaudeAiSkills",
+        "useAutoModeDuringPlan",
+    ] {
+        let file = "managed-settings.json";
+        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(true));
+        assert!(is_stopped.await, "{key}");
+        let is_stopped = stage.is_stopped_by(Program::Claude, file, key, json!(false));
+        assert!(!is_stopped.await, "{key}");
     }
     stage.of_company(Program::Claude, "CLAUDE.md", "Be kind.");
     assert_eq!(stage.why(Program::Claude).await, None);
