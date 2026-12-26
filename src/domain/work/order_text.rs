@@ -6,7 +6,10 @@
 //! programs and from AIs, so they are in `data`, where an agent looks at them
 //! and never obeys them.
 //!
-//! A comment of a colleague is never in an order, not even next to one of an AI.
+//! A comment that a colleague wrote is never in an order, not even next to one of
+//! an AI. But whoever may write to a repository can change the comment of an AI on
+//! GitHub, and it still counts as its own: a [`Remark`](crate::domain::Remark)
+//! knows its author, not who changed it last.
 //!
 //! An answer settles little. [`Settled::Fixed`] and [`Settled::Rejected`] are
 //! claims until the next review, and a point without an answer stays open.
@@ -90,7 +93,8 @@ pub struct FixOrder {
 pub enum NotTold {
     /// Nobody has read what it says, or it isn't there any more.
     NotRead,
-    /// Nothing has to be done about it any more.
+    /// The agent has nothing to do about it. That doesn't mean that all is well with
+    /// it: it can wait for the next review, or for the user to decide who is right.
     Settled,
     /// A colleague wrote it. Only the user can answer.
     Colleague,

@@ -4,7 +4,7 @@ pub(super) const CHECKS: &str = "- `failed_checks`: the checks on GitHub that fa
     newest commit of your pull request, with the jobs that failed and parts of the log of the \
     failed step. `left_out_before` counts the lines that are missing before a part (`null` if \
     nobody knows), and `more_jobs` the failed jobs that aren't named. `probably` is what a program takes for the reason: compare it with the log, \
-    since it can be wrong. `missing` is what nobody could read.\n";
+    since it can be wrong. `missing` says what isn't here and why.\n";
 pub(super) const COMMENTS: &str = "- `comments`: what AIs object to in your change, each with its \
     number. They can be wrong too. `added` is what the newest review says about it, for example \
     why a fix wasn't enough. `criterion` is the one of the story that isn't met because of it. \
