@@ -44,8 +44,10 @@ fn stop(group: &str, key: &str, value: &Value) -> Option<Stop> {
     if key.contains('.') {
         return Some(Stop::More(name));
     }
-    if name == "sandbox" && !still_asks(value) {
-        return Some(Stop::More("sandbox.enabled".into()));
+    // Its own sandbox needs what ours forbids, so it can't start any command, or Claude Code
+    // ends at once. This counts more than what else is set for it.
+    if name == "sandbox" && value.get("enabled").is_some_and(|on| on != false) {
+        return Some(Stop::Unfit("sandbox.enabled".into()));
     }
     if let Value::Object(settings) = value
         && GROUPS.contains(&&*name)
@@ -61,13 +63,6 @@ fn stop(group: &str, key: &str, value: &Value) -> Option<Stop> {
     } else {
         Some(Stop::More(name))
     }
-}
-
-/// Its own sandbox around commands is one more lock, unless they then run without a
-/// question. Older versions do that if nobody forbids it.
-fn still_asks(sandbox: &Value) -> bool {
-    let is_on = sandbox.get("enabled").is_some_and(|on| on != false);
-    !is_on || sandbox["autoAllowBashIfSandboxed"] == false
 }
 
 /// Whether this setting allows and starts nothing that ours don't. Most of them only
@@ -105,7 +100,7 @@ fn is_harmless(name: &str, value: &Value) -> bool {
         // takes something out of the company's own rules.
         | "permissions.ask"
         | "permissions.deny"
-        // What isn't in its sandbox needs the same questions as without one.
+        // They change nothing while its sandbox is off.
         | "sandbox.excludedCommands"
         | "sandbox.filesystem.allowRead"
         | "sandbox.filesystem.allowWrite"
@@ -152,10 +147,11 @@ fn is_harmless(name: &str, value: &Value) -> bool {
         | "remoteControlAtStartup"
         | "sandbox.allowUnsandboxedCommands"
         | "sandbox.autoAllowBashIfSandboxed"
+        | "sandbox.enabled"
         | "syncClaudeAiPlugins"
         | "syncClaudeAiSkills"
         | "useAutoModeDuringPlan" => value == false,
-        "sandbox.enabled" | "sandbox.failIfUnavailable" => value.is_boolean(),
+        "sandbox.failIfUnavailable" => value.is_boolean(),
         "disableAutoMode"
         | "disableDeepLinkRegistration"
         | "permissions.disableAutoMode"

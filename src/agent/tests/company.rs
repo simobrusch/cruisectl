@@ -187,8 +187,6 @@ async fn what_can_allow_claude_more_stops_it() {
         ("permissions.disableBypassPermissionsMode", json!("enable")),
         ("permissions.new", json!(true)),
         ("sandbox", json!(true)),
-        ("sandbox.enabled", json!(true)),
-        ("sandbox.enabled", json!("yes")),
         ("sandbox.autoAllowBashIfSandboxed", json!(true)),
         ("sandbox.allowUnsandboxedCommands", json!(true)),
         ("sandbox.failIfUnavailable", json!(1)),
@@ -207,10 +205,6 @@ async fn what_can_allow_claude_more_stops_it() {
             fs::remove_file(file).expect("remove");
         }
     }
-    let on = json!({"sandbox": {"enabled": true, "autoAllowBashIfSandboxed": true}});
-    stage.of_company(Program::Claude, "managed-settings.json", &on.to_string());
-    let why = stage.why(Program::Claude).await.expect("a reason");
-    assert!(why.contains("\"sandbox.enabled\" in"), "{why}");
     // Not one of ours that is only written in another way.
     let odd = r#"{"permissions.deny": [], "$schema": "x"}"#;
     stage.of_company(Program::Claude, "managed-settings.json", odd);
@@ -239,14 +233,6 @@ async fn a_company_can_forbid_claude_a_lot_at_once() {
         "disableSideloadFlags": true,
         "strictPluginOnlyCustomization": ["hooks", "mcp"],
         "hooks": {},
-        "sandbox": {
-            "enabled": true,
-            "failIfUnavailable": true,
-            "autoAllowBashIfSandboxed": false,
-            "allowUnsandboxedCommands": false,
-            "filesystem": {"denyRead": ["~/"], "allowRead": ["."]},
-            "network": {"allowedDomains": ["example.com"], "strictAllowlist": true},
-        },
     });
     for file in ["managed-settings.json", "managed-settings.d/10-a.json"] {
         stage.of_company(Program::Claude, file, &settings.to_string());
@@ -393,6 +379,12 @@ async fn what_agents_can_not_work_with_stops_them_too() {
             r#"{"permissions": {"blockReadsOutsideWorkingDirectories": true}}"#,
             r#""permissions.blockReadsOutsideWorkingDirectories" in "#,
         ),
+        // Also with other settings of its sandbox that would stop an agent.
+        (
+            "managed-settings.json",
+            r#"{"sandbox": {"autoAllowBashIfSandboxed": true, "enabled": true}}"#,
+            r#""sandbox.enabled" in "#,
+        ),
     ] {
         let path = stage.of_company(Program::Claude, file, text);
         let why = stage.why(Program::Claude).await.expect("a reason");
@@ -404,6 +396,11 @@ async fn what_agents_can_not_work_with_stops_them_too() {
         assert_eq!(stage.why(Program::Claude).await.is_some(), is_file);
         fs::remove_file(path).expect("remove");
     }
+    // Nobody knows what it makes of this.
+    let odd = r#"{"sandbox": {"enabled": "no"}}"#;
+    stage.of_company(Program::Claude, "managed-settings.json", odd);
+    let why = stage.why(Program::Claude).await.expect("a reason");
+    assert!(why.contains("can't work with \"sandbox.enabled\""), "{why}");
 }
 
 /// Claude Code reads no others there.
