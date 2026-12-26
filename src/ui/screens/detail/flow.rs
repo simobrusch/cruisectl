@@ -51,22 +51,15 @@ impl Piece {
             link: None,
         }
     }
-
-    /// Another text that looks the same.
-    fn with(&self, text: &str) -> Self {
-        Self {
-            text: text.into(),
-            ..self.clone()
-        }
-    }
 }
 
 /// Letters without a space between them, in one or more styles.
-#[derive(Default)]
-struct Word {
-    pieces: Vec<Piece>,
-    /// The space before it.
-    space: Piece,
+struct Word<'a> {
+    /// Each with the piece that it is from. A copy of that for every word would
+    /// take time with the square of a long text.
+    pieces: Vec<(String, &'a Piece)>,
+    /// Where the space before it is from.
+    space: &'a Piece,
 }
 
 /// Writes the text with its own line breaks. `limit` is for the whole row.
@@ -84,11 +77,13 @@ pub fn flow(doc: &mut Doc, lead: &Lead, text: &[Piece], limit: usize) {
 }
 
 /// The words of every line.
-fn lines(text: &[Piece]) -> Vec<Vec<Word>> {
+fn lines(text: &[Piece]) -> Vec<Vec<Word<'_>>> {
     let mut lines = vec![Vec::new()];
+    let Some(mut space) = text.first() else {
+        return lines;
+    };
     // Whether the next letter belongs to the last word.
     let mut in_word = false;
-    let mut space = Piece::default();
     for whole in text {
         for (number, part) in whole.text.replace("\r\n", "\n").split('\n').enumerate() {
             if number > 0 {
@@ -100,7 +95,7 @@ fn lines(text: &[Piece]) -> Vec<Vec<Word>> {
                 let letters = piece.trim_matches(char::is_whitespace);
                 if piece.starts_with(char::is_whitespace) {
                     in_word = false;
-                    space = whole.with(" ");
+                    space = whole;
                 }
                 if !letters.is_empty() {
                     let Some(words) = lines.last_mut() else {
@@ -109,17 +104,17 @@ fn lines(text: &[Piece]) -> Vec<Vec<Word>> {
                     if !in_word {
                         words.push(Word {
                             pieces: Vec::new(),
-                            space: space.clone(),
+                            space,
                         });
                     }
                     if let Some(word) = words.last_mut() {
-                        word.pieces.push(whole.with(letters));
+                        word.pieces.push((letters.into(), whole));
                     }
                     in_word = true;
                 }
                 if piece.ends_with(char::is_whitespace) {
                     in_word = false;
-                    space = whole.with(" ");
+                    space = whole;
                 }
             }
         }
@@ -154,22 +149,22 @@ impl<'a> Row<'a> {
     }
 
     fn word(&mut self, doc: &mut Doc, word: Word) {
-        let columns: usize = word.pieces.iter().map(|piece| width(&piece.text)).sum();
+        let columns: usize = word.pieces.iter().map(|(text, _)| width(text)).sum();
         if self.used > 0 && self.used + 1 + columns > self.room {
             self.end(doc, Join::Space);
         } else if self.used > 0 {
-            self.put(" ", &word.space);
+            self.put(" ", word.space);
         }
-        for piece in word.pieces {
-            if self.used + width(&piece.text) <= self.room {
-                self.put(&piece.text, &piece);
+        for (text, piece) in word.pieces {
+            if self.used + width(&text) <= self.room {
+                self.put(&text, piece);
                 continue;
             }
-            for letter in piece.text.graphemes(true) {
+            for letter in text.graphemes(true) {
                 if self.used > 0 && self.used + width(letter) > self.room {
                     self.end(doc, Join::Direct);
                 }
-                self.put(letter, &piece);
+                self.put(letter, piece);
             }
         }
     }
@@ -219,6 +214,8 @@ pub fn shifted(links: Links, by: usize) -> Links {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
     use crate::ui::theme::Theme;
 
@@ -266,6 +263,34 @@ mod tests {
 
         let line = &doc.rows[0].line;
         assert_eq!(line.spans, [Span::styled("a b", bold), Span::raw(" c")]);
+    }
+
+    #[test]
+    fn a_space_looks_like_the_text_that_it_is_from() {
+        let mut doc = Doc::new(80, Theme::default());
+        let bold = Style::new().bold();
+        let text = [
+            Piece::new("a", Style::new()),
+            Piece::new(" b ", bold),
+            Piece::new("c d", Style::new()),
+        ];
+        flow(&mut doc, &Lead::default(), &text, 80);
+
+        let expected = [Span::raw("a"), Span::styled(" b ", bold), Span::raw("c d")];
+        assert_eq!(doc.rows[0].line.spans, expected);
+    }
+
+    /// It took a minute when every word had a copy of the whole text.
+    #[test]
+    fn a_very_long_paragraph_does_not_take_long() {
+        let started = Instant::now();
+        let mut doc = Doc::new(80, Theme::default());
+        let text = [Piece::new("abc ".repeat(1 << 19), Style::new())];
+        flow(&mut doc, &Lead::default(), &text, 80);
+
+        assert_eq!(doc.rows.len(), (1 << 19) / 20 + 1);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(15), "{took:?}");
     }
 
     #[test]
