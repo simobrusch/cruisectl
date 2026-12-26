@@ -1,10 +1,10 @@
 //! What a work does when something happens.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::files::Seen;
-use super::judge::{fingerprints, is_running, points};
-use super::points::all_points;
+use super::judge::{disputes, fingerprints, is_running, points};
+use super::points::{all_points, each_once};
 use super::rules::WaitKind;
 use super::turn::{Turn, remember_round};
 use super::waiting::forget;
@@ -16,8 +16,29 @@ use super::{
 /// The work after the event, and what to do now. An event that doesn't fit
 /// changes nothing.
 pub fn next(work: &Work, event: &Event, rules: &LoopRules, now: Timestamp) -> Next {
-    let turn = Turn { rules, now };
-    let work = work.clone();
+    let next = after(work.clone(), event, Turn { rules, now });
+    if next.work.hold == work.hold {
+        return next;
+    }
+    let is_dispute = |work: &Work| matches!(work.hold, Some(Hold::Needs(Need::Disputed(_))));
+    if is_dispute(work) && is_dispute(&next.work) {
+        // The user answers its points one after the other, and has seen all of them.
+        return next;
+    }
+    // Also when a question was answered: an old answer must not count for what comes then.
+    let since = after_that(work.since, now).max(next.work.since);
+    let work = Work { since, ..next.work };
+    Next { work, ..next }
+}
+
+/// Now, but never before or at `since`, also if the clock of the computer went back meanwhile.
+/// So an answer from a window that still shows the time before doesn't count any more.
+pub(super) fn after_that(since: Timestamp, now: Timestamp) -> Timestamp {
+    let later = since.saturating_add(SignedDuration::from_millis(1));
+    later.map_or(now, |later| later.max(now))
+}
+
+fn after(work: Work, event: &Event, turn: Turn<'_>) -> Next {
     match event {
         Event::Ended { step, end, spent } => turn.ended(work, *step, end, *spent),
         Event::Found { step, found, spent } => turn.found(work, *step, found, *spent),
@@ -161,7 +182,12 @@ impl Turn<'_> {
         if matches!(judge(&seen, facts), Verdict::Wait(why) if !is_done(why)) {
             return Next::rest(work);
         }
-        let points = points(&work, all_points(facts));
+        // No reviewer looks at these any more, so what the agent has rejected by itself would
+        // be settled without a word.
+        let rejected = disputes(&work, facts).into_iter();
+        let rejected = rejected.chain(facts.unjudged.clone());
+        let points = points(&work, all_points(facts)).into_iter();
+        let points = each_once(points.chain(rejected));
         let is_new = |point: &&Open| !work.open.iter().any(|old| is_same(old, point));
         let new: Vec<Open> = points.iter().filter(is_new).cloned().collect();
         let is_order = |open: &&Open| open.order().is_some();

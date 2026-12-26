@@ -17,6 +17,7 @@ use crate::git::branch_name;
 use crate::store::Program as Runs;
 use crate::terminal::{Colors, Size};
 
+const ONLY_LIVE: &str = "In the demo, no agent works by itself.";
 /// Long enough to see that it starts.
 const TIME: Duration = Duration::from_millis(800);
 
@@ -49,18 +50,20 @@ impl Engine {
             name: Program::Claude.name().into(),
             model: None,
             why_not: None,
+            by_itself: Err(ONLY_LIVE.into()),
         };
         let repo = |name: String| AgentRepo {
             name,
             branch: branch.clone(),
             agents: vec![claude.clone()],
+            has_tests: false,
         };
         let names: Vec<_> = {
             let snapshot = self.updates().borrow();
             snapshot.repos.iter().map(|repo| repo.id.clone()).collect()
         };
         let repos = names.into_iter().map(repo).collect();
-        let Offer { shown, .. } = self.offer_in(account, key, repos).await?;
+        let Offer { shown, .. } = self.offer_in(account, key, repos, None).await?;
         Ok(shown)
     }
 

@@ -10,6 +10,7 @@ mod inspect;
 mod linked;
 mod live;
 mod quiet;
+mod review;
 mod temp;
 
 use std::io;
@@ -30,15 +31,15 @@ use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
+use crate::config::{HOLDS_LOGINS, RepoConfig, holds_logins};
 use crate::domain::Sha;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::create::on_disk;
-use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, TestRun, Tested};
+use crate::engine::works::{Changed, Cut, Failure, Folders, Guide, Newest, Start, TestRun, Tested};
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
-use crate::pty::Network;
 
 /// Where a repo says how to work in it.
 const GUIDES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
@@ -79,7 +80,7 @@ impl GitFolders {
         &self,
         work: &WorkPlace,
         [copy, git, temp]: &[PathBuf; 3],
-        test: (&str, Network),
+        test: (&str, &RepoConfig),
         limit: Duration,
         stop: CancellationToken,
     ) -> Result<Cut<Tested>, Failure> {
@@ -87,10 +88,12 @@ impl GitFolders {
         if !folders.store().has_sandbox() {
             return Err(failed(GitError::NoSandbox));
         }
+        let (command, repo) = test;
+        let tools = tools_of(repo).await?;
         let copied = folders.copy(&folder, copy, git).await.map_err(failed)?;
-        let (command, network) = test;
         let place = AgentPlace {
-            network,
+            network: repo.network.clone(),
+            tools,
             ..AgentPlace::new(&copied.git, temp.clone())
         };
         let run = self.runner.run_test(&place, command, limit, stop).await;
@@ -138,6 +141,14 @@ impl Folders for GitFolders {
         }
     }
 
+    async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
+        let Some(folders) = self.linked.existing(&work.repo).await? else {
+            return Ok(None);
+        };
+        let folder = folders.find(&work.branch).await.map_err(failed)?;
+        Ok(folder.map(|folder| folder.path().to_path_buf()))
+    }
+
     async fn is_quiet(&self, work: &WorkPlace) -> Result<bool, Failure> {
         let folders = self.linked.folders(&work.repo).await?;
         let Some(folder) = folders.find(&work.branch).await.map_err(failed)? else {
@@ -155,16 +166,30 @@ impl Folders for GitFolders {
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
         let (folders, folder) = self.open(work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
+        let tools = tools_of(&repo).await?;
         let git = folders.prepare_unattended(&folder).await.map_err(failed)?;
         let temp = self.temps.create().await?;
         Ok(AgentPlace {
             network: repo.network,
+            tools,
             ..AgentPlace::new(&git, temp)
         })
     }
 
+    async fn review_place(&self, work: &WorkPlace, commit: &Sha) -> Result<AgentPlace, Failure> {
+        self.copy_for_review(work, commit).await
+    }
+
+    async fn changed(&self, work: &WorkPlace, commit: &Sha) -> Result<Changed, Failure> {
+        self.changed_by(work, commit).await
+    }
+
     async fn leave_place(&self, place: &AgentPlace) {
-        self.temps.delete(&place.temp).await;
+        // Only what lies among the temporary folders is deleted: a copy, but never the
+        // work folder.
+        for folder in [&place.temp, &place.git, &place.folder] {
+            self.temps.delete(folder).await;
+        }
     }
 
     async fn clean_up(&self) {
@@ -177,13 +202,13 @@ impl Folders for GitFolders {
         stop: CancellationToken,
     ) -> Result<Cut<Tested>, Failure> {
         let (config, repo) = self.linked.settings_of(&work.repo).await?;
-        let Some(command) = repo.test else {
+        let Some(command) = &repo.test else {
             let tree = self.tree(work).await?;
             return Ok(Cut::Done(Tested { tree, run: None }));
         };
         let limit = Duration::from_secs(u64::from(config.of_loop.minutes) * 60);
         let temps = self.temps.several().await?;
-        let test = (command.as_str(), repo.network);
+        let test = (command.as_str(), &repo);
         let tested = self.test_copy(work, &temps, test, limit, stop).await;
         self.temps.delete_all(&temps).await;
         tested
@@ -308,6 +333,66 @@ impl Folders for GitFolders {
             _ => Ok(()),
         }
     }
+}
+
+/// The folders with programs that the user has named. Without one of them the tests could
+/// only fail, and an agent would try to repair that in the code.
+async fn tools_of(repo: &RepoConfig) -> Result<Vec<PathBuf>, Failure> {
+    let tools = repo.tools.clone();
+    let home = std::env::home_dir();
+    let find = move || {
+        let found = tools
+            .iter()
+            .map(|folder| find_tool(folder, home.as_deref()));
+        found.collect::<Result<Vec<_>, _>>()
+    };
+    let looked = on_disk(find);
+    let looked = looked.await.map_err(|why| Failure {
+        why: without_stop(&why),
+        again: true,
+    })?;
+    looked.map_err(|why| Failure { why, again: true })
+}
+
+/// Where the folder really is. The settings can't know that for sure: it may have become a
+/// link since.
+fn find_tool(folder: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    let name = clean(&folder.to_string_lossy());
+    let real = folder.canonicalize().map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => format!(
+            "The folder {name} is missing. Install its programs again, or correct \"tools\" in \
+             your settings"
+        ),
+        kind => format!("The folder {name} can't be read: {kind}"),
+    })?;
+    if !real.is_dir() {
+        return Err(format!(
+            "{name} is no folder. Correct \"tools\" in your settings"
+        ));
+    }
+    if real != folder && !is_link_above_home(folder, &real, home) {
+        let real = clean(&real.to_string_lossy());
+        return Err(format!(
+            "{name} is a link to {real}. Write that folder under \"tools\" in your settings"
+        ));
+    }
+    if home.is_some_and(|home| holds_logins(&real, home)) {
+        return Err(format!("{name} {}", without_stop(HOLDS_LOGINS)));
+    }
+    Ok(real)
+}
+
+/// Whether only the home folder or one above it is a link. The system or its owner has made
+/// that one, and all paths of the user lead through it.
+fn is_link_above_home(folder: &Path, real: &Path, home: Option<&Path>) -> bool {
+    let mut above = home.into_iter().flat_map(Path::ancestors);
+    above.any(|above| {
+        let below = folder.strip_prefix(above).ok();
+        let real_above = above.canonicalize().ok();
+        real_above
+            .zip(below)
+            .is_some_and(|(above, below)| above.join(below) == real)
+    })
 }
 
 async fn folder_of(folders: &WorkFolders, work: &WorkPlace) -> Result<WorkFolder, Failure> {

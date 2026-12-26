@@ -9,7 +9,7 @@ expression: ui.text()
  Nightly e2e  shop/billing-api  main                                   ✗ failed
  6 Checks
 
-▌✗ Nightly e2e   failed   6h
+▌✗ Nightly e2e   failed   by schedule   6h
    ✗ checkout flow   8m 40s
 
      Probably why checkout flow failed   checkout.spec.ts:88

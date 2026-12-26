@@ -67,6 +67,10 @@ pub struct Work {
     /// How long it has waited for this commit, once per kind of wait.
     pub waited: Vec<Waited>,
     pub counts: Counts,
+    /// A part that tells what is only here could not be read once. This stays, since
+    /// nobody can tell any more what it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_lost: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,12 +200,26 @@ impl Work {
             wait: None,
             waited: Vec::new(),
             counts: Counts::default(),
+            has_lost: false,
         }
+    }
+
+    /// Whether a step has begun for it, or may have. Every step is counted, and counts that
+    /// got lost aren't these either.
+    pub fn has_begun(&self) -> bool {
+        self.counts != Counts::default()
     }
 
     /// The commit that is only here, if there is one.
     pub fn unpushed(&self) -> Option<&Sha> {
         self.head.as_ref().filter(|_| self.head != self.pushed)
+    }
+
+    /// Whether the user is asked about a step that needs a login at GitHub, so that another
+    /// one can help, and whether it is still the question that they saw at `seen`.
+    pub fn may_change_login(&self, seen: Timestamp) -> bool {
+        let asks = self.hold.as_ref().is_some_and(Hold::takes_other_login);
+        asks && self.since == seen
     }
 
     /// Whether it is known which story and which branch it is about.

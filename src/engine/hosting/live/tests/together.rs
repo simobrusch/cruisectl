@@ -1,15 +1,18 @@
 //! Agents beside each other, and beside the end of the engine.
 
+use std::fs;
 use std::time::Duration;
 
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::stage::*;
+use crate::ai::tests::fake::wait_until;
 use crate::domain::fixtures::key;
-use crate::domain::work::{HandOver, WorkRequest};
+use crate::domain::work::WorkRequest;
 use crate::domain::{AgentAnswer, How, JiraAccount, SessionState};
 use crate::engine::hosting::folders::Look;
+use crate::family::fake::{Started, process};
 use crate::protocol::ActionOutcome;
 use crate::store::{Program, SavedSession};
 
@@ -67,13 +70,7 @@ async fn an_agent_that_works_by_itself_keeps_its_branch() {
     let mut stage = Stage::new().await;
     stage.run().await;
     let seen = stage.seen().await;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
+    let hand_over = stage.handing_over(&seen.branch);
     let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
 
@@ -81,6 +78,63 @@ async fn an_agent_that_works_by_itself_keeps_its_branch() {
 
     assert!(is_busy(&answer), "{answer:?}");
     assert_eq!(stage.fake.did(), [""; 0]);
+    stage.stop().await;
+}
+
+/// Both would change the same files.
+#[tokio::test]
+async fn nobody_works_by_itself_on_the_branch_of_an_agent_in_a_terminal() {
+    let mut stage = Stage::new().await;
+    stage.run().await;
+    let branch = stage.seen().await.branch;
+    stage.fake.now().is_slow = true;
+    let id = stage.start().await;
+    let is_refused = |outcome: ActionOutcome| matches!(outcome, ActionOutcome::Failed(why) if why.starts_with(BUSY));
+    assert!(is_refused(stage.hand_over(&branch).await));
+
+    // Its work is still being put away.
+    stage.engine.terminals().stop(id).expect("runs");
+    stage
+        .until_session(id, |session| session.state.is_over())
+        .await;
+    assert!(is_refused(stage.hand_over(&branch).await));
+    assert_eq!(stage.snapshot().works, Some(Vec::new()));
+
+    stage.fake.now().is_slow = false;
+    stage.fake.go_on.notify_one();
+    stage.until_put_away(id).await;
+    let mut outcome = stage.hand_over(&branch).await;
+    while is_refused(outcome.clone()) {
+        outcome = stage.hand_over(&branch).await;
+    }
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+    stage.stop().await;
+}
+
+/// The title of the story has changed since, and the usual name of its branch with it.
+#[tokio::test]
+async fn by_itself_an_agent_goes_on_on_the_branch_of_the_last_one() {
+    let mut stage = Stage::new().await;
+    stage.run().await;
+    let usual = stage.seen().await.branch;
+    let id = stage.start().await;
+    stage.engine.terminals().stop(id).expect("runs");
+    stage.until_put_away(id).await;
+    stage.fake.now().before = Ok(Some("feat/older-title".into()));
+
+    assert_eq!(stage.seen().await.branch, "feat/older-title");
+    let outcome = stage.hand_over(&usual).await;
+    let why = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s \
+               to see it again.";
+    assert_eq!(outcome, ActionOutcome::Failed(why.into()));
+    let mut outcome = stage.hand_over("feat/older-title").await;
+    while matches!(&outcome, ActionOutcome::Failed(why) if why.starts_with(BUSY)) {
+        outcome = stage.hand_over("feat/older-title").await;
+    }
+
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
+    let works = stage.snapshot().works.clone().expect("works");
+    assert_eq!(works[0].branch, "feat/older-title");
     stage.stop().await;
 }
 
@@ -101,7 +155,149 @@ async fn the_engine_ends_only_after_the_work_is_put_away() {
     assert_eq!(stage.fake.did().last(), Some(&"leave".into()));
 }
 
+/// Ignores the end of its terminal, and says its number.
+const STAYS: &str = "trap '' HUP; echo $$ >ids.new; mv ids.new ids; while :; do sleep 0.1; done";
+
+/// It may still run then, and could get a new login after its last one was put away.
+#[tokio::test]
+async fn an_agent_that_never_told_its_end_is_put_away_by_the_next_engine() {
+    // In which order the runtime ends its tasks depends on their numbers modulo 4.
+    for shift in 0..4 {
+        let mut stage = Stage::new().await;
+        stage.fake.now().script = STAYS.into();
+        let hold = stage.engine.terminals().hold_searches();
+        for _ in 0..shift {
+            tokio::spawn(async {}).await.expect("should run");
+        }
+        let id = stage.start().await;
+        let agent = stage.program().await;
+        let before = stage.fake.did();
+        let release = hold();
+
+        let ending = stage.engine.end_sessions(Duration::from_millis(400));
+        tokio::join!(ending, stage.engine.close_works());
+
+        assert_eq!(
+            stage.fake.did(),
+            before,
+            "with the tasks shifted by {shift}"
+        );
+        drop(release);
+        stage.engine.give_up_running();
+        stage.engine.saved().await;
+        wait_until(|| agent.is_gone()).await;
+        stage.fake.now().before = Ok(Some("feat/PAY-155".into()));
+        stage.next_engine().await;
+        stage.run().await;
+        stage.until_put_away(id).await;
+        let took_over = format!("take over {REPO} feat/PAY-155");
+        assert_eq!(stage.fake.did().last(), Some(&took_over));
+    }
+}
+
+#[tokio::test]
+async fn an_agent_has_only_ended_if_it_was_told() {
+    let stage = Stage::new().await;
+    let engine = &stage.engine;
+    let agent = || {
+        let program = Program::Agent {
+            agent: "claude".into(),
+            story: key(STORY),
+            repo: REPO.into(),
+        };
+        stage.saved(program, SessionState::Working)
+    };
+    let (ended, lost) = (agent(), agent());
+    let ids = [ended.id, lost.id];
+    let told = engine.pretend(ended);
+    told.send_modify(|told| told.state = SessionState::Finished);
+    assert!(engine.until_ended(ids[0]).await);
+    let is_over = |x: &crate::domain::Session| x.state.is_over();
+    stage.until_session(ids[0], is_over).await;
+    assert!(engine.until_ended(ids[0]).await, "asked later");
+
+    drop(engine.pretend(lost));
+    {
+        let mut waiting = std::pin::pin!(engine.until_ended(ids[1]));
+        let is_early = timeout(Duration::from_millis(100), &mut waiting).await;
+        assert!(is_early.is_err(), "nobody knows that yet");
+        engine.end_sessions(Duration::from_secs(1)).await;
+        assert!(!waiting.await);
+    }
+    assert!(!engine.until_ended(ids[1]).await, "asked later");
+    // The end can also have been told just before. By chance, one could go well.
+    for _ in 0..10 {
+        let ended = agent();
+        let id = ended.id;
+        let told = engine.pretend(ended);
+        told.send_modify(|told| told.state = SessionState::Finished);
+        assert!(engine.until_ended(id).await, "told in time");
+    }
+}
+
+/// The same for one that is only just starting. Nobody knows of it yet.
+#[tokio::test]
+async fn an_agent_that_starts_while_the_engine_ends_is_left_to_the_next_engine() {
+    let stage = Stage::new().await;
+    stage.fake.now().script = STAYS.into();
+    let seen = stage.seen().await;
+    let terminals = stage.engine.terminals();
+    let hold = terminals.hold_searches();
+    let starts = hold();
+    let ending = async {
+        wait_until(|| terminals.is_starting()).await;
+        // The program starts, but the thread hears of it only once the engine ends.
+        let (goes_on, waits) = std::sync::mpsc::channel();
+        terminals.block(waits).await;
+        drop(starts);
+        let _agent = stage.program().await;
+        let _ends = hold();
+        terminals.sessions().is_closed = true;
+        drop(goes_on);
+        stage.engine.end_sessions(Duration::from_millis(400)).await;
+    };
+
+    let (answer, ()) = tokio::join!(stage.begin_with(seen), ending);
+
+    let AgentAnswer::Failed(why) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(why.starts_with("The engine is stopping"), "{why}");
+    let did = stage.fake.did();
+    assert!(!did.contains(&"login back".into()), "{did:?}");
+}
+
+/// The user waits for the end of the engine, for example to start a new version.
+#[tokio::test]
+async fn the_works_do_not_wait_for_a_thread_that_hangs() {
+    let stage = Stage::new().await;
+    stage.fake.now().script = STAYS.into();
+    stage.start().await;
+    let _agent = stage.program().await;
+    let before = stage.fake.did();
+    let (release, hangs) = std::sync::mpsc::channel();
+    stage.engine.terminals().block(hangs).await;
+
+    let mut ending = std::pin::pin!(stage.engine.end_sessions(Duration::from_millis(400)));
+    tokio::select! {
+        biased;
+        () = stage.engine.close_works() => {}
+        () = &mut ending => panic!("they waited"),
+    }
+
+    assert_eq!(stage.fake.did(), before);
+    drop(release);
+    ending.await;
+}
+
 impl Stage {
+    /// The program of its agent, once it runs `STAYS`.
+    async fn program(&self) -> Started {
+        let ids = self.fake.folder.join("ids");
+        wait_until(|| ids.exists()).await;
+        Started(vec![process(&fs::read_to_string(ids).expect("a number"))])
+    }
+
     /// An engine that was killed while these agents ran, the oldest first.
     async fn lost(&mut self, stories: &[(&str, SessionState)]) -> Vec<Uuid> {
         let save = |(story, state): &(&str, SessionState)| {
@@ -169,13 +365,7 @@ async fn what_an_agent_left_is_not_touched_beside_another_work() {
     let mut stage = Stage::new().await;
     stage.run().await;
     let branch = stage.seen().await.branch;
-    let hand_over = HandOver {
-        story: key(STORY),
-        account: stage.account(),
-        me: Some("github-alex".into()),
-        repo: REPO.into(),
-        agent: None,
-    };
+    let hand_over = stage.handing_over(&branch);
     let outcome = stage.engine.work(WorkRequest::Start(hand_over)).await;
     assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
     stage.fake.now().before = Ok(Some(branch));

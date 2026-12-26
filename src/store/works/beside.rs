@@ -18,7 +18,8 @@ impl Lost {
         let logins = (self.logins > 0).then(|| {
             format!(
                 "Could not read for which GitHub login {} may act. Nothing is sent to GitHub \
-                 there any more, so finish by hand, or drop and start again.",
+                 there until you go on as the login that you have now. A work asks you for that \
+                 when it needs it.",
                 works(self.logins)
             )
         });
@@ -66,6 +67,7 @@ impl Beside {
             account: reader.part("account"),
             agent: reader.part("agent"),
             me,
+            earlier: reader.part("earlier"),
             prices: reader.part("prices"),
             sent: reader.part("sent"),
             last_run: reader.part("last_run"),

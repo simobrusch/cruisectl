@@ -2,7 +2,7 @@
 
 use super::{account, at, key, pr_id, sha};
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, StoryKey};
+use crate::domain::{Gap, RemarkId, Reviewer, StoryKey};
 use uuid::Uuid;
 
 /// Fails to compile when a variant is added. Then add it to [`work_requests`].
@@ -13,9 +13,12 @@ const _: fn(WorkRequest, UserWish) = |request, wish| {
     match wish {
         UserWish::Pause
         | UserWish::Go
+        | UserWish::GoAs(_)
+        | UserWish::Forget { .. }
         | UserWish::TakeOver
         | UserWish::HandBack
         | UserWish::Accept { .. }
+        | UserWish::Decide { .. }
         | UserWish::Undo
         | UserWish::SendBack(_)
         | UserWish::Drop => {}
@@ -69,13 +72,18 @@ pub fn spent() -> Spent {
     }
 }
 
-pub fn holds() -> Vec<Hold> {
-    let left = LeftOver {
+fn left_over() -> LeftOver {
+    LeftOver {
         orders: points(),
         done: vec![wish()],
         commit: Some(sha()),
         change: Change::Yes,
-    };
+        is_incomplete: false,
+    }
+}
+
+pub fn holds() -> Vec<Hold> {
+    let left = left_over();
     let needs = [
         Need::StepFailed {
             step: Step::Push,
@@ -101,6 +109,7 @@ pub fn holds() -> Vec<Hold> {
         Need::RerunsUsed { run: 5 },
         Need::MergesUsed,
         Need::ReviewsUsed,
+        Need::Disputed(points()),
         Need::NotFinished {
             left,
             points: points(),
@@ -113,6 +122,7 @@ pub fn holds() -> Vec<Hold> {
         Need::NotCleanWithTeam(points()),
         Need::WaitedTooLong(Why::AiReview),
         Need::NotReadable(vec!["phase".into()]),
+        Need::ReviewerLogin("opencode auth login".into()),
     ];
     let others = [
         Hold::Paused,
@@ -141,6 +151,7 @@ pub fn work_views() -> Vec<WorkView> {
     let first = WorkView {
         id: WorkId(Uuid::from_u128(1)),
         account: Some(account()),
+        me: Some("a1".into()),
         story: key(),
         repo: "shop/pay".into(),
         branch: "feat/pay-1".into(),
@@ -160,6 +171,8 @@ pub fn work_views() -> Vec<WorkView> {
         place: Some(0),
         trouble: Some("The disk is full.".into()),
         last_run: Some(run_notes()),
+        has_begun: true,
+        left: Some(left_over()),
     };
     let phases = [
         Phase::Queued,
@@ -177,6 +190,7 @@ pub fn work_views() -> Vec<WorkView> {
     let rest = rest.map(|((phase, hold), number)| WorkView {
         id: WorkId(Uuid::from_u128(number)),
         account: None,
+        me: None,
         agent: None,
         phase,
         step: None,
@@ -187,6 +201,7 @@ pub fn work_views() -> Vec<WorkView> {
         place: None,
         trouble: None,
         last_run: None,
+        left: None,
         ..first.clone()
     });
     let rest: Vec<_> = rest.collect();
@@ -202,22 +217,45 @@ pub fn work_requests() -> Vec<WorkRequest> {
             me: is_known.then(|| "a1".into()),
             repo: "shop/pay".into(),
             agent: is_known.then(|| "claude".into()),
+            model: is_known.then(|| "opus".into()),
+            branch: "feat/PAY-2".into(),
+            reviewer: Reviewer {
+                id: "opencode".into(),
+                name: "OpenCode".into(),
+                model: is_known.then(|| "openai/gpt-5".into()),
+            },
         })
     };
     let wishes = [
         UserWish::Pause,
         UserWish::Go,
+        UserWish::GoAs("U_lena".into()),
+        UserWish::Forget {
+            left: Some(left_over()),
+        },
         UserWish::TakeOver,
         UserWish::HandBack,
         UserWish::Accept {
             checks: vec![WeakId("w1".into())],
             reason: "It was a bad test".into(),
         },
+        UserWish::Decide {
+            point: Open::Finding(FindingId("f1".into())),
+            leave: Some("Nobody pays in yen".into()),
+        },
+        UserWish::Decide {
+            point: Open::Remark(RemarkId("r1".into())),
+            leave: None,
+        },
         UserWish::Undo,
         UserWish::SendBack("Also for Visa".into()),
         UserWish::Drop,
     ];
-    let wishes = wishes.map(|what| WorkRequest::Tell { work, what });
+    let wishes = wishes.map(|what| WorkRequest::Tell {
+        work,
+        seen: at(1),
+        what,
+    });
     let first = [
         start(true),
         start(false),

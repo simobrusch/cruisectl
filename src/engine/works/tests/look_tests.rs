@@ -138,7 +138,9 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
         number: 9,
     };
     stage.world.truth().prs.push(FakePr {
+        body: String::new(),
         id: id.clone(),
+        by: ME.into(),
         branch: "feat/pay-1".into(),
         title: "An earlier try".into(),
         state: State::Closed(fixtures::at(1)),
@@ -289,6 +291,24 @@ async fn a_pr_that_nobody_can_read_is_not_taken_for_open() {
     let expected = Need::WaitedTooLong(Why::StepUnclear);
     assert_eq!(hold, Hold::Needs(expected));
     assert_eq!(stage.work(ids[0]).phase, Phase::Doing(Step::Open));
+}
+
+/// It was opened, and only what became of it couldn't be read.
+#[tokio::test(start_paused = true)]
+async fn one_failed_look_at_the_pr_needs_nobody() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Open).await;
+    {
+        let mut truth = stage.world.truth();
+        truth.plan.loses_answer = true;
+        truth.plan.bad_read = Some(PortError::Refused("Try again later.".into()));
+    }
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    let truth = stage.world.truth();
+    assert_eq!(truth.plan.bad_read, None, "nobody looked");
+    assert_eq!(truth.prs.len(), 1);
 }
 
 /// The engine is killed during this step, and then this commit is the newest.

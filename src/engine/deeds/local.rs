@@ -103,7 +103,9 @@ impl Engine {
                 state.store.clone()
             }
             Deed::ForgetAnswer { pr, remark } => {
-                state.keep_answer(pr, remark, None);
+                for same in state.github.same_as(&pr, &remark) {
+                    state.keep_answer(pr.clone(), same, None);
+                }
                 state.store.clone()
             }
             deed => keep_link(&mut state, &deed)?,

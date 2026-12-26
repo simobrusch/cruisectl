@@ -50,6 +50,7 @@ fn pr(number: u32, story: u32, title: &str, branch: &str, updated: Timestamp) ->
         remarks: None,
         open_threads: None,
         resolved: Vec::new(),
+        repeats: Vec::new(),
         updated,
     }
 }

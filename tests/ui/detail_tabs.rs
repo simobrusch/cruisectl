@@ -228,7 +228,7 @@ fn earlier_sessions_come_before_the_newest() {
 #[test]
 fn empty_tabs_say_what_is_missing() {
     for (number, text) in [
-        ("3", "No agent has worked on this story yet."),
+        ("3", "No agent works on this story."),
         ("4", "No pull request yet."),
         ("5", "No pull request yet."),
         ("6", "No pull request yet."),

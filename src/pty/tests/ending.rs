@@ -122,6 +122,30 @@ async fn an_agent_can_not_detach_anything() {
     }
 }
 
+/// They do it when they hear of the end, so the last search still knows them as
+/// programs of the shell.
+#[tokio::test]
+async fn what_detaches_itself_at_the_end_stays() {
+    let shell = Shell::new();
+    let job = "trap \"exec $1 $2 </dev/null >/dev/null 2>&1\" HUP; echo >ready-$1; \
+               while :; do sleep 0.05; done";
+    fs::write(shell.path("job"), job).expect("should write");
+    // With a group of their own, they only hear of the end from us. They may not lead
+    // it, or else `setsid` would go on as another process.
+    let mut launch = shell.launch(
+        "set -m; (sh ./job setsid 'sleep 1002' & wait) & (sh ./job nohup 'sleep 1003' & wait) & \
+         trap '' HUP; while :; do sleep 0.05; done",
+    );
+    launch.program = "/bin/bash".into();
+    let running = start(launch).expect("should start");
+    let is_ready = |job| shell.path(job).exists();
+    wait_until(|| ["ready-setsid", "ready-nohup"].into_iter().all(is_ready)).await;
+
+    assert_eq!(running.stop().await, Stopped::Gone);
+
+    assert_eq!(left(&shell), ["sleep 1002", "sleep 1003"]);
+}
+
 /// The rule for `nohup` is not meant for the program that the user closes.
 #[tokio::test]
 async fn the_program_itself_always_ends() {

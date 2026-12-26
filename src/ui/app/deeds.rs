@@ -7,7 +7,7 @@ mod offers;
 mod questions;
 mod texts;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ use crate::domain::{Consent, Content, Deed, Doubt, Errand, ItemRef, MadeItem, Pr
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::editor::Edited;
-use crate::ui::forms::{self, Form, FormStep, Opened, Place, Wanted, text};
+use crate::ui::forms::{self, Form, FormStep, Opened, Place, SEND, Wanted, text};
 use crate::ui::hits::Target;
 
 const ASIDE: &str = "This goes on. If it doesn't work, your text comes back.";
@@ -116,6 +116,9 @@ impl App {
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.shows_no_item()) else {
             return false;
         };
+        if self.is_for_work(cmd) {
+            return false;
+        }
         let place = self.form_place();
         let is_there = place.run.is_some() || place.pr.is_some();
         let wanted = forms::wanted(cmd, &place, snapshot).filter(|_| is_there);
@@ -133,6 +136,9 @@ impl App {
 
     /// What the command opens for a pull request here, if it opens anything.
     pub(super) fn wants_on_pr(&self, cmd: Cmd) -> Option<forms::Wanted> {
+        if self.is_for_work(cmd) {
+            return None;
+        }
         let snapshot = self.snapshot.as_ref().filter(|_| !self.shows_no_item())?;
         let wanted = forms::wanted(cmd, &self.form_place(), snapshot)?;
         forms::open(&wanted, snapshot).is_ok().then_some(wanted)
@@ -167,14 +173,26 @@ impl App {
         self.dialogs.iter().any(is_form)
     }
 
-    fn form(&mut self) -> Option<&mut OpenForm> {
+    pub(super) fn form(&mut self) -> Option<&mut OpenForm> {
         self.dialogs.iter_mut().find_map(|dialog| match dialog {
             Dialog::Form(form) => Some(&mut **form),
             _ => None,
         })
     }
 
-    pub(super) fn on_form_key(&mut self, event: KeyEvent) -> Vec<Effect> {
+    /// Also those that wait aside.
+    pub(super) fn all_forms(&mut self) -> impl Iterator<Item = &mut OpenForm> {
+        let open = self.dialogs.iter_mut().filter_map(|dialog| match dialog {
+            Dialog::Form(form) => Some(&mut **form),
+            _ => None,
+        });
+        open.chain(&mut self.aside)
+    }
+
+    pub(super) fn on_form_key(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
+        let is_held = event.kind == KeyEventKind::Repeat;
+        // Some terminals also tell this, or that Num Lock is on. For a form, it is the same key.
+        let event = KeyEvent::new(event.code, event.modifiers);
         let Some(form) = self.form().filter(|form| form.shown.was_drawn()) else {
             return Vec::new();
         };
@@ -187,6 +205,10 @@ impl App {
         if event == TRY_AGAIN && form.has_failed() {
             form.looks.retry();
             return self.sync();
+        }
+        // What it asks can have changed right before, so the key was meant for something else.
+        if event == SEND && (is_held || !form.takes_answers(now)) {
+            return Vec::new();
         }
         let step = form.step(|form| form.on_key(event));
         self.on_form_step(step)
@@ -217,6 +239,7 @@ impl App {
                 }
                 return self.drop_text();
             }
+            FormStep::Tell(request) => return self.tell_from_form(*request),
             FormStep::Send(errand) => return self.send_from_form(*errand),
         }
         Vec::new()
@@ -436,7 +459,7 @@ impl App {
         self.dialogs.push_back(Dialog::Form(Box::new(form)));
     }
 
-    fn drop_form(&mut self, id: u64) {
+    pub(super) fn drop_form(&mut self, id: u64) {
         let is_its = |form: &OpenForm| form.waits_for == Some(id);
         self.aside.retain(|form| !is_its(form));
         self.dialogs

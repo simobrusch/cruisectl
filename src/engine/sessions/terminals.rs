@@ -7,9 +7,10 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::begin::{CRASHED, Place, Start, begin};
+use super::begin::{CRASHED, ENDING, Place, Start, begin};
 use super::pace::Busy;
 use super::status::Patience;
 use super::viewers::{Client, Viewers};
@@ -49,6 +50,7 @@ pub struct Shared {
     /// How many sessions are starting right now or running.
     pub count: watch::Sender<Count>,
     pub busy: Busy,
+    given_up: CancellationToken,
     #[cfg(test)]
     pub steps: Steps,
 }
@@ -86,6 +88,7 @@ impl Default for Shared {
             budget: watch::Sender::new(HISTORY),
             count: watch::Sender::new(Count::default()),
             busy: Busy::default(),
+            given_up: CancellationToken::new(),
             #[cfg(test)]
             steps: Steps::default(),
         }
@@ -127,7 +130,11 @@ impl Terminals {
         let place = Place::take(&self.0)?;
         let handle = self.handle()?;
         let starting = handle.spawn(begin(place, start));
-        starting.await.unwrap_or_else(|_| Err(CRASHED.into()))
+        // The end of the engine also cuts it off.
+        starting.await.unwrap_or_else(|_| {
+            let is_ending = self.sessions().is_closed;
+            Err(if is_ending { ENDING } else { CRASHED }.into())
+        })
     }
 
     pub fn sessions(&self) -> MutexGuard<'_, Sessions> {
@@ -302,6 +309,25 @@ impl Terminals {
         begun.await.expect("should begin");
     }
 
+    /// Does one search after the other, and those from now on only after the sender
+    /// is gone. For this, no session may have started yet.
+    #[cfg(test)]
+    pub fn hold_searches(&self) -> impl Fn() -> std::sync::mpsc::Sender<()> + use<> {
+        use crate::family::fake::{hold_searches, slow_runtime};
+        let thread = OwnThread::with("terminals", slow_runtime()).expect("a thread");
+        let handle = thread.handle().clone();
+        assert!(lock(&self.0.thread).replace(thread).is_none());
+        move || {
+            let _runtime = handle.enter();
+            hold_searches()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_starting(&self) -> bool {
+        self.0.count.borrow().starting > 0
+    }
+
     #[cfg(test)]
     pub fn steps(&self) -> &Steps {
         &self.0.steps
@@ -352,6 +378,26 @@ impl Terminals {
         let ending = count.wait_for(|count| count.running <= most);
         let _ = timeout(Duration::from_millis(500), ending).await;
         left
+    }
+
+    /// Nobody waits any more for the end of what `end_all` has left.
+    pub fn give_up(&self) {
+        self.0.given_up.cancel();
+    }
+
+    pub fn given_up(&self) -> &CancellationToken {
+        &self.0.given_up
+    }
+
+    /// Ends the thread of all sessions, which kills what `end_all` has left. Without this
+    /// the process could end first, and nobody would do it any more.
+    pub async fn end_thread(&self, limit: Duration) {
+        let thread = lock(&self.0.thread).take();
+        if let Some(thread) = thread
+            && !thread.end(limit).await
+        {
+            tracing::warn!("the programs in terminals may not have ended");
+        }
     }
 }
 

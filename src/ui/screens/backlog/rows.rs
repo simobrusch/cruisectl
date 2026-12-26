@@ -2,12 +2,12 @@
 
 use ratatui::text::Span;
 
+use crate::domain::sprint_name::{BACKLOG, id_if_needed, short};
 use crate::domain::{
     BoardKind, ItemRef, Readiness, Snapshot, Sprint, Story, StoryKey, is_unstarted,
 };
 use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
-use crate::ui::screens::sprint_name::{BACKLOG, id_if_needed, short};
 use crate::ui::screens::table::Group;
 use crate::ui::screens::words::{count, marked_title, story_key};
 use crate::ui::text::clean;

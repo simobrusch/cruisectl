@@ -31,7 +31,7 @@ const PAUSE: Duration = Duration::from_secs(1);
 const MOST_BLOCKED: usize = 3;
 
 const TOO_MANY: &str = "32 sessions are running already. End one of them first.";
-const ENDING: &str = "The engine is stopping, so no session starts any more.";
+pub const ENDING: &str = "The engine is stopping, so no session starts any more.";
 pub const CRASHED: &str =
     "Something went wrong with it in cruisectl, so it was stopped. Please report this.";
 

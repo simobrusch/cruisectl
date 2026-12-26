@@ -112,6 +112,7 @@ pub fn showing_works(snapshot: Snapshot, works: &[(&str, Phase, Option<Hold>)]) 
     let work = |(number, (story, phase, hold)): (u128, &(&str, Phase, Option<Hold>))| WorkView {
         id: WorkId(uuid::Uuid::from_u128(number)),
         account: None,
+        me: Some("U_alex".into()),
         story: StoryKey((*story).into()),
         repo: "shop/billing-api".into(),
         branch: format!("feat/{story}"),
@@ -127,6 +128,8 @@ pub fn showing_works(snapshot: Snapshot, works: &[(&str, Phase, Option<Hold>)]) 
         place: None,
         trouble: None,
         last_run: None,
+        has_begun: *phase != Phase::Queued,
+        left: None,
     };
     Snapshot {
         works: Some((1..).zip(works).map(work).collect()),

@@ -14,14 +14,14 @@ use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
     Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
-    OpenStory, PostKind, SavedChange, Session, SprintContents, SprintFacts, SprintItem, Status,
-    StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
+    OpenStory, PostKind, Pr, PrId, SavedChange, Session, SprintContents, SprintFacts, SprintItem,
+    Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
-    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove,
-    Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
+    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, PrTexts,
+    RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -982,10 +982,18 @@ impl GitHub for Fake {
         answer(&self.github, fetched).await
     }
 
+    async fn pr(&self, id: &PrId) -> Result<Option<Pr>, PortError> {
+        self.world.github.pr(id).await
+    }
+
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
         let takes = *self.look.lock().expect("lock");
         sleep(takes).await;
         self.world.github.look(at).await
+    }
+
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
+        self.world.github.pr_texts(pr).await
     }
 
     fn quick_environments(&self, _: &str) -> Vec<String> {

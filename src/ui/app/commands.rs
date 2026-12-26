@@ -153,6 +153,9 @@ impl App {
         if let Some(effects) = self.run_on_session(cmd) {
             return effects;
         }
+        if let Some(effects) = self.run_on_works(cmd) {
+            return effects;
+        }
         // Below what was said about a pull request, a comment is for that one, and on its
         // lines for those.
         let is_for_pr = cmd == Cmd::Comment && (self.is_in_talk() || self.is_in_code());

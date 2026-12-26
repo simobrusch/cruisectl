@@ -12,9 +12,13 @@ mod commit;
 mod deeds;
 mod drive;
 mod entries;
+mod findings;
 mod look_up;
+mod old;
 mod outside;
+mod page;
 mod plan;
+mod review;
 mod shelf;
 mod test_run;
 #[cfg(test)]
@@ -25,27 +29,39 @@ mod words;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
 pub use self::book::StoreBook;
-use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
+use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, Said, trouble};
+use self::findings::{Findings, decision_note};
 pub use self::outside::{
-    Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
-    RealClock, Script, Settings, Start, TestRun, Tested,
+    Assignment, Book, Changed, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
+    RealClock, Reviewer, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
 pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
-use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
+use crate::domain::review::Decision;
+use crate::domain::work::{Event, Hold, LeftOver, Open, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};
-use crate::store::{Beside, Loaded, SavedWork, StoreError};
+use crate::store::{Beside, Loaded, NoteKind, SavedWork, StoreError};
 
 const LOADING: &str = "cruisectl is still loading. Try again in a moment.";
 const GONE: &str = "This work isn't there any more.";
 const ENDING: &str = "cruisectl is ending, so nothing was changed. Try again after the next start.";
+const NOT_OVER: &str = "This work isn't over. Drop it first.";
+/// For an answer to what the user saw, if it is something else by now.
+pub const MOVED_ON: &str =
+    "This work has moved on since you looked, so nothing was changed. Look at it again.";
+const STILL_ENDS: &str =
+    "Its last step is still ending, so nothing was changed. Try again in a moment.";
+/// Once a work is over, only a start of the engine looks for the end of its step.
+const NO_END: &str = "Nobody can tell whether its last step has ended, so nothing was changed. The \
+    next start of the engine looks again: close cruisectl, run cruisectl stop, and open it.";
 const HAS_BEGUN: &str =
     "This work doesn't wait to begin any more, so it has no place in the queue.";
 const NO_REASON: &str = "Write why this is fine. Nothing was changed.";
@@ -99,6 +115,7 @@ impl Works {
             self.drive(saved, Driver::after_restart);
         }
         self.spawn(wake::wake(self.hub.clone()));
+        self.spawn(old::forget_old(self.hub.clone()));
         self.hub.is_loaded.store(true, Ordering::Release);
         Ok([works.problems, queue.problems].concat())
     }
@@ -214,7 +231,7 @@ impl Works {
     /// Tells a work what the user wants. It counts once this returns without an
     /// error, which is for the user.
     pub async fn wish(&self, id: WorkId, wish: Wish) -> Result<(), String> {
-        self.send(id, wish, None).await
+        self.send(id, wish, Said::Nothing).await
     }
 
     /// Lets these weakened checks pass. The reason is saved with them, and others read it
@@ -228,8 +245,27 @@ impl Works {
         if clean(reason).trim().is_empty() {
             return Err(NO_REASON.into());
         }
-        let reason = Some(reason.to_string());
-        self.send(id, Wish::Accept(checks), reason).await
+        let said = Said::Reason(reason.to_string());
+        self.send(id, Wish::Accept(checks), said).await
+    }
+
+    /// Has a finding fixed that the agent has rejected or was never asked to fix, or leaves
+    /// it for a reason. That counts more than what any agent says about it.
+    pub async fn decide(&self, id: WorkId, point: Open, decision: Decision) -> Result<(), String> {
+        self.check_loaded()?;
+        let states = self.states();
+        let state = states.iter().find(|state| state.saved.work.id == id);
+        let work = &state.ok_or(GONE)?.saved.work;
+        if work.phase.is_over() {
+            return Err(NOTHING_CHANGED.into());
+        }
+        let notes = self.hub.outside.book.notes(NoteKind::Finding, id).await;
+        let notes = notes.map_err(|error| trouble(&error))?;
+        let finding = Findings::of(&notes, work).decided(work, &point, &decision)?;
+        let is_wanted = decision == Decision::Wants;
+        let note = decision_note(&finding, &decision);
+        let wish = Wish::Decide { point, is_wanted };
+        self.send(id, wish, Said::Decision(note)).await
     }
 
     /// Gives a work back that the user had taken over, with the files that are in its
@@ -253,7 +289,46 @@ impl Works {
         self.wish(id, Wish::HandBack(tree)).await
     }
 
-    async fn send(&self, id: WorkId, wish: Wish, reason: Option<String>) -> Result<(), String> {
+    /// Takes a work that is over off the lists, if the user saw all that it leaves behind:
+    /// it still is as it was at `seen`, with this `left`. Its steps stay in the database. It
+    /// touches no folder, no branch and no pull request.
+    pub async fn forget(
+        &self,
+        id: WorkId,
+        seen: Timestamp,
+        left: Option<&LeftOver>,
+    ) -> Result<(), String> {
+        // Whoever closes the works waits until this is done.
+        let _alone = self.hub.entrance.lock().await;
+        self.check_loaded()?;
+        if self.hub.closing.is_cancelled() {
+            return Err(ENDING.into());
+        }
+        let mut states = self.states().into_iter();
+        let state = states.find(|state| state.saved.work.id == id);
+        let state = state.ok_or(GONE)?;
+        let work = &state.saved.work;
+        if !work.phase.is_over() {
+            return Err(NOT_OVER.into());
+        }
+        // Without the work, nobody would know of the program in its folder.
+        if state.is_busy {
+            return Err(STILL_ENDS.into());
+        }
+        if work.step.is_some() {
+            return Err(NO_END.into());
+        }
+        // The last step can end long after the work, which changes only what is left.
+        if work.since != seen || work.left_over().as_ref() != left {
+            return Err(MOVED_ON.into());
+        }
+        let book = &self.hub.outside.book;
+        book.forget(id).await.map_err(|error| trouble(&error))?;
+        self.hub.remove(id);
+        Ok(())
+    }
+
+    async fn send(&self, id: WorkId, wish: Wish, said: Said) -> Result<(), String> {
         self.check_loaded()?;
         let mail = self.hub.mail_of(id).ok_or(GONE)?;
         let (sender, saved) = oneshot::channel();
@@ -264,12 +339,8 @@ impl Works {
             let is_closing = self.hub.closing.is_cancelled();
             if is_closing { ENDING } else { MISTAKE }.to_string()
         };
-        mail.send(Mail {
-            event,
-            done,
-            reason,
-        })
-        .map_err(|_| unheard())?;
+        mail.send(Mail { event, done, said })
+            .map_err(|_| unheard())?;
         saved.await.unwrap_or_else(|_| Err(unheard()))
     }
 

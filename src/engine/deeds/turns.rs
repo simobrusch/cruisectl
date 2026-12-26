@@ -116,7 +116,9 @@ impl State {
         // If it seems to come from later than now, our clock was set back, and nobody
         // knows when it was.
         let since = saved.sent_at..=Timestamp::now();
-        for remark in seen {
+        let github = &self.github;
+        let same = seen.iter().flat_map(|remark| github.same_as(pr, remark));
+        for remark in same.collect::<Vec<_>>() {
             let said_at = self.github.answered_at(pr, &remark);
             if said_at.is_some_and(|at| !since.contains(&at)) {
                 self.keep_answer(pr.clone(), remark, None);

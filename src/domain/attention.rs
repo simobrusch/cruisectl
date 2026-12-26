@@ -11,6 +11,7 @@ pub use sessions::newest_sessions;
 use sessions::{agents_working, stopped_sessions};
 use works::{held_works, item_of_work, open_works, works_under_way, works_waiting};
 
+use super::work::WorkId;
 use super::{MergeState, Pr, PrId, Readiness, Review, Snapshot, Story, StoryKey, Verdict, checks};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -18,6 +19,8 @@ pub enum ItemRef {
     Story(StoryKey),
     Pr(PrId),
     Run(u64),
+    /// What an agent does with a story that the snapshot doesn't have.
+    Work(WorkId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,10 +146,13 @@ pub fn is_mergeable(pr: &Pr) -> bool {
         && !pr.reviewers.iter().any(|r| r.verdict == Verdict::Waiting)
 }
 
-/// Whether somebody approved and nobody has another opinion.
+/// Whether a colleague approved and nobody has another opinion. An AI is no colleague.
 fn is_approved(pr: &Pr) -> bool {
     let has = |verdict| pr.reviewers.iter().any(|r| r.verdict == verdict);
-    has(Verdict::Approved) && !has(Verdict::Waiting) && !has(Verdict::ChangesRequested)
+    let is_by_colleague = |r: &Review| r.verdict == Verdict::Approved && r.ai.is_none();
+    pr.reviewers.iter().any(is_by_colleague)
+        && !has(Verdict::Waiting)
+        && !has(Verdict::ChangesRequested)
 }
 
 /// Mergeable pull requests of items that need me for nothing else.
@@ -318,7 +324,7 @@ fn item_of_pr(s: &Index, pr: &Pr) -> ItemRef {
 fn story_of<'a>(s: &Index<'a>, item: &ItemRef) -> Option<&'a Story> {
     match item {
         ItemRef::Story(key) => s.story(key),
-        ItemRef::Pr(_) | ItemRef::Run(_) => None,
+        ItemRef::Pr(_) | ItemRef::Run(_) | ItemRef::Work(_) => None,
     }
 }
 

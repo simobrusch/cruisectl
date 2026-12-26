@@ -65,6 +65,7 @@ impl Subject {
                 ItemRef::Story(key) => Some(clean(&key.0)),
                 ItemRef::Pr(id) => Some(clean(&id.to_string())),
                 ItemRef::Run(_) => Some("This run".into()),
+                ItemRef::Work(_) => Some("This work".into()),
             },
         }
     }
@@ -98,11 +99,13 @@ impl Subject {
         if matches!(target, Target::Row(..) | Target::Cmd(Cmd::Open)) {
             return self == now;
         }
-        // These are about the remark under the cursor.
-        let is_for_remark = matches!(target, Target::Cmd(Cmd::Approve | Cmd::Stop | Cmd::Comment))
-            && matches!(self.detail, Some((_, Tab::Review, _)));
+        // These are about the remark or the work under the cursor.
+        let is_for_part = matches!(
+            target,
+            Target::Cmd(Cmd::Approve | Cmd::Stop | Cmd::Comment | Cmd::Answer)
+        ) && matches!(self.detail, Some((_, Tab::Review | Tab::Agent, _)));
         let part = |x: &Self| x.row.as_ref().map(|row| row.part.clone());
-        if is_for_remark && part(self) != part(now) {
+        if is_for_part && part(self) != part(now) {
             return false;
         }
         *self

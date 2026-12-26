@@ -69,6 +69,17 @@ impl Book for Fused {
         Ok(())
     }
 
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
+        self.world.point().await;
+        if self.is_slow.load(Ordering::Relaxed) {
+            sleep(SHORT).await;
+        }
+        self.has_space()?;
+        self.book.forget(work).await?;
+        self.world.point().await;
+        Ok(())
+    }
+
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError> {
         self.has_space()?;
         self.book.save_queue(queue).await
@@ -253,6 +264,17 @@ impl Stage {
     pub fn steps(&self, id: WorkId) -> Vec<crate::store::StepLine> {
         let store = self.store.lock().expect("the store");
         store.work_steps(id).expect("load").items
+    }
+
+    /// The words that real works get.
+    pub fn words(&self) -> Words {
+        Words {
+            sources: self.team.clone().expect("a team"),
+            folders: self.world.clone(),
+            book: self.book.clone(),
+            github: self.world.clone(),
+            clock: self.world.clone(),
+        }
     }
 
     /// What is on disk about the work.

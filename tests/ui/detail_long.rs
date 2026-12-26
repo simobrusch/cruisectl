@@ -135,7 +135,7 @@ fn long_names_of_runs_and_agents_keep_their_states() {
     });
     let ui = tab(s.clone(), story(148), "6");
     let run = line(&ui, "✗ Retry");
-    assert!(run.ends_with("…   failed   4m"), "{run}");
+    assert!(run.ends_with("…   failed   pull request   4m"), "{run}");
 
     let ui = tab(s.clone(), story(148), "3");
     let agent = line(&ui, "● working");

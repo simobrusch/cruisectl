@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+use super::judge_tests::until_clean;
 use super::support::*;
+use super::team_tests::ready;
 use crate::domain::work::*;
 
 fn as_json(work: &Work) -> Value {
@@ -141,6 +143,69 @@ fn a_work_that_is_over_asks_nothing_more() {
     assert_eq!((read.phase, read.hold), (Phase::Dropped, None));
 }
 
+/// What can tell that something is only here, or that a program may still make more.
+const TELLS_WHAT_IS_LEFT: [&str; 6] = ["step", "head", "pushed", "open", "carried_out", "files"];
+
+fn may_have_left(work: &Work) -> bool {
+    work.left_over().is_some_and(|left| left.is_incomplete)
+}
+
+/// Also after it was saved again, and the damage with it is gone.
+#[test]
+fn a_work_that_is_over_with_a_lost_part_may_have_left_something() {
+    let over = wish(&checking(queued()), Wish::Drop).work;
+    assert_eq!(over.left_over(), None);
+    for name in TELLS_WHAT_IS_LEFT {
+        let read = with(&over, name, json!([[null]]));
+        assert!(may_have_left(&read), "{name}");
+        let again = Work::read(&read.place(), &as_json(&read).to_string());
+        assert_eq!(again, read, "{name}");
+    }
+    for name in ["head", "open", "carried_out"] {
+        assert!(may_have_left(&without(&over, name)), "{name}");
+    }
+    let unknown = with(&over, "has_lost", json!("FromTheFuture"));
+    assert!(may_have_left(&unknown));
+    for name in ["pr", "round", "spent", "counts"] {
+        let read = with(&over, name, json!([[null]]));
+        assert_eq!(read.left_over(), None, "{name}");
+    }
+}
+
+/// The user only knows that something is lost, and nobody can tell them what.
+#[test]
+fn a_question_about_a_lost_part_is_not_over_with_the_work() {
+    for name in ["head", "open"] {
+        let asks = with(&checking(queued()), name, json!([[null]]));
+        assert_eq!(need(&asks), &Need::NotReadable(vec![name.into()]));
+        assert!(may_have_left(&wish(&asks, Wish::Drop).work), "{name}");
+        let goes_on = wish(&asks, Wish::Go).work;
+        assert_eq!(goes_on.hold, None);
+        assert!(may_have_left(&wish(&goes_on, Wish::Drop).work), "{name}");
+    }
+}
+
+/// Whoever went on after the question knows of it, so it is no reason to ask again.
+#[test]
+fn a_lost_part_does_not_hold_up_a_work_that_goes_on() {
+    let clean = until_clean(&checking(queued()));
+    let work = with(&clean, "has_lost", json!(true));
+    let sent = told(&work, ready(facts(&work))).work;
+    assert_eq!((sent.phase, &sent.hold), (Phase::WithTeam, &None));
+    assert!(may_have_left(&wish(&sent, Wish::Drop).work));
+}
+
+/// The step that ends last can't tell what the lost part was.
+#[test]
+fn a_push_that_ends_after_the_work_does_not_make_up_for_a_lost_part() {
+    let push = until(queued(), Step::Push);
+    let over = wish(&push, Wish::Drop).work;
+    let read = with(&over, "open", json!([{"FromTheFuture": 1}]));
+    let end = send(&read, &finds(&read, Found::Done(good(&read)))).work;
+    assert_eq!((end.step.as_ref(), end.unpushed()), (None, None));
+    assert!(may_have_left(&end));
+}
+
 #[test]
 fn unreadable_rounds_give_no_new_ones() {
     let work = checking(queued());
@@ -189,4 +254,15 @@ fn a_work_without_a_place_keeps_asking() {
         assert_eq!(super::support::wish(&work, wish), Next::rest(work.clone()));
     }
     assert_eq!(wish(&work, Wish::Drop).work.phase, Phase::Dropped);
+}
+
+/// Whoever drops one that hasn't begun has no branch and no folder of it.
+#[test]
+fn a_work_has_begun_with_its_first_step() {
+    assert!(!queued().has_begun());
+    let first = until(queued(), Step::Folder);
+    assert!(first.has_begun());
+    assert!(checking(queued()).has_begun());
+    // Nobody knows any more how far it was.
+    assert!(with(&queued(), "counts", json!(5)).has_begun());
 }

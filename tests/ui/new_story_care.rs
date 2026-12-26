@@ -124,13 +124,9 @@ fn a_failure_comes_before_the_title() {
         why: why.into(),
     };
     answer(&mut ui, ask, answered);
-    assert!(
-        ui.bottom()
-            .trim_start()
-            .starts_with("Nothing was sent, because Jira couldn't be searched"),
-        "{}",
-        ui.bottom()
-    );
+    // It takes two rows.
+    let rows = [22, 23].map(|row| ui.lines()[row].trim().to_string());
+    assert_eq!(rows.join(" "), why);
 }
 
 #[test]

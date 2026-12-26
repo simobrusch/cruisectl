@@ -17,7 +17,7 @@ use crate::ui::pane::Pane;
 use crate::ui::screens::detail::Tab;
 use crate::ui::screens::{AGENTS, GITHUB, is_about_connection, misses};
 use crate::ui::screens::{Page, View};
-use crate::ui::text::{clean, fit, width};
+use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::{Cmd, ScreenId};
 
 const MIN_WIDTH: u16 = 80;
@@ -37,6 +37,23 @@ struct Message {
     /// What a click on it does.
     offer: Option<Target>,
     offers_agent: bool,
+    /// Whether it takes more rows if one is too short for it.
+    may_grow: bool,
+    /// A name in the text that gives way if one row is too short.
+    name: Option<String>,
+}
+
+/// The last rows of the window.
+struct Bottom {
+    /// Always at least one.
+    rows: Vec<String>,
+    style: Style,
+    /// What a click on the text does.
+    offer: Option<Target>,
+    /// Behind the text, each with what a click on it does.
+    offers: Vec<(Vec<Span<'static>>, Option<Target>)>,
+    /// The keys so far, on the right.
+    pending: String,
 }
 
 impl Message {
@@ -47,8 +64,61 @@ impl Message {
             style,
             offer: None,
             offers_agent: false,
+            may_grow: true,
+            name: None,
         }
     }
+}
+
+fn taken(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
+/// Behind something else.
+fn with_gap(spans: &[Span]) -> usize {
+    if spans.is_empty() {
+        0
+    } else {
+        taken(spans) + GAP.len()
+    }
+}
+
+/// These rows with the padding beside them.
+fn across(rows: Rect) -> Rect {
+    rows.outer(Margin::new(1, 0))
+}
+
+/// The text with a shorter `name`, if it doesn't fit otherwise. Whose text it is
+/// matters too, so it keeps two fifths of the room.
+fn with_short_name(text: &str, name: &str, room: usize) -> String {
+    let rest = width(text).saturating_sub(width(name));
+    let limit = room.saturating_sub(rest).max(room * 2 / 5);
+    text.replacen(name, &fit(name, limit), 1)
+}
+
+/// The text in rows of `columns`, with `more` at its end. The last row has only
+/// `room` for it. If it takes more than `most` rows, it is cut, and the last one
+/// stays free if it has too little room to say so.
+fn in_rows(text: &str, more: &str, columns: usize, room: usize, most: usize) -> Vec<String> {
+    let cut = |text: &str, room: usize| fit(text, room.saturating_sub(width(more))) + more;
+    if most <= 1 || width(text) + width(more) <= room {
+        return vec![cut(text, room)];
+    }
+    let mut rows = wrap(&format!("{text}{more}"), columns);
+    if rows.last().is_none_or(|last| width(last) > room) {
+        rows.push(String::new());
+    }
+    if rows.len() > most {
+        let is_free = room < columns / 2;
+        rows.truncate(most - usize::from(is_free));
+        let last = rows.pop().unwrap_or_default();
+        rows.push(cut(
+            &format!("{last} …"),
+            if is_free { columns } else { room },
+        ));
+        rows.extend(is_free.then(String::new));
+    }
+    rows
 }
 
 impl App {
@@ -58,6 +128,7 @@ impl App {
         let window = frame.area();
         let too_small = window.width < MIN_WIDTH || window.height < MIN_HEIGHT;
         self.too_small.set(too_small);
+        self.covered.set(Rect::ZERO);
         self.fell_back.set(self.fell_back.get() && too_small);
         if too_small {
             self.draw_too_small(frame, window);
@@ -89,11 +160,32 @@ impl App {
             hits: &self.hits,
         });
         self.draw_header(frame, top, tabs, view.as_ref());
+        // What a drop would do is only known once the rest is drawn.
+        let is_dragging = self.is_dragging_story() || self.is_dragging();
+        let columns = usize::from(bottom.width);
+        // Asking for it counts as showing it.
+        let is_told = !is_dragging && self.prompt.is_none();
+        let message = is_told.then(|| self.message()).flatten();
+        let words = self.bottom(message, columns, usize::from(window.height / 2));
+        let extra = u16::try_from(words.rows.len() - 1).unwrap_or(0);
+        let bottom = Rect {
+            y: bottom.y - extra,
+            height: bottom.height + extra,
+            ..bottom
+        };
+        if extra > 0 {
+            self.covered.set(across(bottom));
+        }
         let wide = Rect {
             height: rule.height + body.height,
             ..rule
         };
-        if self.panes.is_shown && self.help.is_none() {
+        let body = Rect {
+            height: body.height - extra,
+            ..body
+        };
+        if self.has_panes_in_view() {
+            // Their programs would draw everything anew in another size.
             self.draw_panes(frame, wide, view.as_ref());
         } else {
             let line = "─".repeat(usize::from(rule.width));
@@ -102,7 +194,13 @@ impl App {
         }
         // A screen may offer other keys in a window of another size.
         self.draw_hints(frame, hints);
-        self.draw_bottom(frame, bottom);
+        let words = if is_dragging {
+            let message = self.prompt.is_none().then(|| self.message());
+            self.bottom(message.flatten(), columns, 1)
+        } else {
+            words
+        };
+        self.draw_bottom(frame, bottom, words);
         if let Some(dialog) = self.dialog().filter(|_| self.prompt.is_none()) {
             let behind = self.dialogs.iter().skip(1);
             let waiting = behind.filter(|dialog| !dialog.is_sprint_form()).count();
@@ -184,75 +282,127 @@ impl App {
             };
             Span::styled(format!(" {name} "), style)
         };
-        let names: Line = self.pages.iter().enumerate().map(tab).collect();
-        let shows = self.pages.iter().map(|page| Cmd::Show(page.id));
+        let works = self.snapshot.as_ref().and_then(|s| s.works.as_ref());
+        let has_works = works.is_some_and(|works| !works.is_empty());
+        // Most of the time, nobody has to know that this one exists.
+        let is_shown = |(index, page): &(usize, &Page)| {
+            page.id != ScreenId::Queue || has_works || *index == self.open
+        };
+        let pages = || self.pages.iter().enumerate().filter(is_shown);
+        let names: Line = pages().map(tab).collect();
+        let shows = pages().map(|(_, page)| Cmd::Show(page.id));
         let widths = names.spans.iter().map(Span::width);
         let parts = widths.zip(shows.map(|cmd| Some(Target::Cmd(cmd))));
         self.hits.add_row(area, parts);
         frame.render_widget(names, area);
     }
 
-    fn draw_bottom(&self, frame: &mut Frame, area: Rect) {
+    /// The message and the keys so far. `area` has a row for each part of it.
+    fn draw_bottom(&self, frame: &mut Frame, area: Rect, bottom: Bottom) {
         if let Some(prompt) = &self.prompt {
             let note = self.note.map(|note| self.note_text(note));
             return prompt.draw(frame, area, self.theme, note.as_deref(), Some(&self.hits));
         }
+        let Bottom {
+            rows,
+            style,
+            offer,
+            offers,
+            pending,
+        } = bottom;
+        if rows.len() > 1 {
+            // Panes don't make room for it.
+            let whole = across(area);
+            frame.render_widget(Clear, whole);
+            self.hits.add(whole, Target::Nothing);
+        }
+        for (text, row) in rows.iter().zip(area.rows()) {
+            self.hits.add_row(row, [(width(text), offer.clone())]);
+            frame.render_widget(Span::styled(text.as_str(), style), row);
+        }
+        let Some(last) = area.rows().next_back() else {
+            return;
+        };
+        let mut used = rows.last().map_or(0, |text| width(text));
+        for (spans, target) in offers {
+            used += if used == 0 { 0 } else { GAP.len() };
+            let taken = taken(&spans);
+            self.hits.add_row(last, [(used, None), (taken, target)]);
+            let from = u16::try_from(used).unwrap_or(u16::MAX);
+            let place = Rect {
+                x: last.x.saturating_add(from),
+                width: last.width.saturating_sub(from),
+                ..last
+            };
+            frame.render_widget(Line::from(spans), place);
+            used += taken;
+        }
+        let pending = Line::styled(pending, self.theme.key());
+        frame.render_widget(pending.right_aligned(), last);
+    }
+
+    /// What the last rows say, in `columns` and in at most `most` rows. More than
+    /// one is only for a message that would be cut otherwise.
+    fn bottom(&self, message: Option<Message>, columns: usize, most: usize) -> Bottom {
         let count = self.count.map(|count| count.to_string());
         let is_holding = self.panes.open().is_some_and(Pane::is_holding);
         let held = if is_holding { HELD } else { "" };
         let pending = count.unwrap_or_default() + &display(&self.pending) + held;
-        let room = usize::from(area.width).saturating_sub(width(&pending) + 1);
-        if let Some(Message {
-            text,
-            more,
-            style,
-            offer,
-            offers_agent,
-        }) = self.message()
-        {
-            let more = match more {
-                0 => String::new(),
-                more => format!(" ({more} more)"),
+        let room = columns.saturating_sub(width(&pending) + 1);
+        let Some(message) = message else {
+            return Bottom {
+                rows: vec![String::new()],
+                style: Style::new(),
+                offer: None,
+                offers: Vec::new(),
+                pending,
             };
-            let taken = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
-            let agent = if offers_agent {
-                self.draw_agent_offer()
-            } else {
-                Vec::new()
-            };
-            let undo = match &offer {
-                Some(Target::Undo(undo)) => {
-                    let gaps = GAP.len() * if agent.is_empty() { 1 } else { 2 };
-                    let wanted = width(&text) + width(&more) + gaps + taken(&agent);
-                    // Beside an agent the text says the same, so that counts more.
-                    let least = (room / 2).saturating_sub(taken(&agent));
-                    self.draw_undo(undo, room.saturating_sub(wanted).max(least))
-                }
-                _ => Vec::new(),
-            };
-            let (of_text, of_undo) = if undo.is_empty() {
-                (offer, None)
-            } else {
-                (None, offer)
-            };
-            let own: Vec<_> = [(agent, Some(Target::Cmd(Cmd::StartAgent))), (undo, of_undo)]
-                .into_iter()
-                .filter(|(spans, _)| !spans.is_empty())
-                .collect();
-            let all: usize = own.iter().map(|(spans, _)| taken(spans) + GAP.len()).sum();
-            let text = fit(&text, room.saturating_sub(width(&more) + all)) + &more;
-            let mut parts = vec![(width(&text), of_text)];
-            let mut line = Line::from(Span::styled(text, style));
-            for (spans, target) in own {
-                parts.extend([(GAP.len(), None), (taken(&spans), target)]);
-                line.push_span(Span::raw(GAP));
-                line.extend(spans);
-            }
-            self.hits.add_row(area, parts);
-            frame.render_widget(line, area);
+        };
+        let Message { text, more, .. } = message;
+        let text = match &message.name {
+            Some(name) => with_short_name(&text, name, room),
+            None => text,
+        };
+        let more = match more {
+            0 => String::new(),
+            more => format!(" ({more} more)"),
+        };
+        let most = if message.may_grow { most } else { 1 };
+        let wanted = width(&text) + width(&more);
+        let agent = if message.offers_agent {
+            self.draw_agent_offer()
+        } else {
+            Vec::new()
+        };
+        let beside = with_gap(&agent);
+        let undo = |columns| match &message.offer {
+            Some(Target::Undo(undo)) => self.draw_undo(undo, columns),
+            _ => Vec::new(),
+        };
+        // Beside an agent the text says the same, so that counts more.
+        let least = (room / 2).saturating_sub(taken(&agent));
+        let mut undone = undo(room.saturating_sub(wanted + GAP.len() + beside).max(least));
+        let mut left = room.saturating_sub(beside + with_gap(&undone));
+        if most > 1 && wanted > left {
+            // The offers have a row for themselves then, if they need that.
+            undone = undo(room.saturating_sub(beside));
+            left = room.saturating_sub(beside + with_gap(&undone));
         }
-        let pending = Line::styled(pending, self.theme.key());
-        frame.render_widget(pending.right_aligned(), area);
+        let (of_text, of_undo) = if undone.is_empty() {
+            (message.offer, None)
+        } else {
+            (None, message.offer)
+        };
+        let agent = (agent, Some(Target::Cmd(Cmd::StartAgent)));
+        let mut offers = vec![agent, (undone, of_undo)];
+        offers.retain(|(spans, _)| !spans.is_empty());
+        Bottom {
+            rows: in_rows(&text, &more, columns, left, most),
+            style: message.style,
+            offer: of_text,
+            offers,
+            pending,
+        }
     }
 
     /// The most important message. It counts as seen.
@@ -290,17 +440,19 @@ impl App {
                 offers_agent: shown
                     .agent_for
                     .is_some_and(|story| self.can_start_agent(story)),
+                may_grow: shown.is_ours,
+                name: shown.name.map(Into::into),
                 ..Message::new(shown.text.into(), style)
             });
         }
+        let first = if self.is_typing() {
+            "Esc and then "
+        } else {
+            ""
+        };
         let engine = match self.engine {
             Engine::Stopped => {
                 let key = self.restart_key();
-                let first = if self.is_typing() {
-                    "Esc and then "
-                } else {
-                    ""
-                };
                 let text = format!("The engine stopped. Press {first}{key} to restart it.");
                 Some(Message::new(text, self.theme.danger()))
             }
@@ -308,6 +460,7 @@ impl App {
                 let text = "Waiting for the engine...".into();
                 Some(Message::new(text, self.theme.active()))
             }
+            Engine::Late => Some(Message::new(self.late(first), self.theme.danger())),
             // The question about it says the same.
             Engine::OtherVersion if self.dialogs.is_empty() => {
                 Some(Message::new(self.other_version(), self.theme.danger()))
@@ -322,8 +475,14 @@ impl App {
         let first = Message::new(clean(problems.first()?), self.theme.warning());
         Some(Message {
             more: problems.len() - 1,
+            // It can stay for long, and would hide what a program shows.
+            may_grow: !self.has_panes_in_view(),
             ..first
         })
+    }
+
+    fn has_panes_in_view(&self) -> bool {
+        self.panes.is_shown && self.help.is_none()
     }
 
     /// Looks as the offer to undo beside it.
@@ -387,7 +546,54 @@ impl App {
         };
         match detail.scene() {
             (ItemRef::Pr(_) | ItemRef::Run(_), _) => true,
+            (ItemRef::Work(_), _) => false,
             (ItemRef::Story(_), tab) => matches!(tab, Tab::Changes | Tab::Review | Tab::Checks),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_takes_more_rows_only_if_it_would_be_cut() {
+        let rows = |text, more, room, most| in_rows(text, more, 10, room, most);
+        assert_eq!(rows("one two", "", 10, 5), ["one two"]);
+        assert_eq!(rows("one  two", " (1)", 12, 5), ["one  two (1)"]);
+        assert_eq!(
+            rows("one two three", " (1)", 10, 5),
+            ["one two", "three (1)"]
+        );
+        // Without room for its end beside something else, that has a row for itself.
+        assert_eq!(rows("one two three", "", 5, 5), ["one two", "three"]);
+        assert_eq!(rows("one two three", "", 4, 5), ["one two", "three", ""]);
+        // There is a row even for nothing but spaces.
+        assert_eq!(rows("           ", "", 10, 5), [""]);
+        // A word that is wider than the window loses nothing either.
+        assert_eq!(rows("abcdefghijklm", "", 10, 5), ["abcdefghij", "klm"]);
+    }
+
+    #[test]
+    fn a_text_that_is_cut_says_so() {
+        assert_eq!(in_rows("one two three", " (1)", 10, 10, 1), ["one t… (1)"]);
+        let text = "one two three four five six";
+        assert_eq!(in_rows(text, "", 10, 10, 2), ["one two", "three fou…"]);
+        // Half a row is enough for that, and with less the last one stays free.
+        assert_eq!(in_rows(text, "", 10, 5, 2), ["one two", "thre…"]);
+        assert_eq!(in_rows(text, "", 10, 4, 2), ["one two …", ""]);
+    }
+
+    #[test]
+    fn a_name_is_only_cut_as_far_as_that_is_needed() {
+        let long = "a name of some length";
+        let text = format!("From {long} 2.");
+        assert_eq!(with_short_name(&text, long, 29), text);
+        assert_eq!(
+            with_short_name(&text, long, 28),
+            "From a name of some leng… 2."
+        );
+        // If that isn't enough, the end is cut as well.
+        assert_eq!(with_short_name(&text, long, 10), "From a n… 2.");
     }
 }

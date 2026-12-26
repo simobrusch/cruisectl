@@ -1,6 +1,7 @@
 mod answer_tests;
 mod contents;
 mod count_tests;
+mod dispute_tests;
 mod file_answer_tests;
 mod files_tests;
 mod github;
@@ -26,5 +27,6 @@ mod user_tests;
 mod version_tests;
 mod wait_tests;
 mod way_tests;
+mod whole_tests;
 mod wishes;
 mod world;

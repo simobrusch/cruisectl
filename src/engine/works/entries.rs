@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::drive::{Mail, Outcome};
+use super::drive::{Mail, Outcome, Said};
 use crate::domain::weakened::Agreed;
 use crate::domain::work::{Event, Found, Hold, Spent, WeakId, Wish, Work};
 use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult};
@@ -29,6 +29,17 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     }
     if outcome.weakened.is_some() {
         beside.weakened.clone_from(&outcome.weakened);
+    }
+    beside
+}
+
+/// With the login that the user goes on as, if they were asked about that.
+pub(super) fn with_login(beside: Beside, before: &Work, event: Option<&Event>) -> Beside {
+    let mut beside = beside;
+    if let Some(Event::User(Wish::GoAs { me, seen })) = event
+        && before.may_change_login(*seen)
+    {
+        beside.act_for(me);
     }
     beside
 }
@@ -59,8 +70,8 @@ pub(super) fn lines(
 /// The checks that the user accepts with this, and why. Those that the work didn't ask
 /// about aren't accepted.
 pub(super) fn agreed(before: &Work, mail: &Mail, at: Timestamp) -> Option<(Vec<WeakId>, Agreed)> {
-    let (Some(Hold::Weakened(weak)), Event::User(Wish::Accept(ids)), Some(reason)) =
-        (&before.hold, &mail.event, &mail.reason)
+    let (Some(Hold::Weakened(weak)), Event::User(Wish::Accept(ids)), Said::Reason(reason)) =
+        (&before.hold, &mail.event, &mail.said)
     else {
         return None;
     };

@@ -5,7 +5,7 @@ mod filter;
 mod freshness;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -17,8 +17,8 @@ use super::list::{Entry, ListState};
 use super::looks::failure_of;
 use super::table::{Column, Group, Table, draw_footer};
 use super::words::{
-    TO_THE_LEFT, TO_THE_RIGHT, age, count, link_mark, not_connected, notice, repo_name, run_mark,
-    run_word, story_key,
+    TO_THE_LEFT, TO_THE_RIGHT, age, count, link_mark, not_connected, notice, repo_name, run_event,
+    run_mark, run_word, story_key,
 };
 use super::{Screen, View};
 use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot, Subject};
@@ -31,8 +31,8 @@ use crate::ui::text::{clean, fit};
 const WIDE: u16 = 100;
 const LIST_AT_MOST: u16 = 64;
 const COLUMNS: [Column; 6] = [
-    Column::Left,
     Column::Title,
+    Column::Left,
     Column::Left,
     Column::Left,
     Column::Left,
@@ -64,6 +64,8 @@ struct Row<'a> {
     pr: Option<&'a Pr>,
     /// The pull request with its story, or the branch.
     place: String,
+    /// What started it, if another row would look the same without that.
+    event: Option<String>,
     /// Empty if all runs are of the same repo.
     repo: String,
     /// The user's ID on GitHub.
@@ -86,7 +88,7 @@ impl Entry for Row<'_> {
         let texts = [&self.place, &run.workflow, &run.branch, &run.repo];
         let pr = self.pr.map(|pr| [&pr.title, &pr.author.name]);
         let all = texts.into_iter().chain(pr.into_iter().flatten());
-        all.map(String::as_str).collect()
+        all.chain(&self.event).map(String::as_str).collect()
     }
 
     fn matches(&self, wanted: &str) -> bool {
@@ -110,8 +112,11 @@ impl Screen for Pipelines {
         let current = rows.find(|row| Some(row.run.id) == current);
         match current {
             Some(row) if self.is_wide.get() => {
-                // The names of the repos need some room too.
-                let percent = if row.repo.is_empty() { 45 } else { 52 };
+                // The names of the repos need some room too, and so do the events.
+                let mut rows = groups.iter().flat_map(|g| &g.entries);
+                let has_events = rows.any(|row| row.event.is_some());
+                let repo = if row.repo.is_empty() { 0 } else { 7 };
+                let percent = 45 + repo + if has_events { 10 } else { 0 };
                 let share = area.width.saturating_mul(percent) / 100;
                 let list = Constraint::Length(LIST_AT_MOST.min(share));
                 let [left, right] = Layout::horizontal([list, Constraint::Fill(1)])
@@ -247,7 +252,11 @@ impl Pipelines {
                 Span::styled(mark.symbol, mark.style),
                 Span::raw(clean(&run.workflow)),
                 Span::raw(row.repo.clone()),
-                Span::raw(row.place.clone()),
+                Span::raw(match &row.event {
+                    // Behind a long branch, what tells the rows apart would be cut off.
+                    Some(event) if !event.is_empty() => format!("{event}  {}", row.place),
+                    _ => row.place.clone(),
+                }),
                 Span::styled(jobs, view.theme.dim()),
                 Span::styled(age(view.now, run.at), view.theme.dim()),
             ]
@@ -279,7 +288,7 @@ fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
     // Nobody knows whether a run in a new state of GitHub is over.
     let goes_on = [RunState::Running, RunState::Queued, RunState::Other];
     let is_running = |run: &Run| goes_on.contains(&run.state);
-    vec![
+    let mut groups = vec![
         group("Failed", "Nothing failed.", &|run| {
             run.state.has_failed() && !index.is_superseded(run)
         }),
@@ -291,7 +300,30 @@ fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
         group("Passed today", "Nothing passed yet.", &|run| {
             run.state == RunState::Passed && run.at >= midnight
         }),
-    ]
+    ];
+    name_events(&mut groups);
+    groups
+}
+
+/// The same workflow can fail after a push and pass by schedule, and both stay in
+/// the list.
+fn name_events(groups: &mut [Group<Row>]) {
+    let name = |row: &Row| {
+        (
+            row.run.repo.clone(),
+            clean(&row.run.workflow),
+            row.place.clone(),
+        )
+    };
+    let mut events: HashMap<_, BTreeSet<String>> = HashMap::new();
+    for row in groups.iter().flat_map(|group| &group.entries) {
+        let event = run_event(&row.run.event);
+        events.entry(name(row)).or_default().insert(event);
+    }
+    for row in groups.iter_mut().flat_map(|group| &mut group.entries) {
+        let is_needed = events.get(&name(row)).is_some_and(|all| all.len() > 1);
+        row.event = is_needed.then(|| run_event(&row.run.event));
+    }
 }
 
 fn row<'a>(s: &'a Snapshot, run: &'a Run, repos: &BTreeSet<&str>) -> Row<'a> {
@@ -307,6 +339,7 @@ fn row<'a>(s: &'a Snapshot, run: &'a Run, repos: &BTreeSet<&str>) -> Row<'a> {
         run,
         pr: known,
         place,
+        event: None,
         repo: short_repo(&run.repo, repos),
         me: s.github_me.as_ref().map(|me| &me.id),
     }

@@ -88,6 +88,7 @@ pub(super) async fn found_since(
     let sent = Sent {
         since: Some(since),
         id: id.map(Into::into),
+        ..Sent::default()
     };
     look(data, deed, &sent).await
 }

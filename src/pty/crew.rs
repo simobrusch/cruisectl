@@ -111,14 +111,32 @@ impl Crew {
         }
     }
 
-    /// Those that `look` has found and that have not ended since.
+    /// Those that `look` has found and that have neither ended nor detached themselves
+    /// since.
     pub fn left(&self) -> Vec<Process> {
         match self {
             Self::Sandbox { family, .. } => family.left(),
-            Self::Terminal { known, .. } => {
-                let left = known.iter().filter(|one| one.is_there());
-                left.copied().collect()
+            Self::Terminal {
+                leader,
+                terminal,
+                known,
+                ..
+            } => {
+                let session = leader.as_raw_nonzero().get();
+                let is_left = |one: &&Process| {
+                    let now = one.now();
+                    now.is_some_and(|now| now.session == session) && !one.is_detached(terminal)
+                };
+                known.iter().filter(is_left).copied().collect()
             }
+        }
+    }
+
+    /// Whether the last search was empty, see `Family::found_nobody`.
+    pub fn found_nobody(&self) -> bool {
+        match self {
+            Self::Sandbox { family, .. } => family.found_nobody(),
+            Self::Terminal { known, .. } => known.is_empty(),
         }
     }
 

@@ -6,7 +6,7 @@ use crate::github::deeds::fixture::{changes, found, github, objection, paths, pr
 use crate::github::error::Failed;
 use crate::github::fake::{API, Data, Reply};
 use crate::github::reader::Reader;
-use crate::ports::Found;
+use crate::ports::{Found, Sent};
 
 const PULLS: &str = "/repos/shop/pay/pulls";
 
@@ -123,6 +123,26 @@ async fn a_lost_open_finds_the_pr() {
         let found = found(all(&[other]), &open(true), None).await;
         assert_eq!(found, Found::NotMade(None));
     }
+}
+
+/// The user can have logged in as somebody else since.
+#[tokio::test(start_paused = true)]
+async fn a_lost_open_of_an_earlier_login_is_found_too() {
+    let find = async |by: u64| {
+        let theirs = with(listed(7), "user", json!({"id": by}));
+        let (_fake, client) = github(all(&[theirs])).await;
+        let sent = Sent {
+            earlier: vec!["102".into()],
+            ..Sent::default()
+        };
+        let reader = Reader::new(client.for_user());
+        super::find(&reader, &open(true), &sent).await
+    };
+    let made = Found::Made(Made::Opened(pr()));
+    for ours in [101, 102] {
+        assert_eq!(find(ours).await, Ok(made.clone()));
+    }
+    assert_eq!(find(103).await, Ok(Found::NotMade(None)));
 }
 
 /// What GitHub has of the branch.

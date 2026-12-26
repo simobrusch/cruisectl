@@ -31,8 +31,11 @@ pub struct Folder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakePr {
     pub id: PrId,
+    /// The login that opened it.
+    pub by: String,
     pub branch: String,
     pub title: String,
+    pub body: String,
     pub state: State,
     pub part: Option<String>,
     /// The commits for which Copilot was asked.
@@ -91,6 +94,10 @@ pub struct Plan {
     pub has_no_program: bool,
     /// Somebody else is logged in to GitHub now.
     pub has_other_login: bool,
+    /// GitHub doesn't tell what a pull request says about itself.
+    pub hides_texts: bool,
+    /// How the next looks at these texts end, the last one first.
+    pub bad_texts: Vec<PortError>,
     /// GitHub names a pull request, but doesn't show it.
     pub hides_prs: bool,
     /// So many pushes are refused by a hook of the repo.
@@ -99,10 +106,14 @@ pub struct Plan {
     pub failed_jobs: usize,
     /// Git can't read the commits.
     pub has_no_commits: bool,
+    /// Nobody can look where the work folder is, and it takes so long to find that out.
+    pub hides_folder_for: Option<Duration>,
     /// How long it takes to read the facts, if not a moment.
     pub facts_take: Option<Duration>,
     /// The next look for a deed gets this answer.
     pub bad_look: Option<PortError>,
+    /// The next look at a pull request gets this answer.
+    pub bad_read: Option<PortError>,
     /// The ID of a check that the agent weakened. See [`weak_change`].
     pub weakened: Option<String>,
     /// The login that the works act for, if it isn't [`ME`].

@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 
+use crate::domain::sprint_name::{ACTIVE, BACKLOG, id_if_needed, short, with_id};
 use crate::domain::{
     Choice, ESTIMATE, EditPart, FormField, FormKind, Sprint, StoryForm, StoryInput, TEXT, TITLE,
 };
 use crate::ui::screens::prompt::input::Input;
-use crate::ui::screens::sprint_name::{ACTIVE, BACKLOG, id_if_needed, short, with_id};
 use crate::ui::text::clean;
 
 /// The ID of the option for no value.

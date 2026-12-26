@@ -8,7 +8,7 @@ expression: ui.text()
 ────────────────────────────────────────────────────────────────────────────────
  CI
  shop/billing-api   PAY-148-fix-date-parsing   4m ago
- Run 1, attempt 1
+ Run 1, attempt 1   pull request
  #90 PAY-148   Fix date parsing
 
  Jobs  2 of 4 passed

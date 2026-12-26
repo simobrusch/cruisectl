@@ -209,3 +209,65 @@ fn a_branch_that_was_pushed_before_the_user_took_over_still_gets_its_pr() {
 
     assert_eq!(looks(&send(&commit, &ends(&commit, end))), Step::Open);
 }
+
+/// Another window can still show the question, and `since` is how the engine finds that out.
+#[test]
+fn a_question_that_was_answered_is_from_another_time() {
+    let work = checking(queued());
+    let paused = send_at(&work, &Event::User(Wish::Pause), minutes(1)).work;
+    assert_eq!(paused.since, minutes(1));
+    let next = send_at(&paused, &Event::User(Wish::Go), minutes(2)).work;
+    assert_eq!((next.phase, &next.hold), (Phase::Checking, &None));
+    assert_eq!(next.since, minutes(2));
+    // Nothing has changed after this one.
+    let again = send_at(&next, &Event::User(Wish::Go), minutes(3)).work;
+    assert_eq!(again.since, minutes(2));
+
+    // The clock of the computer can go back meanwhile.
+    let ahead = Work {
+        since: minutes(5),
+        ..paused
+    };
+    let next = send_at(&ahead, &Event::User(Wish::Go), now()).work;
+    assert_eq!(next.hold, None);
+    assert!(next.since > ahead.since);
+}
+
+#[test]
+fn another_login_goes_on_only_with_a_failed_step_on_github() {
+    let failed = |step| Need::StepFailed {
+        step,
+        why: "no".into(),
+    };
+    let go_as = |seen| Wish::GoAs {
+        me: "b2".into(),
+        seen,
+    };
+    let rerun = Step::Rerun { run: 7, attempt: 1 };
+    for step in [Step::Open, Step::Describe, Step::AskCopilot, rerun] {
+        let work = Work {
+            hold: Some(Hold::Needs(failed(step))),
+            ..until(queued(), Step::Open)
+        };
+        let next = wish(&work, go_as(work.since));
+        assert_eq!(next, wish(&work, Wish::Go), "{step:?}");
+        assert_eq!(looks(&next), Step::Open);
+        let another = work.since + jiff::SignedDuration::from_secs(1);
+        assert_eq!(wish(&work, go_as(another)), Next::rest(work));
+    }
+    for hold in [
+        Hold::Paused,
+        Hold::AskPush,
+        Hold::TakenOver,
+        Hold::Needs(Need::TestsRed),
+        Hold::Needs(failed(Step::Push)),
+        Hold::Needs(failed(Step::Build)),
+    ] {
+        let work = Work {
+            hold: Some(hold),
+            ..until(queued(), Step::Push)
+        };
+        let next = wish(&work, go_as(work.since));
+        assert_eq!(next, Next::rest(work));
+    }
+}

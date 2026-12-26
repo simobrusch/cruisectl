@@ -75,7 +75,7 @@ pub(super) fn id_of(id: u32) -> io::Result<Pid> {
 
 /// Says when a child has ended, but leaves its exit code for later, so that its
 /// number stays taken. The thread waits as long as the child runs.
-pub(super) fn watch_exit(id: Pid, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
+pub(crate) fn watch_exit(id: Pid, then: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let name = "program watcher".to_string();
     thread::Builder::new().name(name).spawn(move || {
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
