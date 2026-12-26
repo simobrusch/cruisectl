@@ -1,6 +1,7 @@
 //! Picks values out of Jira's answers. Any of them may be missing or have
 //! another type, and then the rest must still be usable.
 
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::clean::clean;
@@ -22,6 +23,10 @@ pub(super) fn number(value: &Value) -> Option<u64> {
         Value::String(text) => text.parse().ok(),
         value => value.as_u64(),
     }
+}
+
+pub(super) fn time(value: &Value) -> Option<Timestamp> {
+    value.as_str()?.parse().ok()
 }
 
 /// The ID becomes a part of addresses and queries, so only digits are allowed.

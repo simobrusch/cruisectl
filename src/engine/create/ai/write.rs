@@ -4,7 +4,7 @@
 use uuid::Uuid;
 
 use super::compare::Compared;
-use super::consent::Chosen;
+use super::consent::{Chosen, Purpose};
 use super::notes::{Writing, check, title_of, until_stopped};
 use super::outcome::{Outcome, answer};
 use super::rules::Rules;
@@ -92,7 +92,7 @@ impl Engine {
         let chosen = match &ground {
             Ok(ground) => {
                 let project = &ground.form.project;
-                let choosing = ai.choose(account, project, &ground.rules, agreed);
+                let choosing = ai.choose(account, (project, Purpose::Write), &ground.rules, agreed);
                 until_stopped(&writings, choosing).await
             }
             Err(why) => Err(why.clone()),

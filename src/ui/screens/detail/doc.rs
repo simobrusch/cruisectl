@@ -8,9 +8,9 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::shorten::{Long, fit_line, fit_with};
-use crate::domain::StoryKey;
+use crate::domain::{BAR, StoryKey, quoted};
 use crate::ui::hits::RowId;
-use crate::ui::text::{clean, pad, width, wrap};
+use crate::ui::text::{clean, pad, width, wrap, wrap_quoted};
 use crate::ui::theme::Theme;
 
 /// Longer lines of prose are hard to read.
@@ -204,6 +204,26 @@ impl Doc {
         }
     }
 
+    /// Prose that somebody else wrote, with a bar before each row, so that nothing in it can
+    /// pass for a part of the page.
+    pub fn quoted(&mut self, indent: usize, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let lead = " ".repeat(indent);
+        let limit = self.width.min(MAX_PROSE).saturating_sub(indent);
+        for line in quoted(text).lines() {
+            let rows = wrap_quoted(&clean(line), limit.max(1 + width(BAR)));
+            for (index, row) in rows.iter().enumerate() {
+                let text = row.strip_prefix(BAR).unwrap_or_default().to_owned();
+                let lead = self.dim(format!("{lead}{BAR}"));
+                let bytes = lead.content.len();
+                let join = if index == 0 { Join::None } else { Join::Space };
+                self.push(Line::from(vec![lead, Span::raw(text)]), bytes, join);
+            }
+        }
+    }
+
     /// One paragraph that starts behind `lead`.
     pub fn wrapped(&mut self, lead: Span<'static>, text: &str, style: Style) {
         let indent = lead.width();
@@ -224,12 +244,17 @@ impl Doc {
 
     /// Recorded output or a log: every line as it is, with its spaces.
     pub fn recorded(&mut self, indent: usize, text: &str, style: Style) {
-        let limit = self.width.saturating_sub(indent).max(1);
+        self.recorded_behind(&Span::raw(" ".repeat(indent)), text, style);
+    }
+
+    /// The same with this before each row.
+    pub fn recorded_behind(&mut self, lead: &Span<'static>, text: &str, style: Style) {
+        let limit = self.width.saturating_sub(lead.width()).max(1);
         for line in text.trim_end().lines() {
             for (index, piece) in pieces(&code(line), limit).into_iter().enumerate() {
                 let join = if index == 0 { Join::None } else { Join::Direct };
-                let line = vec![Span::raw(" ".repeat(indent)), Span::styled(piece, style)];
-                self.push(Line::from(line), indent, join);
+                let line = vec![lead.clone(), Span::styled(piece, style)];
+                self.push(Line::from(line), lead.content.len(), join);
             }
         }
     }

@@ -14,6 +14,7 @@ use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
 
+const CHECK_AGAIN: &str = "check again";
 const NO_BACKLOG: &str = "No stories in the backlog.";
 
 pub(super) struct Row<'a> {
@@ -180,6 +181,8 @@ fn state(s: &Snapshot, story: &Story) -> String {
         Readiness::Ready if is_unstarted => "ready",
         Readiness::Unclear(_) if is_unstarted => "unclear",
         Readiness::TooBig(_) if is_unstarted => "too big",
+        // Whatever it said, it may not be true any more.
+        Readiness::Unknown if is_unstarted && story.mark.is_some() => CHECK_AGAIN,
         _ => &story.status.name,
     };
     clean(text)
@@ -221,9 +224,8 @@ pub(super) fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {
     let story = row.story;
     let person = story.assignee.as_ref().map(|p| clean(&p.name));
     let state = match story.readiness {
-        Readiness::Unclear(_) | Readiness::TooBig(_) if row.state != clean(&story.status.name) => {
-            theme.warning()
-        }
+        Readiness::Ready => theme.dim(),
+        _ if row.state != clean(&story.status.name) => theme.warning(),
         _ => theme.dim(),
     };
     vec![

@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Hold, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
-use crate::domain::{JiraAccount, PrId, StoryKey};
+use super::{Hold, LeftOver, Need, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
+use crate::domain::{JiraAccount, PrId, Reviewer, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +15,8 @@ pub struct WorkView {
     pub id: WorkId,
     /// Whose story it is. Another site can have a story with the same key.
     pub account: Option<JiraAccount>,
+    /// The ID of the login on GitHub that it acts for. `None` if that is lost.
+    pub me: Option<String>,
     pub story: StoryKey,
     /// Such as `shop/pay`.
     pub repo: String,
@@ -36,6 +38,8 @@ pub struct WorkView {
     /// Why it does nothing although it could.
     pub trouble: Option<String>,
     pub last_run: Option<RunNotes>,
+    /// What GitHub doesn't have of it. It is left behind if the work ends now.
+    pub left: Option<LeftOver>,
 }
 
 /// Its texts must not get into a log.
@@ -57,6 +61,42 @@ impl WorkView {
     /// The same after the next start of the engine, which tries again what failed.
     pub fn goes_on_later(&self) -> bool {
         matches!(self.phase, Phase::Doing(_) | Phase::Checking) && self.hold.is_none()
+    }
+
+    /// Whether nothing happens until the user acts.
+    pub fn needs_user(&self) -> bool {
+        let is_stuck = self.hold.is_some() || self.trouble.is_some();
+        (is_stuck || self.phase == Phase::Clean) && !self.phase.is_over()
+    }
+
+    /// Whether the user can let it go on. Weakened checks and what the agents can't settle
+    /// need more than that, and what the user has taken over has to be handed back.
+    pub fn can_go_on(&self) -> bool {
+        let needs_more = |hold: &Hold| {
+            use Hold::{Needs, TakenOver, Weakened};
+            matches!(hold, TakenOver | Weakened(_) | Needs(Need::Disputed(_)))
+        };
+        let is_question = |hold: &Hold| !needs_more(hold);
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
+    }
+
+    /// Whether it asks about its story, which can be checked once more.
+    pub fn can_check_again(&self) -> bool {
+        let is_about_story =
+            |hold: &Hold| matches!(hold, Hold::Needs(Need::NotReady(_) | Need::NotChecked(_)));
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(is_about_story)
+    }
+
+    /// Whether it asks about something that another login on GitHub can help with.
+    pub fn takes_other_login(&self) -> bool {
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(Hold::takes_other_login)
+    }
+
+    /// Whether it takes an order from the user. While an agent is at work, it doesn't.
+    pub fn can_be_told(&self) -> bool {
+        let rests = matches!(self.phase, Phase::Checking | Phase::Clean | Phase::WithTeam);
+        let may = self.hold.is_some() || rests;
+        may && !self.phase.is_over() && self.hold != Some(Hold::TakenOver)
     }
 
     /// Whether it begins by itself as soon as there is a place for it.
@@ -123,6 +163,10 @@ pub struct HandOver {
     pub repo: String,
     /// The program, or `None` for the one from the settings.
     pub agent: Option<String>,
+    /// As the user saw them. If one of them isn't so any more, nothing begins.
+    pub model: Option<String>,
+    pub branch: String,
+    pub reviewer: Reviewer,
 }
 
 /// What the user wants from a work. The engine adds what only it can know.
@@ -132,6 +176,8 @@ pub enum UserWish {
     Go,
     /// Look again whether the story is ready.
     CheckAgain,
+    /// The same, but on GitHub it acts for the login with this ID from now on.
+    GoAs(String),
     TakeOver,
     /// The engine looks which files the folder has now.
     HandBack,
@@ -157,6 +203,7 @@ impl UserWish {
         match self {
             Self::Go
             | Self::CheckAgain
+            | Self::GoAs(_)
             | Self::Accept { .. }
             | Self::Decide { .. }
             | Self::Undo

@@ -1,6 +1,7 @@
 //! Stories that an AI writes: created once, only as asked, and never without a
 //! yes to the program.
 
+mod check;
 mod consent;
 mod known;
 mod log;

@@ -76,7 +76,7 @@ async fn the_same_request_twice_makes_one_draft_and_one_story() {
     assert_eq!((a.w.count("create"), a.ai.runs().len()), (1, 1));
 }
 
-fn consent(answer: StoryAnswer) -> (String, AiTarget) {
+pub fn consent(answer: StoryAnswer) -> (String, AiTarget) {
     match answer {
         StoryAnswer::NeedsAiConsent {
             question, target, ..

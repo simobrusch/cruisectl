@@ -34,8 +34,10 @@ fn check_that_the_sample_has_all_variants() {
             | StoryRequest::CreateAnyway { .. }
             | StoryRequest::Drop { .. }
             | StoryRequest::Shown { .. }
+            | StoryRequest::SayReady { .. }
             | StoryRequest::Ai(
                 AiRequest::Write { .. }
+                | AiRequest::Check { .. }
                 | AiRequest::Suggest { .. }
                 | AiRequest::Reject { .. }
                 | AiRequest::Restore { .. }
@@ -258,7 +260,7 @@ fn target() -> AiTarget {
     }
 }
 
-fn ai_requests() -> [AiRequest; 6] {
+fn ai_requests() -> [AiRequest; 7] {
     let id = Uuid::from_u128(1);
     [
         AiRequest::Write {
@@ -273,6 +275,11 @@ fn ai_requests() -> [AiRequest; 6] {
         AiRequest::Suggest {
             id,
             epic: Some(StoryKey("PAY-9".into())),
+            agreed: Some(target()),
+        },
+        AiRequest::Check {
+            id,
+            story: key(),
             agreed: Some(target()),
         },
         AiRequest::Reject {
@@ -332,6 +339,10 @@ fn story_requests() -> Vec<StoryRequest> {
             }],
         },
         StoryRequest::Shown { notice: id },
+        StoryRequest::SayReady {
+            key: key(),
+            is_ready: true,
+        },
     ];
     let ai = ai_requests().map(StoryRequest::Ai);
     requests.into_iter().chain(ai).collect()

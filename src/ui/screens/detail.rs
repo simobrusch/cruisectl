@@ -17,6 +17,7 @@ mod overview;
 pub(super) mod pager;
 mod picking;
 mod prepared;
+mod readiness;
 mod reading;
 mod review;
 mod rich;
@@ -29,6 +30,7 @@ mod table;
 mod talk;
 mod waiting;
 mod whole;
+mod work;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -37,7 +39,9 @@ use std::rc::Rc;
 use jiff::Timestamp;
 
 use super::looks::Looks;
+use super::queue::keys_for;
 use super::{View, words};
+use crate::domain::work::WorkView;
 use crate::domain::{self, Closed, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
@@ -154,6 +158,13 @@ impl Detail {
             let before = (self.tab, self.pr.clone());
             let facts = Some(Facts::of(&subject));
             if self.facts != facts {
+                let known = self.facts.iter().flat_map(Facts::works);
+                let is_other = |work: &&WorkView| known.clone().all(|other| other != *work);
+                // What is here about them is from before.
+                let others: Vec<_> = subject.works.iter().copied().filter(is_other).collect();
+                for work in others {
+                    self.looks.read_again(&domain::Subject::Work(work.id));
+                }
                 self.facts = facts;
                 self.prepared = Prepared::default();
             }
@@ -181,6 +192,7 @@ impl Detail {
             ItemRef::Story(key) => clean(&key.0),
             ItemRef::Pr(id) => format!("#{}", id.number),
             ItemRef::Run(_) => "This run".into(),
+            ItemRef::Work(_) => "This work".into(),
         }
     }
 
@@ -371,9 +383,18 @@ impl Detail {
         let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         let in_code = |cmd| self.name_in_code(cmd, s).is_some();
+        let work = self.work(s);
+        let on_work = |cmd| {
+            let mut keys = work.into_iter().flat_map(keys_for);
+            keys.any(|(its, works)| its == cmd && works)
+        };
         let in_talk = |cmd| self.name_in_talk(cmd, s).is_some();
         [
             (Cmd::Back, true),
+            (Cmd::Approve, on_work(Cmd::Approve)),
+            (Cmd::Answer, on_work(Cmd::Answer)),
+            (Cmd::Stop, on_work(Cmd::Stop)),
+            (Cmd::Rerun, on_work(Cmd::Rerun)),
             (Cmd::Comment, in_code(Cmd::Comment)),
             (Cmd::Approve, in_code(Cmd::Approve) || in_talk(Cmd::Approve)),
             (Cmd::Stop, in_code(Cmd::Stop) || in_talk(Cmd::Stop)),
@@ -427,6 +448,21 @@ impl Detail {
         chosen.or_else(|| prs.next())
     }
 
+    /// The work under the cursor on the tab of agents. Between the works it is the first one,
+    /// and at the terminals below them there is none.
+    pub(in crate::ui) fn work<'a>(&self, s: &'a Snapshot) -> Option<&'a WorkView> {
+        if self.tab != Tab::Agent {
+            return None;
+        }
+        let works = Subject::find(&self.item, s)?.works;
+        let part = self.row(s).map(|row| row.part).unwrap_or_default();
+        if part.starts_with("session") {
+            return None;
+        }
+        let is_at = |work: &&&WorkView| part.starts_with(&work::part(work.id));
+        works.iter().find(is_at).or(works.first()).copied()
+    }
+
     /// The pull request whose page the browser opens here. In front of the texts
     /// of a story, that is the page of the story.
     fn shown_page<'a>(&self, subject: &Subject<'a>) -> Option<&'a Pr> {
@@ -470,9 +506,10 @@ impl Detail {
             Tab::Story => story::times(subject.story, self.details(), context.now),
             Tab::Agent => {
                 let sessions = subject.sessions.iter();
-                sessions
-                    .map(|session| words::age(context.now, session.since))
-                    .collect()
+                let sessions = sessions.map(|session| words::age(context.now, session.since));
+                let works = subject.works.iter();
+                let works = works.flat_map(|work| work::times(work, &self.looks, context));
+                sessions.chain(works).collect()
             }
             _ => vec![context.now.to_string()],
         };
@@ -500,7 +537,16 @@ impl Detail {
                     talk::draw(&mut doc, subject);
                 }
             }
-            (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
+            (Tab::Agent, _) if subject.works.is_empty() => {
+                agent::draw(&mut doc, subject, context);
+            }
+            (Tab::Agent, _) => {
+                for work in &subject.works {
+                    work::draw(&mut doc, work, &self.looks, context);
+                    doc.gap();
+                }
+                agent::draw_below(&mut doc, &subject.sessions, context);
+            }
             (Tab::Changes, Some(pr)) => {
                 let folded = self.picked.folded(&pr.id);
                 let mut drafts = subject.snapshot.reviews.iter();

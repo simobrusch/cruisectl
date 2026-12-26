@@ -84,7 +84,7 @@ pub(super) struct Asked {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum What {
+pub(super) enum What {
     Page,
     Keep,
     Send,
@@ -92,7 +92,7 @@ enum What {
     Anyway(Uuid),
     /// Rejects a suggestion, or takes that back.
     Idea,
-    /// Lets an AI write.
+    /// Lets an AI write, or check a story.
     Ai,
     /// Deletes the story that an AI wrote from this draft.
     Back(Uuid),

@@ -1,0 +1,27 @@
+---
+source: tests/ui/work_answers.rs
+expression: ui.text()
+---
+ Sprint 42   4 days left                     6 need you   0 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Answer claude about PAY-155
+ The tests failed 3 times in a row. Go on to run them again, and for more tries
+ if they still fail, or take over.
+▌
+ Use the mock server,
+ and not the real one.
+
+
+
+
+
+
+
+
+
+
+
+
+ Ctrl+s Send   Ctrl+e Editor   Esc Cancel

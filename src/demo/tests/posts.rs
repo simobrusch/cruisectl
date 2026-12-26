@@ -161,3 +161,23 @@ async fn time_can_be_logged() {
     assert_eq!(ports.jira.post(&entry("")).await, Ok(Posted::AsSaid));
     assert_eq!(ports.jira.post(&entry("Reviews")).await, Ok(Posted::AsSaid));
 }
+
+#[tokio::test]
+async fn a_change_of_a_story_shows_in_its_time() {
+    let ports = ports(now());
+    let on_board = async |name: &str| {
+        let stories = jira(&ports).await.stories;
+        let story = stories.into_iter().find(|story| story.key == key(name));
+        story.expect("a story").updated
+    };
+    assert_eq!(on_board("PAY-142").await, Some(now()));
+
+    let new = NewPost::Comment(comment("PAY-142", "Done"));
+    ports.jira.post(&new).await.expect("sent");
+
+    let changed = on_board("PAY-142").await;
+    assert!(changed > Some(now()));
+    assert_eq!(details(&ports, "PAY-142").await.updated, changed);
+    assert_eq!(on_board("PAY-142").await, changed, "only once");
+    assert_eq!(on_board("PAY-155").await, Some(now()), "no other story");
+}

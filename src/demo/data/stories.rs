@@ -41,6 +41,8 @@ fn story(number: u32, title: &str, status_name: &str, points: f32, description: 
         criteria: Vec::new(),
         comments: Vec::new(),
         readiness: Readiness::Unknown,
+        updated: None,
+        mark: None,
     }
 }
 

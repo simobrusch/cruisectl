@@ -81,7 +81,10 @@ pub use edit::{
 };
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
-pub use live::{AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart};
+pub use live::{
+    AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart, Alone, ByItself,
+    Reviewer,
+};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
@@ -93,7 +96,7 @@ pub use post::{
 };
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, ThreadHead, Verdict};
 pub use quote::{BAR, in_line, in_quotes, named, quoted};
-pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
+pub use ready::{Fingerprint, Holds, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord, StoryMark};
 pub use repo::{Repo, RepoRight};
 pub use rich::{
     Block, CUT_NOTE, FILE, IMAGE, LINK, Missing, Span, SpanKind, address_beside, is_cut, missing,

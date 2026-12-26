@@ -1,4 +1,5 @@
-//! What the user sees and decides before an agent starts in a terminal.
+//! What the user sees and decides before an agent starts for a story: in a terminal with
+//! them, or by itself.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,6 +17,15 @@ pub struct AgentOffer {
     pub instructions: String,
     /// All that the agent gets after them: our rules, and the story from Jira.
     pub task: String,
+    /// `None` if no story can be handed over to an agent that works by itself.
+    pub by_itself: Option<ByItself>,
+}
+
+/// How far an agent goes with a story by itself before it asks the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByItself {
+    pub hours: u32,
+    pub dollars: u32,
 }
 
 /// A repo of the settings in which the agent could work.
@@ -27,6 +37,8 @@ pub struct AgentRepo {
     pub branch: Result<String, String>,
     /// Those that the settings name for it. It can be none.
     pub agents: Vec<AgentKind>,
+    /// Whether the settings name a command for its tests.
+    pub has_tests: bool,
 }
 
 /// An AI program that the settings name for a repo.
@@ -38,8 +50,28 @@ pub struct AgentKind {
     pub name: String,
     /// Without one, the program uses its own default.
     pub model: Option<String>,
-    /// Why it can't start there.
+    /// Why it can't start there in a terminal.
     pub why_not: Option<String>,
+    /// How it works there by itself, or why it can't.
+    pub by_itself: Result<Alone, String>,
+}
+
+/// How an agent builds a story by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alone {
+    /// If the settings name one.
+    pub model: Option<String>,
+    pub reviewer: Reviewer,
+}
+
+/// The agent that reviews what one by itself has built. It sees the code too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewer {
+    /// As in the settings. It can be the same program.
+    pub id: String,
+    /// For the user.
+    pub name: String,
+    pub model: Option<String>,
 }
 
 /// What the user has agreed to. If anything of it isn't so any more, nothing starts.

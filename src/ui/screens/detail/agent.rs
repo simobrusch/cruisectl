@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::{Long, fit_with, name};
+use super::subject::Subject;
 use super::words::{age, session_mark};
 use crate::domain::{How, Session, SessionState, Wants};
 use crate::ui::text::clean;
@@ -13,26 +14,46 @@ use crate::ui::text::clean;
 const NOTE: &str = "Recorded output. Live terminals are in :agents.";
 
 /// Every session, the newest last. Its state is shown above the text.
-pub fn draw(doc: &mut Doc, sessions: &[&Session], context: &Context) {
-    let Some((newest, earlier)) = sessions.split_last() else {
-        doc.note("No agent has worked on this story yet.");
+pub fn draw(doc: &mut Doc, subject: &Subject, context: &Context) {
+    let Some((newest, earlier)) = subject.sessions.split_last() else {
+        doc.note(if subject.knows_works() {
+            "No agent has worked on this story yet."
+        } else {
+            "It isn't known yet whether agents work on this story by themselves."
+        });
         return;
     };
     doc.follows = true;
-    let draw_head = |doc: &mut Doc, session: &Session| {
-        let (agent, rest) = head(session, context);
-        doc.part(format!("session {}", session.id));
-        doc.line_with(Vec::new(), agent, rest);
-    };
     for session in earlier {
-        draw_head(doc, session);
-        draw_output(doc, session);
+        draw_whole(doc, session, context);
         doc.gap();
     }
-    if !earlier.is_empty() {
-        draw_head(doc, newest);
+    if earlier.is_empty() {
+        draw_output(doc, newest);
+    } else {
+        draw_whole(doc, newest, context);
     }
-    draw_output(doc, newest);
+}
+
+/// The sessions below the works, which come first because they have the questions.
+pub fn draw_below(doc: &mut Doc, sessions: &[&Session], context: &Context) {
+    if sessions.is_empty() {
+        return;
+    }
+    doc.part("sessions");
+    doc.heading("In terminals", "");
+    doc.note(NOTE);
+    for session in sessions {
+        doc.gap();
+        draw_whole(doc, session, context);
+    }
+}
+
+fn draw_whole(doc: &mut Doc, session: &Session, context: &Context) {
+    let (agent, rest) = head(session, context);
+    doc.part(format!("session {}", session.id));
+    doc.line_with(Vec::new(), agent, rest);
+    draw_output(doc, session);
 }
 
 /// The state of the newest session and what its output is.

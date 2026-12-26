@@ -1,6 +1,6 @@
 //! What a work does when something happens.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::files::Seen;
 use super::judge::{disputes, fingerprints, is_running, points};
@@ -16,8 +16,29 @@ use super::{
 /// The work after the event, and what to do now. An event that doesn't fit
 /// changes nothing.
 pub fn next(work: &Work, event: &Event, rules: &LoopRules, now: Timestamp) -> Next {
-    let turn = Turn { rules, now };
-    let work = work.clone();
+    let next = after(work.clone(), event, Turn { rules, now });
+    if next.work.hold == work.hold {
+        return next;
+    }
+    let is_dispute = |work: &Work| matches!(work.hold, Some(Hold::Needs(Need::Disputed(_))));
+    if is_dispute(work) && is_dispute(&next.work) {
+        // The user answers its points one after the other, and has seen all of them.
+        return next;
+    }
+    // Also when a question was answered: an old answer must not count for what comes then.
+    let since = after_that(work.since, now).max(next.work.since);
+    let work = Work { since, ..next.work };
+    Next { work, ..next }
+}
+
+/// Now, but never before or at `since`, also if the clock of the computer went back meanwhile.
+/// So an answer from a window that still shows the time before doesn't count any more.
+pub(super) fn after_that(since: Timestamp, now: Timestamp) -> Timestamp {
+    let later = since.saturating_add(SignedDuration::from_millis(1));
+    later.map_or(now, |later| later.max(now))
+}
+
+fn after(work: Work, event: &Event, turn: Turn<'_>) -> Next {
     match event {
         Event::Ended { step, end, spent } => turn.ended(work, *step, end, *spent),
         Event::Found { step, found, spent } => turn.found(work, *step, found, *spent),

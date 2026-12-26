@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
@@ -51,6 +52,8 @@ pub enum FirstLook {
 pub struct Asked {
     pub job: StepJob,
     pub story: Fingerprint,
+    /// When it had changed for the last time.
+    pub updated: Option<Timestamp>,
     pub left_out: Vec<LeftOut>,
     /// What was known about the story before.
     pub known: Option<ReadyRecord>,
@@ -179,6 +182,7 @@ impl Judge for Words {
         };
         Ok(FirstLook::Ask(Box::new(Asked {
             story: print,
+            updated: story.updated,
             left_out: left_out(&story, text.as_deref()),
             known,
             job: StepJob {
@@ -211,7 +215,8 @@ impl Judge for Words {
         let left_out = asked.left_out.clone();
         let found =
             ReadyRecord::by_agent(print.clone(), program, answer, left_out, self.clock.now())
-                .with_repo(&saved.work.repo);
+                .with_repo(&saved.work.repo)
+                .with_updated(asked.updated);
         let answer = self.remember(saved, found, asked.known.as_ref()).await;
         let now = tokio::select! {
             biased;
@@ -246,7 +251,8 @@ impl Words {
         match rules(story) {
             Some(Readiness::Unknown) => Some(ReadyAnswer::default()),
             Some(readiness) => {
-                let found = ReadyRecord::by_rules(print.clone(), readiness, self.clock.now());
+                let found = ReadyRecord::by_rules(print.clone(), readiness, self.clock.now())
+                    .with_updated(story.updated);
                 Some(self.remember(saved, found, before.as_ref()).await)
             }
             // A new version of our rules may see it in another way.
@@ -271,8 +277,10 @@ impl Words {
         };
         let print = found.story.clone();
         // What came meanwhile can be about a newer text than this one.
-        let is_newer = |kept: &ReadyRecord| !kept.is_about(&print) && Some(kept) != before;
-        if kept.as_ref().is_some_and(is_newer) {
+        if kept
+            .as_ref()
+            .is_some_and(|kept| kept.is_newer_than(&found, before))
+        {
             return answer;
         }
         let Some(record) = found.or_kept(kept, &print) else {
@@ -311,7 +319,7 @@ impl Anyway {
         if asked.answer == self.answer {
             let now = hub.outside.clock.now();
             let mine = ReadyRecord::by_me(asked.story, Readiness::Ready, now);
-            save(book, &self.saved, mine).await;
+            save(book, &self.saved, mine.with_updated(asked.updated)).await;
         }
     }
 }

@@ -523,10 +523,14 @@ impl Data {
 /// A story with only the fields that were asked for.
 pub(super) fn shown(issue: &Issue, asked: &str) -> Value {
     let fields = issue.fields.as_object().into_iter().flatten();
-    let fields: serde_json::Map<_, _> = fields
+    let mut fields: serde_json::Map<_, _> = fields
         .filter(|(name, _)| asked.split(',').any(|x| x == *name))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
+    if asked.split(',').any(|x| x == "updated") {
+        let time = issue.updated.strftime("%Y-%m-%dT%H:%M:%S.%3f+0000");
+        fields.insert("updated".into(), json!(time.to_string()));
+    }
     json!({"id": issue.id.to_string(), "key": issue.key, "fields": fields})
 }
 

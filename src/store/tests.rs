@@ -45,6 +45,8 @@ pub fn story(key: &str) -> Story {
         criteria: vec!["It takes cards".into()],
         comments: Vec::new(),
         readiness: Readiness::Ready,
+        updated: None,
+        mark: None,
     }
 }
 

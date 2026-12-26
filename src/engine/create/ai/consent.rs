@@ -21,6 +21,40 @@ const ROUNDS: usize = 4;
 struct Consent {
     account: Account,
     target: AiTarget,
+    /// Before there were others, a yes was only about writing.
+    #[serde(default, skip_serializing_if = "Purpose::is_write")]
+    purpose: Purpose,
+}
+
+/// What a program gets the texts for. Each one shows it something else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Purpose {
+    #[default]
+    Write,
+    /// Whether a story can be started.
+    Check,
+}
+
+impl Purpose {
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "Serde calls it so")]
+    fn is_write(&self) -> bool {
+        *self == Self::Write
+    }
+
+    /// The start of the question, for a program and a project.
+    fn question(self, name: &str, project: &str) -> String {
+        match self {
+            Self::Write => format!(
+                "May {name} write stories for {project}? It gets your note, your template, and \
+                 titles and texts of stories from Jira."
+            ),
+            Self::Check => format!(
+                "May {name} check whether stories of {project} are ready? It gets each story that \
+                 you check from Jira: its text, its comments, and the names of its files and \
+                 linked stories. Each check counts towards your usage."
+            ),
+        }
+    }
 }
 
 pub(super) enum Chosen {
@@ -35,7 +69,7 @@ impl AiDesk {
     pub(super) async fn choose(
         &self,
         account: &Account,
-        project: &str,
+        (project, purpose): (&str, Purpose),
         rules: &Rules,
         agreed: Option<&AiTarget>,
     ) -> Result<Chosen, String> {
@@ -61,6 +95,7 @@ impl AiDesk {
             let consent = Consent {
                 account: account.clone(),
                 target: target.clone(),
+                purpose,
             };
             if agreed == Some(&target) {
                 self.remember(consent).await;
@@ -69,7 +104,12 @@ impl AiDesk {
             if at == 0 && self.has(consent).await {
                 return Ok(Chosen::Go(choice));
             }
-            let question = question(&choice, &status, project, &problems);
+            let question = question(
+                &choice,
+                &status,
+                &purpose.question(program.name(), project),
+                &problems,
+            );
             return Ok(Chosen::Ask(question, target));
         }
         if problems.is_empty() {
@@ -161,8 +201,7 @@ fn provider(choice: &Choice) -> Option<&str> {
     (choice.program == Program::OpenCode).then_some(provider)
 }
 
-fn question(choice: &Choice, status: &Status, project: &str, problems: &[String]) -> String {
-    let name = choice.program.name();
+fn question(choice: &Choice, status: &Status, ask: &str, problems: &[String]) -> String {
     let own = match choice.program {
         Program::Claude => "Anthropic, or the service you logged in to",
         Program::Copilot => "GitHub",
@@ -177,10 +216,7 @@ fn question(choice: &Choice, status: &Status, project: &str, problems: &[String]
     } else {
         places.join(", ")
     };
-    let ask = format!(
-        "May {name} write stories for {project}? It gets your note, your template, and titles and \
-         texts of stories from Jira. They go to: {place}."
-    );
+    let ask = format!("{ask} They go to: {place}.");
     let mut lines = problems.to_vec();
     lines.push(ask);
     lines.extend(status.notes.iter().cloned());

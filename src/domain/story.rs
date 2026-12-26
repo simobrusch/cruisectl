@@ -5,6 +5,8 @@ use std::fmt;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::StoryMark;
+
 /// Jira's own ID of a story. It stays when the story gets another key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct IssueId(pub String);
@@ -66,6 +68,12 @@ pub struct Story {
     pub criteria: Vec<String>,
     pub comments: Vec<Comment>,
     pub readiness: Readiness,
+    /// When something in it changed for the last time, if its source tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<Timestamp>,
+    /// What somebody has found out about whether it can be started. Only a snapshot has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Box<StoryMark>>,
 }
 
 /// Whether a story can be started.

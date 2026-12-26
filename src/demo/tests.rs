@@ -10,6 +10,7 @@ use crate::ports::{
 };
 
 mod changes;
+mod checks;
 mod deeds;
 mod details;
 mod github;
@@ -89,6 +90,7 @@ fn reasons(items: &[WorkItem]) -> Vec<(String, &str)> {
             let item = match &w.item {
                 ItemRef::Story(key) => key.to_string(),
                 ItemRef::Pr(id) => id.to_string(),
+                ItemRef::Work(id) => panic!("a demo has no work {id:?}"),
                 ItemRef::Run(id) => format!("run {id}"),
             };
             (item, w.reason.as_str())

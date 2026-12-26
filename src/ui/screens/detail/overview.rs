@@ -4,14 +4,13 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::Context;
-use super::agent;
 use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
 use super::waiting::{Wait, waits};
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
-use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
+use super::{Context, agent, readiness, work};
+use crate::domain::{Cleanliness, Link, MergeState, Pr, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
 
@@ -22,13 +21,21 @@ pub fn draw(doc: &mut Doc, subject: &Subject, context: &Context) {
     if let Some(story) = subject.story {
         draw_story(doc, subject, story);
     }
-    if subject.story.is_some() || !subject.sessions.is_empty() {
-        match subject.newest_session() {
-            Some(session) => {
-                let (agent, state) = agent::state(session, context);
-                doc.field_with("Agent", agent, state);
-            }
-            None => doc.field("Agent", vec![Span::raw("None")]),
+    if subject.story.is_some() || !subject.sessions.is_empty() || !subject.works.is_empty() {
+        let works = subject.works.iter().map(|x| work::head(x, context));
+        let session = subject.newest_session();
+        let session = session.map(|session| agent::state(session, context));
+        let agents: Vec<_> = works.chain(session).collect();
+        if agents.is_empty() {
+            let nobody = if subject.knows_works() {
+                "None"
+            } else {
+                "Not known yet"
+            };
+            doc.field("Agent", vec![Span::raw(nobody)]);
+        }
+        for (agent, state) in agents {
+            doc.field_with("Agent", agent, state);
         }
     }
     if subject.prs.is_empty() {
@@ -124,17 +131,8 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     for (label, value) in rows.into_iter().chain(place) {
         doc.field(label, vec![Span::raw(value)]);
     }
-    let (text, style) = readiness(&story.readiness, doc.theme);
+    let (text, style) = readiness::row(story, doc.theme);
     doc.long_field("Readiness", &text, style);
-}
-
-fn readiness(readiness: &Readiness, theme: Theme) -> (String, Style) {
-    match readiness {
-        Readiness::Unknown => ("Not checked yet".into(), Style::new()),
-        Readiness::Ready => ("✓ Ready".into(), theme.good()),
-        Readiness::Unclear(why) => (format!("! Unclear: {why}"), theme.warning()),
-        Readiness::TooBig(why) => (format!("! Too big: {why}"), theme.warning()),
-    }
 }
 
 fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {

@@ -92,7 +92,12 @@ impl Host {
 impl Engine {
     /// The place where works are saved.
     pub(super) fn book(&self) -> StoreBook {
-        StoreBook::new(self.lock().store.shared())
+        let engine = self.weak();
+        StoreBook::new(self.lock().store.shared()).telling(move |ready| {
+            if let Some(engine) = engine.upgrade() {
+                engine.learn_mark(ready);
+            }
+        })
     }
 
     /// Whether an engine before has left works that aren't over, or may have.

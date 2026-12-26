@@ -92,6 +92,9 @@ impl Engine {
         {
             turns.close(why.clone());
         }
+        if let Ok(story) = &answer {
+            self.compare_mark(login, story);
+        }
         answer.map(Box::new).map_err(|error| silence(&error))
     }
 }

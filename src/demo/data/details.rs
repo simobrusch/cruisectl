@@ -43,6 +43,7 @@ pub(in crate::demo) fn details(
         attachments: Vec::new(),
         url: String::new(),
         closed: Closed::default(),
+        updated: None,
     };
     let details = match key.0.as_str() {
         COLORFUL => webhooks(plain, stories),

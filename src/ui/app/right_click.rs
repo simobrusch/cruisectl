@@ -75,6 +75,8 @@ impl App {
         let entries = entries.chain(self.run_entries());
         let entries = entries.chain(self.pr_entries());
         let entries = entries.chain(fixed.into_iter().filter_map(entry));
+        // Below the rest, because a small window shows only the first ones at once.
+        let entries = entries.chain(self.ready_entries());
         let title = subject.name().unwrap_or_else(|| "What to do".into());
         let entries = entries.collect();
         let menu = Menu::new(title, entries, subject);

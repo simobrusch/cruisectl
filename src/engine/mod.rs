@@ -26,6 +26,7 @@ pub(crate) mod lock;
 pub(crate) mod log;
 mod login;
 mod look;
+mod marks;
 mod order;
 mod own_thread;
 mod pace;

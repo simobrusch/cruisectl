@@ -16,7 +16,7 @@ use std::process::Output;
 use std::time::Instant;
 
 use cruisectl::domain::work::{HandOver, WorkRequest};
-use cruisectl::domain::{Action, Snapshot, StoryKey};
+use cruisectl::domain::{Action, Reviewer, Snapshot, StoryKey};
 use cruisectl::engine::lifecycle::{EngineError, run_engine};
 use cruisectl::paths::Profile;
 use cruisectl::ports::not_connected;
@@ -440,6 +440,13 @@ async fn no_story_can_be_handed_over_yet() {
         me: None,
         repo: "shop/pay".into(),
         agent: None,
+        model: None,
+        branch: "feat/PAY-1".into(),
+        reviewer: Reviewer {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            model: None,
+        },
     });
     let request = Box::new(request);
     client

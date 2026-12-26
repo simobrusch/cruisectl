@@ -71,7 +71,9 @@ impl App {
             }
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             // Their forms take the keys, so there has to be something to look at.
-            Cmd::Link | Cmd::Merge | Cmd::OpenPr | Cmd::StartRun if self.shows_no_item() => {
+            Cmd::Link | Cmd::Merge | Cmd::OpenPr | Cmd::StartRun | Cmd::Ready(_)
+                if self.shows_no_item() =>
+            {
                 self.messages.inform(NOT_HERE);
             }
             Cmd::Help => {
@@ -153,6 +155,9 @@ impl App {
         if let Some(effects) = self.run_on_session(cmd) {
             return effects;
         }
+        if let Some(effects) = self.run_on_works(cmd) {
+            return effects;
+        }
         // Below what was said about a pull request, a comment is for that one, and on its
         // lines for those.
         let is_for_pr = cmd == Cmd::Comment && (self.is_in_talk() || self.is_in_code());
@@ -165,6 +170,9 @@ impl App {
         }
         if cmd == Cmd::StartAgent {
             return self.begin_agent();
+        }
+        if let Cmd::Ready(cmd) = cmd {
+            return self.run_ready(cmd);
         }
         let unsent = self.unsent_at_cursor().filter(|_| cmd == Cmd::Open);
         if let Some(id) = unsent {

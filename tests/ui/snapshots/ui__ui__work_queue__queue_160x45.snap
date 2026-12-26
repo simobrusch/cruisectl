@@ -1,0 +1,48 @@
+---
+source: tests/ui/work_queue.rs
+expression: ui.text()
+---
+ Sprint 42   4 days left                                                                                                     6 need you   1 working   3 waiting
+ My work  Board  Backlog  Pipelines  Agents  Queue  Log                                                                                          synced 20s ago
+ a Go on   x Drop   / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Needs you  1
+   ?    PAY-133    Audit log endpoint       shop/billing-api    asks you           2h
+
+ At work  1
+   ●    PAY-151    Add rate limit           shop/billing-api    working            8m
+
+ Waits to begin  3
+   ○    PAY-155    Cache customer lookup    shop/billing-api    waits to begin    50m
+   ○    PAY-157    Improve errors           shop/billing-api    waits to begin    12m
+   ○    PAY-158    Update API docs          shop/billing-api    waits to begin     3m
+
+ With the team  1
+   ○    PAY-142    Retry failed webhooks    shop/billing-api    with the team      3h
+
+ Ended  2
+   ✓    PAY-148    Fix date parsing         shop/billing-api    merged            15h
+   –    PAY-139    Rename export columns    shop/billing-api    dropped            2d
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or take over.

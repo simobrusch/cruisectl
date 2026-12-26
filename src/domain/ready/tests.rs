@@ -311,6 +311,7 @@ fn a_record_is_saved_as_json() {
         at: at(2),
         left_out: vec![LeftOut::Guide],
         repo: None,
+        updated: None,
     };
     assert_eq!(record, expected);
     assert_eq!(serde_json::to_string(&record).expect("JSON"), saved);

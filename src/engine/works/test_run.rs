@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 
 use super::outside::Tested;
 use crate::agent::TestStop;
-use crate::domain::work::Tree;
+use crate::clean::{clean, clean_lines};
+use crate::domain::work::{SeenTests, TestsEnd, Tree};
 use crate::store::{Loaded, Note};
 
 /// There is only one for each work: the last one counts.
 const ID: &str = "tests";
 const VERSION: u32 = 1;
+/// In bytes, of what the user sees of it.
+const MOST_OUTPUT: usize = 64 * 1024;
 /// In bytes, for a reviewer.
 const MOST_NAMES: usize = 64 * 1024;
 
@@ -89,9 +92,8 @@ pub(super) fn said_about(notes: &Loaded<Note>, files: &Tree) -> Option<Value> {
     }))
 }
 
-/// How the last run failed, for the agent that has to repair it. An error means that
-/// nobody can read what it said.
-pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
+/// The last run. An error means that nobody can read what it said.
+fn last(notes: &Loaded<Note>) -> Result<Option<Kept>, ()> {
     let Some(note) = notes.items.iter().find(|note| note.id == ID) else {
         // It can be the one that couldn't be read.
         return if notes.problems.is_empty() {
@@ -103,10 +105,45 @@ pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
     if note.version != VERSION {
         return Err(());
     }
-    let kept: Kept = serde_json::from_value(note.json.clone()).map_err(drop)?;
-    if kept.passed != Some(false) {
+    serde_json::from_value(note.json.clone()).map_err(drop)
+}
+
+/// The last run, for the user. An error means the same as in [`failure`].
+pub(super) fn seen(notes: &Loaded<Note>) -> Result<Option<SeenTests>, ()> {
+    let Some(kept) = last(notes)? else {
         return Ok(None);
-    }
+    };
+    let how = match (kept.passed, kept.code) {
+        (None, _) => TestsEnd::NotRun,
+        (Some(true), _) => TestsEnd::Passed,
+        _ if kept.is_time_up => TestsEnd::TimeUp,
+        (_, Some(code)) => TestsEnd::Code(code),
+        (_, None) => TestsEnd::Signal,
+    };
+    Ok(Some(SeenTests {
+        command: kept.command.as_deref().map(clean),
+        how,
+        output: clean_lines(end_of(&kept.output, MOST_OUTPUT)),
+        blocked: kept.blocked.iter().map(|text| clean(text)).collect(),
+        is_memory_open: kept.is_memory_open,
+        at: kept.at,
+    }))
+}
+
+/// At most so many bytes from the end.
+fn end_of(text: &str, most: usize) -> &str {
+    let from = text.len().saturating_sub(most);
+    let from = (from..=text.len()).find(|at| text.is_char_boundary(*at));
+    &text[from.unwrap_or(0)..]
+}
+
+/// How the last run failed, for the agent that has to repair it. An error means that
+/// nobody can read what it said.
+pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
+    let failed = last(notes)?.filter(|kept| kept.passed == Some(false));
+    let Some(kept) = failed else {
+        return Ok(None);
+    };
     let how = match kept.code {
         _ if kept.is_time_up => "It took too long and was ended".into(),
         Some(code) => format!("It ended with the code {code}"),

@@ -255,6 +255,9 @@ pub enum StoryRequest {
     Shown { notice: Uuid },
     /// Something with an AI program.
     Ai(AiRequest),
+    /// The user's own word that an agent can start on this story, or that they take that
+    /// back.
+    SayReady { key: StoryKey, is_ready: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

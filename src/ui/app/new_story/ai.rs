@@ -21,6 +21,9 @@ const NOTHING_WENT: &str = "Nothing was sent.";
 const NOTE_IS_THERE: &str = "Nothing was sent. Your note is a draft in :backlog.";
 const NOTES_ARE_THERE: &str = "Nothing was sent. Your notes are drafts in :backlog.";
 const LOOKS: &str = "The AI looks for stories that are missing. Type :ai again to stop it.";
+const CHECKS: &str = "The story is being checked. Type :ready on it again to stop that.";
+const LOST_CHECK: &str =
+    "The engine stopped while a story was checked. Type :ready to start again.";
 const LOST: &str = "The engine stopped while an AI was writing. Your note is a draft in :backlog, \
                     unless Jira has the story already.";
 const LOST_NOTE: &str = "The engine stopped before your note was saved. Press : and then Up to get it \
@@ -71,13 +74,20 @@ impl App {
         self.send_to_ai(account, request)
     }
 
-    fn send_to_ai(&mut self, account: Option<JiraAccount>, request: AiRequest) -> Vec<Effect> {
+    pub(in crate::ui::app) fn send_to_ai(
+        &mut self,
+        account: Option<JiraAccount>,
+        request: AiRequest,
+    ) -> Vec<Effect> {
         if self.engine != Engine::Connected {
             self.note = Some(Note::NoEngine);
             return Vec::new();
         }
-        let is_look = matches!(request, AiRequest::Suggest { .. });
-        self.messages.inform(if is_look { LOOKS } else { STARTS });
+        self.messages.inform(match request {
+            AiRequest::Suggest { .. } => LOOKS,
+            AiRequest::Check { .. } => CHECKS,
+            _ => STARTS,
+        });
         let story = StoryRequest::Ai(request.clone());
         let effect = self.ask(account.clone(), story, What::Ai, "The story");
         self.ai.asked.push(Request {
@@ -95,8 +105,7 @@ impl App {
             _ => None,
         });
         if let Some(id) = look {
-            let stop = StoryRequest::Ai(AiRequest::Stop { id });
-            return self.ask_about_card(id, stop, What::Other);
+            return self.stop_ai(id);
         }
         let request = AiRequest::Suggest {
             id: Uuid::new_v4(),
@@ -105,6 +114,19 @@ impl App {
         };
         let account = self.account();
         self.send_to_ai(account, request)
+    }
+
+    pub(in crate::ui::app) fn stop_ai(&mut self, id: Uuid) -> Vec<Effect> {
+        let stop = StoryRequest::Ai(AiRequest::Stop { id });
+        self.ask_about_card(id, stop, What::Other)
+    }
+
+    /// The check of this story that has no answer yet.
+    pub(in crate::ui::app) fn check_under_way(&self, key: &StoryKey) -> Option<Uuid> {
+        self.ai.asked.iter().find_map(|one| match &one.wanted {
+            AiRequest::Check { id, story, .. } if story == key => Some(*id),
+            _ => None,
+        })
     }
 
     /// The epic of the story that the user looks at.
@@ -123,6 +145,10 @@ impl App {
         let mut asked = self.ai.asked.iter();
         if asked.any(|one| matches!(one.wanted, AiRequest::Suggest { .. })) {
             return Some("AI looks for stories");
+        }
+        let mut asked = self.ai.asked.iter();
+        if asked.any(|one| matches!(one.wanted, AiRequest::Check { .. })) {
+            return Some("Checking a story");
         }
         let mut unsaved = self.snapshot.iter().flat_map(|s| &s.unsaved);
         let is_writing = unsaved.any(|story| matches!(story.stage, UnsavedStage::AiWrites(_)));
@@ -348,7 +374,9 @@ impl App {
         let ids = notes_of(request);
         let mut unsaved = self.snapshot.iter().flat_map(|s| &s.unsaved);
         let is_saved = unsaved.any(|story| story.is_on_disk && ids.contains(&story.id));
-        if ids.is_empty() {
+        if matches!(request, AiRequest::Check { .. }) {
+            LOST_CHECK
+        } else if ids.is_empty() {
             LOST_LOOK
         } else if self.ideas_with(request).is_some() {
             LOST_PICKS
@@ -401,6 +429,11 @@ fn with_consent(request: AiRequest, target: AiTarget) -> AiRequest {
         AiRequest::Suggest { id, epic, .. } => AiRequest::Suggest {
             id,
             epic,
+            agreed: Some(target),
+        },
+        AiRequest::Check { id, story, .. } => AiRequest::Check {
+            id,
+            story,
             agreed: Some(target),
         },
         other => other,

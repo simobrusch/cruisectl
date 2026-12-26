@@ -32,6 +32,8 @@ pub struct StoryDetails {
     /// The page of the story. Check it before you open it.
     pub url: String,
     pub closed: Closed,
+    /// When something in the story changed for the last time, if its source tells.
+    pub updated: Option<Timestamp>,
 }
 
 impl StoryDetails {

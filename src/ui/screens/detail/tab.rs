@@ -54,13 +54,25 @@ pub(super) fn first_place(item: &ItemRef, s: &Snapshot) -> (Tab, Option<PrId>) {
     let Some(subject) = Subject::find(item, s) else {
         return (Tab::Overview, None);
     };
+    if matches!(item, ItemRef::Work(_)) {
+        return (Tab::Agent, None);
+    }
+    // Nothing goes on without the user, so that comes before what they can do themselves.
+    if subject.works.iter().any(|work| work.needs_user()) {
+        return (Tab::Agent, shown_pr(item));
+    }
     let (tab, pr) = tab_of_prs(&subject).map_or_else(
         || (tab_without_prs(&subject), None),
         |(tab, pr)| (tab, Some(pr.id.clone())),
     );
+    (tab, shown_pr(item).or(pr))
+}
+
+/// The pull request that the user has chosen.
+fn shown_pr(item: &ItemRef) -> Option<PrId> {
     match item {
-        ItemRef::Pr(id) => (tab, Some(id.clone())),
-        _ => (tab, pr),
+        ItemRef::Pr(id) => Some(id.clone()),
+        _ => None,
     }
 }
 
@@ -101,6 +113,7 @@ fn tab_without_prs(subject: &Subject) -> Tab {
     match subject.newest_session().map(|session| &session.state) {
         Some(SessionState::Finished | SessionState::Ended(How::Stopped)) => Tab::Overview,
         Some(_) => Tab::Agent,
+        None if subject.works.iter().any(|work| !work.phase.is_over()) => Tab::Agent,
         None if subject.is_done() => Tab::Overview,
         None if is_unclear || subject.is_unstarted() => Tab::Story,
         None => Tab::Overview,
