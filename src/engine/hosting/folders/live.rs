@@ -143,7 +143,7 @@ impl LiveFolders for GitFolders {
             });
         }
         let imported = folders.import(&folder).await.map_err(failed)?;
-        let merge = "Merge them there with: git merge refs/agent/head";
+        let merge = "Merge them there with \"git merge refs/agent/head\".";
         Ok(match imported {
             Imported::Nothing => None,
             Imported::Commits { .. } => {

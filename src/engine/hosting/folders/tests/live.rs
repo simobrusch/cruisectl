@@ -150,7 +150,7 @@ async fn after_commits_of_both_the_user_hears_how_an_agent_can_start_again() {
         let folder = opening.place.folder.display().to_string();
         assert_eq!(between(&why, "The folder for that is ", ". If"), folder);
         if wants_them {
-            let command = between(&why, "with: git ", ". ");
+            let command = between(&why, "with \"git ", "\".");
             fs::remove_file(opening.place.folder.join("agent.rs")).expect("remove");
             git(&command.split(' ').collect::<Vec<_>>());
         } else {
@@ -360,7 +360,7 @@ async fn commits_of_both_are_kept_and_the_user_can_merge_them() {
         "{told}"
     );
     assert_eq!(site.head(&opening.place), own, "nothing is replaced");
-    let (_, command) = told.split_once("git ").expect("a command");
+    let command = between(&told, "with \"git ", "\".");
     fs::remove_file(opening.place.folder.join("agent.rs")).expect("remove");
     git(&command.split(' ').collect::<Vec<_>>());
     assert!(git(&["log", "--format=%s"]).contains("agent.rs"));

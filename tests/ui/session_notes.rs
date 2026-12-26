@@ -30,7 +30,7 @@ fn with_agent(state: SessionState) -> Snapshot {
                 .into(),
             format!(
                 "You and the agent both made commits, so its own are not on the branch \
-                 feat/PAY-155-cache-customer-lookup yet. Merge them there with: {MERGE}"
+                 feat/PAY-155-cache-customer-lookup yet. Merge them there with \"{MERGE}\"."
             ),
             format!("Its files are in {FOLDER}."),
         ],
