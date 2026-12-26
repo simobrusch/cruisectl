@@ -146,8 +146,7 @@ impl Judge for Words {
             return Err(again("nobody knows its conversation"));
         };
         // Without a yes of the settings, nothing else is even read.
-        let means = self.sources.means(saved, record.step).await?;
-        let limits = limits_of(&means, saved)?;
+        self.sources.means(saved, record.step).await?;
         let mut pauses = PAUSES.into_iter();
         let (story, print, known) = loop {
             let story = self.sources.story(saved).await?;
@@ -172,6 +171,9 @@ impl Judge for Words {
             parts.extend(guide.left_out.into_iter().map(Into::into));
         }
         let shape = Some(job.shape.schema());
+        // The story can take minutes. What the user has changed meanwhile counts.
+        let means = self.sources.means(saved, record.step).await?;
+        let limits = limits_of(&means, saved)?;
         Ok(FirstLook::Ask(Box::new(Asked {
             story: print,
             left_out: left_out(&story, text.as_deref()),

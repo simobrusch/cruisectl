@@ -951,6 +951,27 @@ async fn an_agent_that_is_not_allowed_never_sees_the_story() {
     assert_eq!((asked(&stage), records(&stage)), ((0, 0), vec![]));
 }
 
+/// Jira can take minutes, and until then the user can change their mind.
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_is_forbidden_while_the_story_is_read_never_starts() {
+    let (stage, id) = office([], 0).await;
+    *team(&stage).story_takes.lock().expect("a time") = Duration::from_secs(120);
+    stage.until_step(id, Step::Readiness).await;
+    sleep(Duration::from_secs(60)).await;
+    let why = "Your settings don't allow it any more";
+    let forbidden = Failure {
+        why: why.into(),
+        again: false,
+    };
+    *team(&stage).means.lock().expect("means") = Err(forbidden);
+
+    let hold = stage.until_held(id).await;
+
+    let (step, why) = (Step::Readiness, why.into());
+    assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
+    assert_eq!(asked(&stage), (0, 0));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_full_disk_costs_a_second_look_at_most() {
     let (stage, id) = office([unclear()], 0).await;
