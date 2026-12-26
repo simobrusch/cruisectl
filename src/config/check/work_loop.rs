@@ -9,6 +9,8 @@ use crate::config::LoopConfig;
 use crate::domain::Effort;
 
 const EFFORT_MESSAGE: &str = "\"copilot_review\" must be \"off\", \"lite\" or \"balanced\".";
+const TEMPLATE_MESSAGE: &str =
+    "\"pr_template\" must be the path of a file in the repo, like docs/pr.md.";
 const PARTS: [&str; 3] = ["{type}", "{key}", "{title}"];
 
 impl Checker<'_> {
@@ -92,6 +94,17 @@ impl Checker<'_> {
         };
         self.report(at, message);
         None
+    }
+
+    pub(super) fn pr_template(&mut self, repo: &DeTable<'_>) -> Option<String> {
+        let (path, at) = self.text(repo, "pr_template")?;
+        let path = path.trim().trim_start_matches("./");
+        let is_inside = !path.is_empty() && path.split('/').all(|part| !["", ".."].contains(&part));
+        if !is_inside || path.contains(char::is_control) {
+            self.report(at, TEMPLATE_MESSAGE);
+            return None;
+        }
+        Some(path.into())
     }
 
     pub(super) fn review_column(&mut self, repo: &DeTable<'_>) -> Option<String> {

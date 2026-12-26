@@ -86,6 +86,12 @@ pub struct RepoConfig {
     /// The pattern for the titles of their pull requests. Without it, the usual one
     /// of the repo counts.
     pub pr_title: Option<String>,
+    /// The template for their descriptions, as a path in the repo. Without it, the usual
+    /// one counts.
+    pub pr_template: Option<String>,
+    /// Whether their titles, commits and descriptions may tell everybody about a story.
+    /// It only matters for a repo that is public.
+    pub public_story: bool,
     /// The column of the stories that wait for the team. Without it, one is found by
     /// its name.
     pub review_column: Option<String>,
