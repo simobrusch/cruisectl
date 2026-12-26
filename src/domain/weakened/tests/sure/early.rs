@@ -277,9 +277,13 @@ fn a_return_before_the_check_is_a_doubt_in_go() {
             ),
         ],
     );
-    let in_loop = "func TestB(t *testing.T) {\nfor _, c := range cards {\nif c.old { return }\n\
-                   t.Run(\"visa\", func(t *testing.T) { t.Fatal(1) })\n}\n}";
-    check("p_test.go", "visa", &[(Unsure, in_loop)]);
+    for jump in ["return", "continue", "break"] {
+        let in_loop = format!(
+            "func TestB(t *testing.T) {{\nfor _, c := range cards {{\nif c.old {{ {jump} }}\n\
+             t.Run(\"visa\", func(t *testing.T) {{ t.Fatal(1) }})\n}}\n}}"
+        );
+        check("p_test.go", "visa", &[(Unsure, &in_loop)]);
+    }
     // What stands behind the part changes nothing for it.
     let behind = "func TestB(t *testing.T) {\nt.Run(\"visa\", func(t *testing.T) { t.Fatal(1) })\n\
                   if testing.Short() { return }\nb()\n}";

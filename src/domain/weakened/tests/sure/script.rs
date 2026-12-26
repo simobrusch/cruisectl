@@ -330,10 +330,10 @@ fn a_skip_that_nobody_can_place_is_a_doubt() {
                 Unsure,
                 "test('a', t => { cards.forEach(() => t.skip()); expect(b()).toBe(1); });",
             ),
-            (Unsure, "test('a', t => { b(t.skip); });"),
+            (Unsure, "test('a', t => { b(t.skip); expect(1).toBe(1); });"),
             (
                 Unsure,
-                "test('a', t => { try { t.skip(); } finally { b(); } });",
+                "test('a', t => { try { t.skip(); } finally { b(); } expect(1).toBe(1); });",
             ),
             (
                 Unsure,
@@ -480,7 +480,10 @@ fn a_test_of_javascript_in_other_code_is_a_doubt() {
                 Unsure,
                 "function f() {}\n/it('a', () => { return 1 })/.test(s);",
             ),
-            (Unsure, "const s = `${it('a', () => {})}`;"),
+            (
+                Unsure,
+                "const s = `${it('a', () => { expect(1).toBe(1); })}`;",
+            ),
             (Nothing, "const s = `it('a', () => {})`;"),
             (Nothing, "const s = `${\"it('a', () => {})\"}`;"),
             (Nothing, "<!-- it('a', () => {})\nit('b', () => {});"),

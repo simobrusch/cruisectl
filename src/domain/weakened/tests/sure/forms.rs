@@ -48,6 +48,8 @@ fn the_checks_of_rust_are_known() {
             "assert!(b(), \"{}\", if c() { return } else { 1 });",
         ],
     );
+    let named = "fn assert() {}\n#[test]\nfn a() { assert!(b()); }\n";
+    check("p.rs", "a", &[(Runs, named)]);
     let test = "#[test]\nfn a() { assert_eq!(b(), 1); }\n";
     let with = |line: &str| format!("{line}\n{test}");
     check(
@@ -115,6 +117,8 @@ fn the_checks_of_go_are_known() {
             "x.t.Error(1)",
             "cards.Equal(t, 1, b())",
             "assert.New(t)",
+            "assert.Equal(t, 1, b()).c()",
+            "t.Error(1).c()",
             "assert.ObjectsAreEqual(1, b())",
             "if docker() && b() != 1 { t.Error(1) }",
             "if false { t.Error(1) }",
@@ -128,8 +132,21 @@ fn the_checks_of_go_are_known() {
         ],
     );
     // Without the import, it could be anything.
-    let source = "package p\nfunc TestA(t *testing.T) {\n\tassert.Equal(t, 1, b())\n}";
-    check("p_test.go", "TestA", &[(Unsure, source)]);
+    let source = "func TestA(t *testing.T) {\n\tassert.Equal(t, 1, b())\n}";
+    let with = |line: &str| format!("package p\n{line}\n{source}");
+    check(
+        "p_test.go",
+        "TestA",
+        &[
+            (Unsure, &with("")),
+            (Runs, &with("import \"github.com/stretchr/testify/assert\"")),
+            (
+                Unsure,
+                &with("import other \"github.com/stretchr/testify/assert\""),
+            ),
+            (Unsure, &with("import \"cards/assert\"")),
+        ],
+    );
 }
 
 #[test]
@@ -154,6 +171,8 @@ fn the_checks_of_javascript_are_known() {
             "expect(b());",
             "expect(b()).to.be;",
             "expect(b()).to.equal;",
+            "expect(b()).total(1);",
+            "expect(b()), toBe(1);",
             "expect(b()).withContext('c');",
             "expect(b()).resolves.toBe(1);",
             "expect(b()).resolves.toBe(1).catch(() => {});",
@@ -199,7 +218,13 @@ fn where_a_check_of_javascript_comes_from_counts() {
             (Unsure, &expects("import { expect } from './cards.js';")),
             (Unsure, &expects("import { check as expect } from 'chai';")),
             (Unsure, &expects("const { expect } = require('./cards');")),
+            (Unsure, &expects("const { expect } = cards('chai');")),
             (Unsure, &expects("const expect = cards();")),
+            (Unsure, &expects("expect = cards();")),
+            (Unsure, &expects("const c = function (expect) {};")),
+            (Unsure, &expects("function c(d, expect) {}")),
+            (Unsure, &expects("const c = ({ expect }) => {};")),
+            (Unsure, &expects("const c = expect => {};")),
             (Unsure, &expects("function expect() {}")),
             // Its checks only count once somebody waits for them.
             (
@@ -228,6 +253,53 @@ fn where_a_check_of_javascript_comes_from_counts() {
             (Unsure, &line("assert.cards(b());")),
             (Unsure, &line("assert.equal(b(), 1).c();")),
             (Unsure, &line("assert.equal;")),
+        ],
+    );
+}
+
+#[test]
+fn a_return_of_a_function_in_a_test_ends_only_that() {
+    let script = ("it('a', () => {\n  ", "\n  expect(c()).toBe(1);\n});");
+    let sure = [
+        "const b = function* () { return; };",
+        "const b = async () => { return; };",
+    ];
+    lines("p.test.js", "a", script, &sure, &["if (b) { return; }"]);
+    let python = ("def test_a():\n    ", "\n    assert d()\n");
+    let sure = "if a:\n        def b():\n            return 1\n        c(b)";
+    let unsure = "if a:\n        def b():\n            return 1\n        return";
+    lines("test_p.py", "test_a", python, &[sure], &[unsure]);
+}
+
+/// The reason tells where to look.
+#[test]
+fn a_doubt_says_whether_a_return_or_a_check_is_the_matter() {
+    let why = |code: &str| {
+        let text = Text::Whole(format!("#[test]\nfn a() {{ {code} }}"));
+        let named = tests_named("p.rs", &text, &["a"], true, &mut Budget::default());
+        named.unsure[0].why
+    };
+    let returns = "it may end before it checks anything";
+    let unchecked = "no check that is known here surely runs in it";
+    assert_eq!(why("if b() { return; } assert!(c());"), returns);
+    assert_eq!(why("if b() { return; }"), returns);
+    assert_eq!(why("check_card();"), unchecked);
+    assert_eq!(why(""), unchecked);
+}
+
+/// Calling it runs none of its code.
+#[test]
+fn a_generator_that_nobody_asks_for_values_is_a_doubt() {
+    check(
+        "p.test.js",
+        "a",
+        &[
+            (Runs, "it('a', function () { expect(b()).toBe(1); });"),
+            (Unsure, "it('a', function* () { expect(b()).toBe(1); });"),
+            (
+                Unsure,
+                "it('a', async function *b() { expect(b()).toBe(1); });",
+            ),
         ],
     );
 }
@@ -271,6 +343,8 @@ fn the_checks_of_python_are_known() {
             "self.assertRaises(ValueError)",
             "cards.assertEqual(1, b())",
             "pytest.raises(ValueError)",
+            "pytest.raises(ValueError, match='c')",
+            "self.assertRaises(ValueError, msg='c')",
             "pytest.approx(1)",
             "x = pytest.raises(ValueError, b)",
             "with b():\n        assert c",
@@ -318,6 +392,7 @@ fn the_checks_of_java_are_known() {
             "assertThat(b()).isEqualTo(1);",
             "assertThat(b()).as(\"c\").hasSize(1).contains(2);",
             "assertThat(b(), is(1));",
+            "if (c()) b(); else assertEquals(1, 2);\n  assertEquals(1, b());",
         ],
         &[
             "assertPaid(b());",
@@ -325,6 +400,7 @@ fn the_checks_of_java_are_known() {
             "Cards.assertEquals(1, b());",
             "assertThat(b());",
             "assertThat(b()).as(\"c\");",
+            "assertThat(b()).c = d.isEmpty();",
             "assertThat(b()).usingRecursiveComparison();",
             "assertEquals(1, b()).c();",
             "verify(b).pay();",
@@ -351,6 +427,20 @@ fn the_checks_of_java_are_known() {
                 &with("import static org.junit.Assert.*;\nimport static cards.Checks.*;"),
             ),
             (Unsure, &with("import java.util.List;")),
+            (
+                Unsure,
+                &with(
+                    "import static org.junit.Assert.*;\nimport static cards.Checks.assertEquals;",
+                ),
+            ),
+            (
+                Runs,
+                &with("import junit.framework.TestCase;\nclass Cards extends TestCase {}"),
+            ),
+            (
+                Runs,
+                &with("import static org.junit.Assert.*;\nimport cards.*;"),
+            ),
             (Unsure, own),
         ],
     );
@@ -394,8 +484,18 @@ fn only_the_test_itself_can_skip_or_fail_before_a_return() {
         (Unsure, "cards.skip(1);"),
         (Unsure, "c.t.skip();"),
         (Unsure, "expect(1).toBe(1);"),
+        (Unsure, "t: skip();"),
     ] {
         check("p.test.js", "a", &[(expected, &script(line))]);
+    }
+    // What a table gives, and another value of the name, are no tester.
+    let skip = "if (!up) { t.skip(); return; } expect(1).toBe(2);";
+    for source in [
+        format!("it.each(cards)('a', t => {{ {skip} }});"),
+        format!("it('a', t => {{ {{ const t = cards(); }} {skip} }});"),
+        format!("it('a', (c, t) => {{ {skip} }});"),
+    ] {
+        check("p.test.js", "a", &[(Unsure, &source)]);
     }
     let python =
         "def test_a():\n  if not docker():\n    server.abort()\n    return\n  assert False";
@@ -422,6 +522,7 @@ fn what_stands_beside_a_sure_check_changes_nothing() {
             "loop { if c() { break; } }",
             "let x = c().map(|x| { if x { return 1; } 2 });",
             "let x = c().unwrap_or_else(|| 1) + 2;",
+            "let x = |x: u8| -> Result<u8, E> { return Ok(x); };",
         ],
         &[
             "loop { if c() { return; } }",

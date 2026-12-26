@@ -287,7 +287,7 @@ fn joined(scan: &Scan, (from, to): Range) -> Vec<Range> {
         // `for _, card := range []Card{{1}, {2}} {`
         let is_list = |((start, _), _): (Range, usize)| {
             scan.tongue() == Tongue::Go
-                && scan.code(start) == "for"
+                && scan.code(start) != "{"
                 && scan.code(it.from) == "{"
                 && !scan.is_first(it.from)
         };

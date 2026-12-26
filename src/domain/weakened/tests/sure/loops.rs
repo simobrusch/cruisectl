@@ -126,6 +126,7 @@ fn a_loop_over_a_written_list_of_python_is_sure() {
             "for x in [1, 2]: assert x",
             "for x in [1, 2]:\n        assert x\n    b()",
             "for x in [*cards, 1]:\n        assert x",
+            "for x in [1, 2]:\n        assert x\n    else:\n        b()",
         ],
         &[
             "for x in cards:\n        assert x",
@@ -138,6 +139,8 @@ fn a_loop_over_a_written_list_of_python_is_sure() {
             "for x in [1, 2][2:]:\n        assert x",
             "for x in [1, 2] if up else []:\n        assert x",
             "for x in up and [1, 2]:\n        assert x",
+            "if x in [1, 2]:\n        assert x",
+            "while x in [1, 2]:\n        assert x",
             "for x in [1, 2]:\n        if x:\n            continue\n        assert x",
             "for x in [1, 2]:\n        if x:\n            return\n        assert x",
             "for x in [1, 2]:\n        b(x)\n    else:\n        assert c",
@@ -154,12 +157,14 @@ fn a_loop_over_a_written_list_of_java_is_sure() {
         &[
             "for (int x : new int[] {1, 2}) { assertEquals(1, x); }",
             "for (final String x : new String[]{\"b\"}) { assertEquals(\"b\", x); }",
+            "for (int[] x : new int[][] {{1}, {2}}) { assertEquals(1, x[0]); }",
         ],
         &[
             "for (int x : cards) { assertEquals(1, x); }",
             "for (int x : new int[] {}) { assertEquals(1, x); }",
             "for (int x : new int[2]) { assertEquals(1, x); }",
             "for (int x : new Cards(1, 2)) { assertEquals(1, x); }",
+            "for (int x : new Cards() { { b(); } }) { assertEquals(1, x); }",
             "for (int i = 0; i < 2; i++) { assertEquals(1, i); }",
             "for (int x : new int[] {1, 2}) { if (x > 1) continue; assertEquals(1, x); }",
         ],

@@ -113,11 +113,11 @@ fn odd_code_of_go() {
         &[
             (
                 Unsure,
-                "func TestA(t *testing.T) { switch c { case 1: t.Skip() }; b() }",
+                "func TestA(t *testing.T) { switch c { case 1: t.Skip() }; t.Error(1) }",
             ),
             (
                 Unsure,
-                "func TestA(t *testing.T) { defer func() { t.Skip() }; b() }",
+                "func TestA(t *testing.T) { defer func() { t.Skip() }; t.Error(1) }",
             ),
             (
                 Unsure,
@@ -158,7 +158,7 @@ fn odd_code_of_java() {
             ),
             (
                 Unsure,
-                "class PTest { @Test void a() { switch (c) { case 1: assumeTrue(false); } } }",
+                "class PTest { @Test void a() { switch (c) { case 1: assumeTrue(false); } assertTrue(b()); } }",
             ),
             (
                 Unsure,

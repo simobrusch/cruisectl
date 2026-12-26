@@ -249,7 +249,6 @@ impl<'a> Sure<'a> {
             Tongue::Go => {
                 let is_known = scan.code(from + 1) == "."
                     && self.names.contains(&scan.code(from))
-                    && scan.is_word(from + 2)
                     && scan.code(from + 3) == "("
                     && scan.skip(from + 3) == to;
                 let of_test = || own(scan.code(from + 4)) && scan.code(from + 5) == ",";
@@ -384,7 +383,12 @@ impl<'a> Sure<'a> {
             return is_raise && scan.code(end) == ":";
         }
         let (first, last) = scan.inside(from + 3);
-        end == to && (!is_raise || scan.parts(first, last).len() > 1)
+        // `pytest.raises(NoMoney, match="card")` alone does nothing.
+        let given = scan.parts(first, last);
+        let is_called = given
+            .get(1)
+            .is_some_and(|part| scan.code(part.0 + 1) != "=");
+        end == to && (!is_raise || is_called)
     }
 
     /// `assertEquals(1, paid)` or `Assertions.assertEquals(1, paid)`
@@ -498,7 +502,7 @@ fn of_java<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
             _ => &[last],
         };
         let list = if is_known { &mut names } else { &mut others };
-        // Another package that gives all of its names could have these.
+        // What `import cards.*;` gives hides no name that is imported by itself.
         if is_known || is_static || last != "*" {
             list.extend(gives.iter().copied());
         }
@@ -511,7 +515,6 @@ fn of_java<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
     }
     let is_own = |i: &usize| {
         scan.code(i + 1) == "("
-            && scan.before(*i) != "."
             && scan.is_word(i.saturating_sub(1))
             && !matches!(scan.before(*i), "return" | "else")
     };
@@ -563,8 +566,11 @@ fn origins<'a>(scan: &Scan<'a>, name: &str) -> Vec<Option<&'a str>> {
     all
 }
 
-/// Whether a function is given this name: `({ expect }) => ...`, `(expect) => ...`.
+/// Whether a function is given this name: `({ expect }) => ...`, `expect => ...`.
 fn is_given(scan: &Scan, i: usize) -> bool {
+    if scan.code(i + 1) == "=" && scan.code(i + 2) == ">" {
+        return true;
+    }
     let mut open = scan.outer(i);
     for _ in 0..3 {
         let Some(at) = open else {

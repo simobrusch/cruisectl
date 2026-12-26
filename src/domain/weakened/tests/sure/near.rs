@@ -117,7 +117,7 @@ fn near_misses_of_java() {
     );
     let two = |outer: &str, inner: &str| {
         format!(
-            "class PTest {outer}{{ static class In {inner}{{ public void testA() {{ b(); }} }} }}"
+            "class PTest {outer}{{ static class In {inner}{{ public void testA() {{ assertTrue(b()); }} }} }}"
         )
     };
     check(

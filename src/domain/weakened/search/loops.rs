@@ -31,9 +31,7 @@ pub(super) fn code_of_loop(scan: &Scan, (from, to): Range) -> Option<Range> {
                 || is_filled(scan, list, "(")
                     && on_level(scan, scan.inside(list)).any(|i| scan.code(i) == ",");
             let colon = scan.skip(list);
-            let is_else = |i: usize| scan.code(i) == "else" && scan.is_first(i);
-            let has_else = on_level(scan, (colon, to)).any(is_else);
-            (is_list && scan.code(colon) == ":" && !has_else).then_some((colon + 1, to))
+            (is_list && scan.code(colon) == ":").then_some((colon + 1, to))
         }
         Tongue::Go => {
             // `[]int{1, 2}` and `[...]int{1, 2}`
@@ -42,9 +40,7 @@ pub(super) fn code_of_loop(scan: &Scan, (from, to): Range) -> Option<Range> {
             let is_list = scan.code(kind) == "[" && (size.0..size.1).all(|i| scan.code(i) == ".");
             let open = last_block(scan, (from, to))?;
             let list = scan.partner(open.checked_sub(1)?)?;
-            let is_type = |i: usize| scan.is_word(i) || ".*[{".contains(scan.code(i));
-            let is_plain = on_level(scan, (scan.skip(kind), list)).all(is_type);
-            (is_list && is_plain && is_filled(scan, list, "{")).then(|| block(scan, open, to))?
+            (is_list && is_filled(scan, list, "{")).then(|| block(scan, open, to))?
         }
         Tongue::Java => {
             // `new int[] {1, 2}`
@@ -52,9 +48,7 @@ pub(super) fn code_of_loop(scan: &Scan, (from, to): Range) -> Option<Range> {
             let start = behind(scan, (first, end), ":")?;
             let list = scan.partner(end.checked_sub(1)?)?;
             let is_list = scan.code(start) == "new"
-                && scan.is_word(start + 1)
-                && (scan.code(start + 2), scan.code(start + 3)) == ("[", "]")
-                && list == start + 4;
+                && (scan.code(start + 2), scan.code(start + 3)) == ("[", "]");
             (is_list && is_filled(scan, list, "{")).then(|| block(scan, end + 1, to))?
         }
     }

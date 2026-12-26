@@ -286,7 +286,7 @@ fn a_skip_in_a_test_of_python_counts_by_its_condition() {
                 Unsure,
                 "def test_a():\n  def c():\n    pytest.skip('x')\n  assert b(c)",
             ),
-            (Unsure, "def test_a():\n  b(pytest.skip)"),
+            (Unsure, "def test_a():\n  b(pytest.skip)\n  assert c()"),
             (
                 Unsure,
                 "def test_a():\n  if 1 == 2:\n    pytest.skip('x')\n  assert b()",

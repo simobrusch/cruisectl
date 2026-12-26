@@ -83,6 +83,7 @@ const IN_TEST: Runs = Runs::Unknown("it is inside of another test");
 const OTHER_CALL: Runs = Runs::Unknown("a function that isn't known here may make a test of it");
 const OTHER_NAME: Runs = Runs::Unknown("the file gives the function that makes it another meaning");
 const NO_CODE: Runs = Runs::Unknown("it has no code");
+const GENERATOR: Runs = Runs::Unknown("its function is a generator, so it may not run");
 const NO_VALUE: Runs = Runs::Unknown("its table may be empty");
 const IN_LOOP: Runs = Runs::Unknown("a loop skips it");
 const ENDS: Runs = Runs::Unknown("the file may end before it");
@@ -456,7 +457,13 @@ impl<'a> Script<'a> {
             .map(|i| scan.code(i))
             .collect();
         let skip = given_skip(scan, &[*part]);
-        let own_name = |name: &str| given.first() == Some(&name);
+        let own_name =
+            |name: &str| !has_table && given.first() == Some(&name) && !own.contains(name);
+        // `function* () { ... }` only runs once somebody asks it for values.
+        let head = part.0 + usize::from(scan.code(part.0) == "async");
+        if scan.code(head) == "function" && scan.code(head + 1) == "*" {
+            return GENERATOR;
+        }
         let mut runs = if scan.before(from) == "{" {
             self.early.whole((from, to), &own_name)
         } else {

@@ -178,7 +178,7 @@ fn a_part_that_nobody_surely_starts_is_a_doubt() {
             (Unsure, &format!("func later(t *testing.T) {{ {run} }}")),
             (
                 Unsure,
-                "func BenchmarkB(b *testing.B) { b.Run(\"takes visa\", func(b *testing.B) { c() }) }",
+                "func BenchmarkB(b *testing.B) { b.Run(\"takes visa\", func(b *testing.B) { b.Error(1) }) }",
             ),
             (
                 Unsure,
@@ -200,13 +200,13 @@ fn a_function_of_go_that_looks_like_a_test_is_a_doubt() {
         &[
             // With testify it runs, and without it not.
             (Unsure, "func (b Bank) TestA(t *testing.T) { t.Error(1) }"),
-            (Unsure, "func (s *Suite) TestA() { s.True(b()) }"),
+            (Unsure, "func (s *Suite) TestA() { s.Error(b()) }"),
             (Unsure, "func TestA(b *Bank) int { return 1 }"),
             (Unsure, "func TestA(t *testing.T) error { return nil }"),
             (Unsure, "func TestA(t testing.T) { t.Error(1) }"),
-            (Unsure, "func TestA() { b() }"),
+            (Unsure, "func TestA() { t.Error(1) }"),
             (Unsure, "func TestA[T any](t *testing.T) { b() }"),
-            (Unsure, "func TestA(t *testing.B) { b() }"),
+            (Unsure, "func TestA(t *testing.B) { t.Error(1) }"),
             (
                 Nothing,
                 "func testA(t *testing.T) {}\nvar b = `\nfunc TestA(t *testing.T) {}\n`",
@@ -264,7 +264,7 @@ fn a_skip_in_a_test_of_go_counts_by_its_condition() {
         (Unsure, "if 1 == 2 { t.Skip() }\nt.Error(1)"),
         (
             Unsure,
-            "// The part skips the test around it.\nt.Run(\"b\", func(tt *testing.T) { t.Skip() })",
+            "// The part skips the test around it.\nt.Run(\"b\", func(tt *testing.T) { t.Skip() })\nt.Error(1)",
         ),
     ];
     for (expected, code) in cases {
