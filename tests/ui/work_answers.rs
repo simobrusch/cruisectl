@@ -1,5 +1,7 @@
 //! What the user tells the works of agents.
 
+use std::time::Duration;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cruisectl::domain::weakened::WeakId;
 use cruisectl::domain::work::{
@@ -473,6 +475,56 @@ fn a_new_question_takes_no_answer_before_it_was_on_the_screen() {
     let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
     assert_eq!(asked_for(&ui.app.on_key(ctrl_s, now())), []);
     assert!(ui.shows("Which bank?"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.ctrl('s'));
+    assert_eq!(request, told(1, 1, answer("Use the mock")));
+}
+
+/// The second of two quick presses would answer a question that nobody has read.
+#[test]
+fn a_new_question_takes_no_answer_right_after_it_was_drawn() {
+    let (mut ui, number) = too_late();
+    show(&mut ui, asks_again());
+    ui.app.on_message(failed(number, MOVED_ON));
+    ui.buffer();
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let mut after = |milliseconds| {
+        let time = now() + Duration::from_millis(milliseconds);
+        asked_for(&ui.app.on_key(ctrl_s, time))
+    };
+    assert_eq!(after(150), []);
+    assert_eq!(after(399), []);
+    let sent = after(400);
+    let [(_, request)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(*request, told(1, 1, answer("Use the mock")));
+
+    // Who goes on writing loses no letter.
+    let (mut ui, number) = too_late();
+    show(&mut ui, asks_again());
+    ui.app.on_message(failed(number, MOVED_ON));
+    ui.key_after(100, KeyCode::Char('!'));
+    assert!(ui.shows("Use the mock!"), "{}", ui.text());
+}
+
+/// Such as after it has finished meanwhile.
+#[test]
+fn where_a_work_asks_nothing_any_more_no_question_is_named() {
+    let (mut ui, number) = too_late();
+    show(
+        &mut ui,
+        one(|x| {
+            x.phase = Phase::Clean;
+            x.hold = None;
+            x.since = ago(1);
+        }),
+    );
+    ui.app.on_message(failed(number, MOVED_ON));
+    let text = ui.text();
+    assert!(ui.shows("It asks nothing now."), "{text}");
+    assert!(ui.shows("Tell claude what to change"), "{text}");
+    assert!(!ui.shows("The question is another one now"), "{text}");
+    assert!(ui.shows("Use the mock"), "{text}");
     let (_, request) = asked_once(&ui.ctrl('s'));
     assert_eq!(request, told(1, 1, answer("Use the mock")));
 }

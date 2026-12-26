@@ -22,6 +22,7 @@ use crate::ui::text::{clean, wrap_quoted};
 const MOST: usize = 10_000;
 const EMPTY: &str = "Write something first.";
 const OTHER: &str = "The question is another one now. Read it, then send your answer again.";
+const NO_QUESTION: &str = "It asks nothing now. Send this only if something should still change.";
 const NOT_NOW: &str = "It takes no answer now. Ctrl+e opens your text in an editor, to copy it.";
 /// The rows for the title, the problem, the keys and a blank one.
 const FIXED_ROWS: u16 = 4;
@@ -120,7 +121,11 @@ impl AnswerForm {
             self.title = title(work, &self.story);
             self.is_refused = false;
         }
-        self.problem = Some(if self.is_open { OTHER } else { NOT_NOW });
+        self.problem = Some(match open.map(|work| &work.hold) {
+            Some(Some(_)) => OTHER,
+            Some(None) => NO_QUESTION,
+            None => NOT_NOW,
+        });
     }
 
     /// The rows of the question that are visible. The rest is one key away.

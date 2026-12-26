@@ -19,6 +19,7 @@ use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+pub(super) use self::fields::SEND;
 use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
