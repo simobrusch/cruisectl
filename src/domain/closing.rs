@@ -71,6 +71,7 @@ mod tests {
             ("closes : #7, #8", "closes : # 7, #8"),
             ("Pay by card (fix #12)", "Pay by card (fix # 12)"),
             ("feat:fixes:#12", "feat:fixes:# 12"),
+            ("fixes:#1 and #2", "fixes:# 1 and #2"),
             ("bug-fix #12", "bug-fix # 12"),
             ("Closes shop/pay#12", "Closes shop/pay# 12"),
             ("fixed GH-3", "fixed GH- 3"),
