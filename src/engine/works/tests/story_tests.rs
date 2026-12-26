@@ -731,6 +731,36 @@ async fn a_work_that_waits_for_its_story_can_be_stopped() {
     assert_eq!(stage.work(id).counts.failed, 0);
 }
 
+/// Never change this text: rows like it are in the databases of users.
+const OLD_TEST_RUN: &str = r#"{
+    "tree": "t1", "command": "just test", "passed": false, "is_time_up": false, "code": 101,
+    "output": "the form is missing", "names": ["refunds"], "blocked": ["example.com"],
+    "is_memory_open": false, "at": "1970-01-01T00:00:01Z"
+}"#;
+
+#[test]
+fn a_test_run_that_an_older_version_has_saved_can_be_read() {
+    let note = |json: &str| Note {
+        id: "tests".into(),
+        version: 1,
+        json: serde_json::from_str(json).expect("JSON"),
+    };
+    let saved = |note| Loaded {
+        items: vec![note],
+        problems: Vec::new(),
+    };
+
+    let failure = super::super::test_run::failure(&saved(note(OLD_TEST_RUN)));
+
+    let expected = json!({
+        "command": "just test",
+        "how": "It ended with the code 101",
+        "output": "the form is missing",
+        "blocked": ["example.com"],
+    });
+    assert_eq!(failure, Ok(Some(expected)));
+}
+
 /// Only an agent that knows more than the point itself can help there.
 #[tokio::test(start_paused = true)]
 async fn points_of_github_need_a_later_version() {
