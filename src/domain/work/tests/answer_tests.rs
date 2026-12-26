@@ -145,6 +145,25 @@ fn an_agent_that_was_told_nothing_did_not_stand_still() {
     assert_eq!(clean.phase, Phase::Doing(Step::Describe));
 }
 
+/// Nothing in the folder can settle such a point.
+#[test]
+fn a_question_about_the_description_keeps_the_orders() {
+    let work = commented();
+    let wished = order(1, "Use the old form");
+    let words = points()[1].clone();
+    let work = Work {
+        open: vec![points()[0].clone(), wished.clone()],
+        ..work
+    };
+    let result = Yield::OnlyWords {
+        tree: last_files(&work),
+        points: vec![words.clone()],
+    };
+    let asked = send(&work, &ends(&work, StepEnd::Done(result))).work;
+    assert_eq!(asked.phase, Phase::Checking);
+    assert_eq!(asked.open, [wished, words]);
+}
+
 /// The agent may have thrown away what came after them.
 #[test]
 fn older_files_are_a_question_also_if_the_agent_was_told_nothing() {

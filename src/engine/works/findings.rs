@@ -829,6 +829,142 @@ mod tests {
         assert_eq!(later.json, json!({ "at": "b2", "points": [ours("f2")] }));
     }
 
+    fn answer(point: Open, how: Settled) -> Answer {
+        Answer { point, how }
+    }
+
+    fn words_of(id: &str) -> Comment {
+        Comment {
+            id: RemarkId(id.into()),
+            place: None,
+            words: Some(said("Round it")),
+        }
+    }
+
+    #[test]
+    fn a_comment_that_is_called_fixed_goes_to_the_next_review_once() {
+        let nobody = work(&[]);
+        let known = Findings::of(&loaded(vec![two()]), &nobody);
+        let answers = [answer(comment("r1"), Settled::Fixed)];
+        let claim = known.claims_note(&sha(), &[comment("r1")], &answers);
+        let claim = claim.expect("a claim");
+        let asked = |notes: Vec<Note>, work: &Work, head: &str| {
+            let (known, head) = (Findings::of(&loaded(notes), work), Sha(head.into()));
+            let earlier = known.earlier(work, &head, vec![words_of("r1")]);
+            let earlier = earlier.into_iter().skip(2);
+            let states = earlier.map(|one| (one.state, one.decision));
+            (known.for_review(work, &head), states.collect::<Vec<_>>())
+        };
+        let nothing = (Vec::new(), Vec::new());
+        let fixed = FindingState::Fixed(Sha("b2".into()));
+        let r1 = || vec![RemarkId("r1".into())];
+        let notes = || vec![two(), claim.clone()];
+        assert_eq!(
+            asked(notes(), &nobody, "b2"),
+            (r1(), vec![(fixed.clone(), None)])
+        );
+        // Without a review that can be read, the claim is all that is left.
+        let alone = Findings::of(&loaded(vec![claim.clone()]), &nobody);
+        assert_eq!(alone.for_review(&nobody, &Sha("b2".into())), r1());
+        // Nothing was changed.
+        assert_eq!(asked(notes(), &nobody, "a1"), nothing);
+        // A newer review has seen it.
+        let mut review = Findings::of(&loaded(vec![two()]), &nobody)
+            .review
+            .expect("one");
+        review.commit = Sha("b2".into());
+        let seen = vec![review_note(&review), claim.clone()];
+        assert_eq!(asked(seen, &nobody, "c3"), nothing);
+
+        let id = id_of(&comment("r1")).expect("an ID");
+        let with = |decision| [notes(), vec![decision_note(&id, &decision)]].concat();
+        let wants = asked(with(Decision::Wants), &nobody, "b2");
+        assert_eq!(wants, (r1(), vec![(fixed, Some(Decision::Wants))]));
+        let leaves = asked(with(Decision::Rejects(said("Later"))), &nobody, "b2");
+        assert_eq!(leaves, nothing);
+        // The writer has changed its mind, and is asked about that alone.
+        let rejects = asked(notes(), &work(&[(comment("r1"), WHY)]), "b2");
+        assert_eq!(rejects, (r1(), vec![(rejected(WHY, Reply::NotYet), None)]));
+    }
+
+    /// Only GitHub says whether it is open, whatever the reviewer thinks.
+    #[test]
+    fn the_answer_about_a_comment_that_is_called_fixed_settles_nothing() {
+        for state in [FindingState::Open, FindingState::Gone { fixed: None }] {
+            let id = id_of(&comment("r1")).expect("an ID");
+            let answered = finding(&id.0, state);
+            assert_eq!(
+                standing(vec![review(vec![answered])], &work(&[])),
+                settled()
+            );
+        }
+    }
+
+    #[test]
+    fn the_reason_against_a_small_finding_asks_nobody() {
+        let small = AiFinding {
+            weight: Weight::Low,
+            ..finding("f2", FindingState::Open)
+        };
+        let review = review(vec![finding("f1", FindingState::Open), small]);
+        let known = |note: Option<&Note>| {
+            let notes = [Some(&review), note].into_iter().flatten().cloned();
+            Findings::of(&loaded(notes.collect()), &work(&[]))
+        };
+        let no = |id| answer(ours(id), Settled::Rejected(WHY.into()));
+        let asked = [ours("f1"), ours("f2")];
+        let answers = [no("f1"), no("f2")];
+        let note = known(None).claims_note(&sha(), &asked, &answers);
+        let note = note.expect("a reason");
+        let both = known(Some(&note));
+        assert_eq!(both.standing(&sha()), known(None).standing(&sha()));
+        let earlier = |known: &Findings| {
+            let earlier = known.earlier(&work(&[]), &Sha("b2".into()), Vec::new());
+            earlier.into_iter().map(|one| one.state).collect::<Vec<_>>()
+        };
+        // The work itself keeps the reason against the other one.
+        let expected = [FindingState::Open, rejected(WHY, Reply::NotYet)];
+        assert_eq!(earlier(&both), expected);
+
+        // The newest word counts, and what it isn't asked about stays.
+        let again = both.claims_note(&sha(), &asked[1..], &[]).expect("a note");
+        assert_eq!(earlier(&known(Some(&again))), vec![FindingState::Open; 2]);
+        let other = both.claims_note(&sha(), &asked[..1], &[]).expect("a note");
+        assert_eq!(earlier(&known(Some(&other))), expected);
+        let later = both.claims_note(&Sha("b2".into()), &asked[..1], &[]);
+        assert_eq!(
+            later.expect("a note").json,
+            json!({ "at": "b2", "points": [] })
+        );
+    }
+
+    /// Nor may anything that a reviewer says about it settle it later.
+    #[test]
+    fn a_rejected_comment_without_words_stays_a_question_to_the_user() {
+        let id = id_of(&comment("r1")).expect("an ID");
+        let work = work(&[(comment("r1"), WHY)]);
+        let unread = Comment {
+            words: None,
+            ..words_of("r1")
+        };
+        let known = Findings::of(&loaded(vec![review(Vec::new())]), &work);
+        let asked = known.earlier(&work, &sha(), vec![unread]).remove(0);
+        for state in [
+            rejected(WHY, Reply::Agrees),
+            rejected("Another", Reply::Agrees),
+            FindingState::Gone { fixed: None },
+        ] {
+            let answered = AiFinding {
+                state,
+                ..asked.clone()
+            };
+            let notes = vec![review(vec![answered])];
+            assert_eq!(standing(notes.clone(), &work), disputed(comment("r1")));
+            let leaves = decision_note(&id, &Decision::Rejects(said("Later")));
+            assert_eq!(standing([notes, vec![leaves]].concat(), &work), settled());
+        }
+    }
+
     #[test]
     fn claims_that_nobody_can_read_are_none() {
         let odd = note(FIXED, json!("x"));

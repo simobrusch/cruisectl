@@ -318,16 +318,17 @@ async fn an_order_is_never_about_a_commit_of_somebody_else() {
 
 /// Its commits would be of no use to anybody.
 #[tokio::test(start_paused = true)]
-async fn no_agent_starts_for_a_pull_request_that_is_closed() {
-    let finds_one = || [finds_one()];
-    for (plan, turns) in [
-        (red(), [finds_nothing()]),
-        (remarked("Rounds down."), [finds_nothing()]),
-        (plan(), finds_one()),
+async fn no_agent_starts_for_a_pull_request_that_is_closed_or_merged() {
+    let closed = State::Closed(fixtures::at(5));
+    for (plan, turn, state) in [
+        (red(), finds_nothing(), closed),
+        (remarked("Rounds down."), finds_nothing(), closed),
+        (plan(), finds_one(), closed),
+        (red(), finds_nothing(), State::Merged(fixtures::at(5))),
     ] {
-        let (stage, id) = office_in(plan, turns).await;
+        let (stage, id) = office_in(plan, [turn]).await;
         until_fix_waits(&stage, id).await;
-        stage.world.truth().prs[0].state = State::Closed(fixtures::at(5));
+        stage.world.truth().prs[0].state = state;
         let pr = stage.world.truth().prs[0].id.clone();
 
         let hold = stage.until_held(id).await;
@@ -335,12 +336,6 @@ async fn no_agent_starts_for_a_pull_request_that_is_closed() {
         assert_eq!(hold, Hold::Needs(Need::PrClosed(pr)));
         assert_eq!(jobs(&stage).len(), 3);
     }
-
-    let (stage, id) = office_in(red(), [finds_nothing()]).await;
-    until_fix_waits(&stage, id).await;
-    stage.world.truth().prs[0].state = State::Merged(fixtures::at(5));
-    stage.until_phase(id, Phase::Merged).await;
-    assert_eq!(jobs(&stage).len(), 3);
 }
 
 /// It would only wait, although the words are all here.
