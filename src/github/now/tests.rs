@@ -1,14 +1,15 @@
 use std::mem::take;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::domain::{Cleanliness, Flaw, Gap, MergeBlock, MergeState, Pr, PrId, PrState, RemarkId};
-use crate::github::fake::Reply;
+use crate::github::fake::{Reply, date};
 use crate::github::prs::tests::{ROLLUP, rollup, run};
 use crate::github::repos::tests::{World, node, whole};
+use crate::github::tests::pass;
 use crate::ports::{GitHub, GitHubAsk, LoginProblem, PortError};
 
 const PAY: &str = "shop/pay";
@@ -227,6 +228,59 @@ async fn one_that_just_changed_is_not_called_clean() {
     pr["updatedAt"] = json!(Timestamp::now().to_string());
 
     let clean = read(&world(pr).await).await.clean;
+
+    assert_eq!(clean, Cleanliness::Unknown(vec![Gap::NotReadYet]));
+}
+
+/// After that, an answer of GitHub is too old to tell the time.
+const A_MINUTE: u64 = 61;
+const NO_RULE: &str = r#"{"repository": {"ref": {"refUpdateRule": null}}}"#;
+
+/// The checks are as old as the answer that has them, and the rules come after it.
+#[tokio::test(start_paused = true)]
+async fn slow_rules_do_not_use_up_the_minute_after_a_push() {
+    let time = Timestamp::now();
+    let mut pr = fine();
+    pr["updatedAt"] = json!((time - SignedDuration::from_secs(58)).to_string());
+    let world = world(pr).await;
+    let later = date(time + SignedDuration::from_secs(4));
+    world.fake.edit(|github| {
+        github.time = Some(time);
+        let rule: Value = serde_json::from_str(NO_RULE).expect("JSON");
+        let slow = move |_: &Value| Reply::graph(&rule, &[]).header("Date", &later);
+        *github = take(github).answers("Protection", slow);
+    });
+
+    let clean = read(&world).await.clean;
+
+    assert_eq!(clean, Cleanliness::Unknown(vec![Gap::NotReadYet]));
+}
+
+/// Ours can be fast, and then the minute would be over at once.
+#[tokio::test(start_paused = true)]
+async fn the_minute_after_a_push_goes_by_the_clock_of_github() {
+    let time = Timestamp::now() - SignedDuration::from_mins(2);
+    for (seconds, is_early) in [(5, true), (58, true), (62, false)] {
+        let mut pr = fine();
+        pr["updatedAt"] = json!((time - SignedDuration::from_secs(seconds)).to_string());
+        let world = world(pr).await;
+        world.fake.edit(|github| github.time = Some(time));
+        pass(A_MINUTE);
+
+        let pr = read(&world).await;
+
+        let is_clean = pr.clean == Cleanliness::Clean(pr.head.clone());
+        assert_eq!(is_clean, !is_early, "after {seconds} s: {:?}", pr.clean);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn if_github_tells_no_time_nothing_is_called_clean() {
+    let world = world(fine()).await;
+    world.fake.edit(|github| github.time = None);
+    pass(A_MINUTE);
+
+    let clean = read(&world).await.clean;
 
     assert_eq!(clean, Cleanliness::Unknown(vec![Gap::NotReadYet]));
 }

@@ -29,6 +29,8 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Op
         signatures: true,
         ai_reviewers: &watched.ai_reviewers,
     };
+    // The checks are at least as new as this, however long the rest takes.
+    let asked = on.now().await;
     let (listed, full) = match one::read(on, id, &wish).await? {
         Read::Done(read) => {
             let (_, listed, full) = *read;
@@ -47,7 +49,7 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Op
         ai_reviewers: &watched.ai_reviewers,
         full: Some(&full),
         has_failed: false,
-        is_early: is_early(&listed),
+        is_early: is_early(&listed, asked),
         rules: rules.as_ref(),
     };
     let mut pr = prs::pr(listed, &around);
@@ -57,9 +59,11 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Op
     Ok(Some(Now { pr, rules }))
 }
 
-/// If the clocks differ, it can look as if it changed in the future.
-fn is_early(listed: &Listed) -> bool {
-    Timestamp::now().duration_since(listed.mark().updated) < SETTLING
+/// Whether checks could still appear when it was `asked` for. Only the clock of GitHub
+/// fits to the time of its last change, and without it, nobody knows.
+fn is_early(listed: &Listed, asked: Option<Timestamp>) -> bool {
+    let updated = listed.mark().updated;
+    asked.is_none_or(|asked| asked.duration_since(updated) < SETTLING)
 }
 
 fn with_unknown_rules(clean: Cleanliness, branch: &str) -> Cleanliness {
