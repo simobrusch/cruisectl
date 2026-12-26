@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
 use super::body::Body;
+use super::digest::Digest;
 use super::reading::{Place, Test};
 
 /// A test and where it is.
@@ -17,6 +18,14 @@ pub(super) struct Found<'a> {
     /// looks into it, whatever its name is.
     pub is_known: bool,
     pub test: &'a Test,
+}
+
+impl Found<'_> {
+    /// Its code as a part of an ID. Without it, a yes would count for any other code too.
+    pub(super) fn print(&self) -> String {
+        let print = self.test.body.as_ref().map(|body| body.print);
+        print.map_or_else(String::new, |print| Digest::default().with(&print).hex())
+    }
 }
 
 /// For each test the index of the same one on the other side.

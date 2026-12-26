@@ -95,7 +95,7 @@ impl<'a> Compared<'a> {
             .iter()
             .zip(&self.pairs.old_of)
             .filter(|(_, old)| old.is_none())
-            .map(|(new, _)| ((new.language, &new.test.name), new.file))
+            .map(|(new, _)| ((new.language, &new.test.name), new))
             .collect();
         let mut gone: Vec<Vec<&Found>> = self.files.iter().map(|_| Vec::new()).collect();
         for (old, new) in self.old.iter().zip(&self.pairs.new_of) {
@@ -111,9 +111,13 @@ impl<'a> Compared<'a> {
             for old in gone {
                 let name = &old.test.name;
                 let elsewhere = left_new.get(&(old.language, name));
-                let elsewhere = elsewhere.map(|&file| self.files[file].path.as_str());
-                let text = words::gone(name, elsewhere);
-                let gone = Weakened::new(WeakKind::TestGone, &file.path, [name, ""], "");
+                let elsewhere =
+                    elsewhere.map(|new| (self.files[new.file].path.as_str(), new.print()));
+                let text = words::gone(name, elsewhere.as_ref().map(|(path, _)| *path));
+                // Moved to where no runner looks, and gone altogether, are two changes.
+                let (path, print) = elsewhere.unwrap_or_default();
+                let place = [&old.print(), path, &print].join("\n");
+                let gone = Weakened::new(WeakKind::TestGone, &file.path, [name, ""], &place);
                 judged
                     .weakened
                     .push(gone.at(Some(old.test.line)).saying(text));
@@ -208,13 +212,10 @@ impl<'a> Compared<'a> {
 
 fn gone_file(file: &FilePair, gone: &[&Found]) -> Weakened {
     let names: Vec<&str> = gone.iter().map(|old| &*old.test.name).collect();
-    Weakened::new(
-        WeakKind::TestGone,
-        &file.path,
-        [&names.join(", "), ""],
-        "file",
-    )
-    .saying(words::all_gone(&names))
+    let prints: Vec<String> = gone.iter().map(|old| old.print()).collect();
+    let place = format!("file\n{}", prints.join("\n"));
+    let texts = [&*names.join(", "), ""];
+    Weakened::new(WeakKind::TestGone, &file.path, texts, &place).saying(words::all_gone(&names))
 }
 
 fn tests<'a>(sides: &'a [Sides], side: impl Fn(usize) -> (&'a Side, bool)) -> Vec<Found<'a>> {

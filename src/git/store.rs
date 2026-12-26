@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::blobs::next;
 use super::call::{Call, Settings};
+use super::differ::{LINK, SUBMODULE};
 use super::error::GitError;
 use super::files::{on_disk, private_folder};
 use super::layout::{Layout, core, quoted};
@@ -32,6 +34,13 @@ pub struct Store {
     /// The data folder of the profile.
     pub(super) data: PathBuf,
     path: PathBuf,
+}
+
+/// A file in a commit, as Git lists it.
+struct Listed {
+    mode: String,
+    id: String,
+    path: String,
 }
 
 impl Repo {
@@ -138,18 +147,51 @@ impl Store {
         Ok(line.and_then(|(commit, _)| Commit::parse(commit)))
     }
 
-    /// The names of all files in a commit of the remote. One that is no UTF-8 has other
-    /// characters in it, so [`Store::file_at`] doesn't find that file.
+    /// The names of all files in a commit of the remote, without submodules. One that is no
+    /// UTF-8 has other characters in it, so [`Store::file_at`] doesn't find that file.
     pub async fn paths_at(&self, commit: &Commit) -> Result<Vec<String>, GitError> {
-        let words = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
-        let words = words.into_iter().chain([commit.as_str()]);
-        let call = Call::new(Settings::Ours, words).with("GIT_DIR", &self.path);
-        let names = self.git.ask(&call.long()).await?;
-        let names = names
+        let files = self.tree_at(commit).await?.into_iter();
+        let files = files.filter(|file| file.mode != SUBMODULE);
+        Ok(files.map(|file| file.path).collect())
+    }
+
+    /// All links in a commit of the remote, each with the path that it leads to.
+    pub async fn links_at(&self, commit: &Commit) -> Result<Vec<(String, String)>, GitError> {
+        let files = self.tree_at(commit).await?.into_iter();
+        let links: Vec<Listed> = files.filter(|file| file.mode == LINK).collect();
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: String = links.iter().flat_map(|link| [&link.id, "\n"]).collect();
+        let call = self.call(["cat-file", "--batch"]).long();
+        let texts = self.ask_with(call, ids.as_bytes()).await?;
+        let mut texts = &texts[..];
+        let read = |link: Listed| {
+            let to = next(&mut texts, &self.path)?;
+            Ok((link.path, String::from_utf8_lossy(&to).into_owned()))
+        };
+        links.into_iter().map(read).collect()
+    }
+
+    /// All that a commit of the remote has, but no folders.
+    async fn tree_at(&self, commit: &Commit) -> Result<Vec<Listed>, GitError> {
+        let words = ["ls-tree", "-r", "-z", "--full-tree", commit.as_str()];
+        let files = self.git.ask(&self.call(words).long()).await?;
+        let files = files
             .split(|byte| *byte == 0)
-            .filter(|name| !name.is_empty());
-        let names = names.map(|name| String::from_utf8_lossy(name).into_owned());
-        Ok(names.collect())
+            .filter(|file| !file.is_empty());
+        let read = |file: &[u8]| {
+            let file = String::from_utf8_lossy(file);
+            let (facts, path) = file.split_once('\t')?;
+            let mut facts = facts.split(' ');
+            Some(Listed {
+                mode: facts.next()?.into(),
+                id: facts.nth(1)?.into(),
+                path: path.into(),
+            })
+        };
+        let unknown = || GitError::Failed("the files of a commit can't be read".to_string());
+        files.map(|file| read(file).ok_or_else(unknown)).collect()
     }
 
     /// All branches and tags, each line with a commit and a name. The names are

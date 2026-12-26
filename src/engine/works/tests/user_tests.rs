@@ -183,3 +183,173 @@ async fn an_accepted_check_is_not_asked_about_again() {
         "start+form+fix"
     );
 }
+
+fn weak(id: &str, reason: Option<(&str, Timestamp)>) -> SeenChange {
+    SeenChange {
+        change: weak_change(id),
+        agreed: reason.map(|(reason, at)| Agreed {
+            reason: reason.into(),
+            at,
+        }),
+    }
+}
+
+/// So that they can judge it, and that others can read later why it is fine.
+#[tokio::test(start_paused = true)]
+async fn a_weakened_check_is_saved_with_its_text_and_the_reason() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+    assert_eq!(
+        stage.saved(id).beside.weakened,
+        Some(vec![weak("w1", None)])
+    );
+    assert!(stage.world.truth().remote.is_empty(), "it is pushed unseen");
+
+    let checks = vec![WeakId("w1".into())];
+    let at = stage.world.time();
+    let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+    assert_eq!(accepted, Ok(()));
+
+    let agreed = [weak("w1", Some(("It was a bad test.", at)))];
+    assert_eq!(stage.saved(id).beside.weakened, Some(agreed.to_vec()));
+    // The fix after it is inspected anew.
+    stage.restart().await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(stage.saved(id).beside.weakened, Some(agreed.to_vec()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_change_needs_another_reason() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+    let checks = vec![WeakId("w1".into())];
+    let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+    assert_eq!(accepted, Ok(()));
+    stage.world.truth().plan.weakened = Some("w2".into());
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, Hold::Weakened(vec![WeakId("w2".into())]));
+    // The first one isn't in the files any more.
+    assert_eq!(
+        stage.saved(id).beside.weakened,
+        Some(vec![weak("w2", None)])
+    );
+}
+
+/// The agent gets to know what to undo, and afterwards nothing is left of it.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_undone_is_gone_after_the_next_look() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+
+    stage.wish(id, Wish::Undo).await;
+    stage.until_step(id, Step::Build).await;
+    assert_eq!(
+        stage.saved(id).beside.weakened,
+        Some(vec![weak("w1", None)])
+    );
+    assert_eq!(stage.work(id).round, 0);
+    {
+        let mut truth = stage.world.truth();
+        truth.plan.weakened = None;
+        // The agent has to change something.
+        let folder = truth.folders.get_mut("feat/pay-1").expect("a folder");
+        folder.files.push_str("+undone");
+    }
+
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(stage.saved(id).beside.weakened, Some(Vec::new()));
+}
+
+/// The reason is all that others learn about it later.
+#[tokio::test(start_paused = true)]
+async fn accepting_needs_a_reason() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    let hold = stage.until_held(id).await;
+    let checks = || vec![WeakId("w1".into())];
+    for reason in ["", "  \n", "\u{202e}\t"] {
+        let refused = stage.works.accept(id, checks(), reason).await;
+        let why = "Write why this is fine. Nothing was changed.";
+        assert_eq!(refused, Err(why.into()), "{reason:?}");
+    }
+    assert_eq!(stage.work(id).hold, Some(hold));
+    assert_eq!(stage.works.accept(id, checks(), "x").await, Ok(()));
+}
+
+/// Its pull request then says nothing about them, as if there were none.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_got_lost_is_made_anew_before_others_read_about_it() {
+    for sql in [
+        "UPDATE works SET beside = json_set(beside, '$.weakened[0].change', 7)",
+        "UPDATE works SET beside = json_remove(beside, '$.weakened')",
+    ] {
+        let plan = Plan {
+            weakened: Some("w1".into()),
+            ..Plan::default()
+        };
+        let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+        let id = ids[0];
+        stage.until_held(id).await;
+        let checks = vec![WeakId("w1".into())];
+        let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+        assert_eq!(accepted, Ok(()));
+        stage.until_step(id, Step::Open).await;
+        stage.kill();
+        stage.damage(sql);
+        stage.works.start().await.expect("start");
+        assert_eq!(stage.saved(id).beside.weakened, None);
+
+        stage.until_phase(id, Phase::Clean).await;
+
+        let part = stage.world.truth().prs[0].part.clone().expect("a text");
+        assert!(part.contains("It was a bad test."), "{part}");
+    }
+}
+
+/// A version before saved only their IDs, and nobody can judge these.
+#[tokio::test(start_paused = true)]
+async fn without_the_texts_nobody_is_asked() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+    stage.kill();
+    stage.damage("UPDATE works SET beside = json_remove(beside, '$.weakened')");
+    // Something else is weakened by now.
+    stage.world.truth().plan.weakened = Some("w2".into());
+    stage.start().await;
+    stage.until_step(id, Step::Inspect).await;
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, Hold::Weakened(vec![WeakId("w2".into())]));
+    let weakened = stage.saved(id).beside.weakened;
+    assert_eq!(weakened, Some(vec![weak("w2", None)]));
+    assert!(stage.world.truth().remote.is_empty(), "it is pushed unseen");
+}
