@@ -9,37 +9,48 @@ use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
 use super::OpenCode;
-use super::command::{environment, session_of};
+use super::command::{environment, session_of, settings};
 use super::home::{self, StepHome};
 use super::session::{self, Session, Total};
 use crate::agent::follow::{Cut, follow};
 use crate::agent::home::HomeError;
-use crate::agent::live::open_code::FIRST_OF_2;
 use crate::agent::refusal::Refusal;
 use crate::agent::start::crashed;
 use crate::agent::watch::Limit;
 use crate::agent::{AgentPlace, Runner, StepJob};
 use crate::ai::{self, AiError, Version};
-use crate::domain::work::WorkId;
+use crate::domain::work::{Conversation, WorkId};
 use crate::pty::{AgentHome, Network, Piped, Tail};
 
 const PROGRAM: ai::Program = ai::Program::OpenCode;
 /// For one question. It answers at once, unless the computer has a lot to do.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// The oldest one whose options were looked at.
+const FIRST_OF_2: Version = Version(2, 2, 6);
 const AFTER_2: Version = Version(3, 0, 0);
-/// How much of an answer is kept, in bytes.
-const MOST_ANSWER: usize = 64 * 1024;
+/// How much of an answer is kept, in bytes. What it says about its agents has their
+/// prompts, which are 20 KiB together.
+const MOST_ANSWER: usize = 512 * 1024;
 
-/// What a step needs until its end.
+/// What a step needs until its end, or an agent in a terminal.
 pub(in crate::agent) struct OpenStep {
     step: StepHome,
-    /// To ask about the conversation once more.
+    /// To ask about the conversation, with all variables that `OpenCode` needs.
     asked: AgentHome,
     session: String,
     before: Total,
 }
 
 impl OpenStep {
+    pub(super) fn new(step: StepHome, asked: AgentHome, conversation: Conversation) -> Self {
+        Self {
+            step,
+            asked,
+            session: session_of(conversation),
+            before: Total::default(),
+        }
+    }
+
     /// See [`StepHome::close`].
     pub fn close(self) -> bool {
         self.step.close()
@@ -47,14 +58,14 @@ impl OpenStep {
 }
 
 /// What the program said to a question.
-struct Answer {
+pub(super) struct Answer {
     text: String,
     is_good: bool,
 }
 
 impl Answer {
     /// One that it gave before it failed could be half of it.
-    fn whole(self) -> Result<String, Refusal> {
+    pub fn whole(self) -> Result<String, Refusal> {
         let is_there = self.is_good && !self.text.trim().is_empty();
         is_there.then_some(self.text).ok_or(Refusal::Silent)
     }
@@ -69,15 +80,12 @@ impl Runner {
         program: &OpenCode,
         stop: &CancellationToken,
     ) -> Result<(Piped, OpenStep), Refusal> {
-        let version = self.ask(&["--version"], place, None, stop).await?;
-        check_version(&version.whole()?).map_err(Refusal::Version)?;
-        let (home, step) = self.open_code_home(work, job, program).await?;
-        let mut step = OpenStep {
-            asked: for_questions(&home, program),
-            step,
-            session: session_of(job),
-            before: Total::default(),
-        };
+        self.check_open_code(place, stop).await?;
+        let service = program.service.name;
+        let opened = self.open_code_home(work, job.conversation, service).await;
+        let (home, step) = opened?;
+        let asked = for_questions(&home, program);
+        let mut step = OpenStep::new(step, asked, job.conversation);
         match self
             .start_with(home, &mut step, place, job, program, stop)
             .await
@@ -91,15 +99,25 @@ impl Runner {
         }
     }
 
-    async fn open_code_home(
+    /// Before anything else, since the way to log in is another one for other versions.
+    pub(super) async fn check_open_code(
+        &self,
+        place: &AgentPlace,
+        stop: &CancellationToken,
+    ) -> Result<(), Refusal> {
+        let version = self.ask(&["--version"], place, None, stop).await?;
+        check_version(&version.whole()?).map_err(Refusal::Version)
+    }
+
+    pub(super) async fn open_code_home(
         &self,
         work: &WorkId,
-        job: &StepJob,
-        program: &OpenCode,
+        conversation: Conversation,
+        service: &'static str,
     ) -> Result<(AgentHome, StepHome), Refusal> {
         let data_dir = self.data_dir.clone();
-        let (work, conversation, service) = (*work, job.conversation, program.service.name);
-        let opening = move || home::open(&data_dir, &work, conversation, service);
+        let (work, company) = (*work, self.company.clone());
+        let opening = move || home::open(&data_dir, &work, conversation, service, company);
         let opened = spawn_blocking(opening).await.map_err(crashed)?;
         let (home, step, values) = opened.map_err(Refusal::Home)?;
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
@@ -107,9 +125,6 @@ impl Runner {
         Ok((home, step))
     }
 
-    /// A login or rights in the conversation would win over ours. Only an agent can have
-    /// put them there. Then somebody else would get all that this step sends, or an agent
-    /// that may only read could write.
     async fn start_with(
         &self,
         home: AgentHome,
@@ -120,24 +135,37 @@ impl Runner {
         stop: &CancellationToken,
     ) -> Result<Piped, Refusal> {
         if job.conversation.is_started {
-            let question = ["auth", "list", "--standalone", "--format=json"];
-            let asked = Some(step.asked.clone());
-            let logins = self.ask(&question, place, asked, stop).await?.whole()?;
-            let logins = serde_json::from_str::<Vec<Value>>(logins.trim());
-            if !logins.map_err(|_| Refusal::Silent)?.is_empty() {
-                return Err(Refusal::Home(HomeError::Lost));
-            }
-            match self.look_at(step, place, stop).await? {
-                Session::Known {
-                    total,
-                    has_rights: false,
-                } => step.before = total,
-                Session::Known { .. } | Session::Missing => {
-                    return Err(Refusal::Home(HomeError::Lost));
-                }
-            }
+            self.check_conversation(step, place, stop).await?;
         }
         self.start_in(home, place, job, program).await
+    }
+
+    /// A login or rights in the conversation would win over ours. Only an agent can have
+    /// put them there. Then somebody else would get all that is sent now, or an agent
+    /// that may only read could write.
+    async fn check_conversation(
+        &self,
+        step: &mut OpenStep,
+        place: &AgentPlace,
+        stop: &CancellationToken,
+    ) -> Result<(), Refusal> {
+        let question = ["auth", "list", "--standalone", "--format=json"];
+        let asked = Some(step.asked.clone());
+        let logins = self.ask(&question, place, asked, stop).await?.whole()?;
+        let logins = serde_json::from_str::<Vec<Value>>(logins.trim());
+        if !logins.map_err(|_| Refusal::Silent)?.is_empty() {
+            return Err(Refusal::Home(HomeError::Lost));
+        }
+        match self.look_at(step, place, stop).await? {
+            Session::Known {
+                total,
+                has_rights: false,
+            } => {
+                step.before = total;
+                Ok(())
+            }
+            Session::Known { .. } | Session::Missing => Err(Refusal::Home(HomeError::Lost)),
+        }
     }
 
     /// What the step has used up, also for summaries. `None` if that isn't sure.
@@ -176,7 +204,7 @@ impl Runner {
     }
 
     /// Asks the program about itself, in the sandbox and without a network.
-    async fn ask(
+    pub(super) async fn ask(
         &self,
         question: &[&str],
         place: &AgentPlace,
@@ -209,7 +237,7 @@ impl Runner {
 /// The same home as for the step, with all that `OpenCode` has to know about it.
 fn for_questions(home: &AgentHome, program: &OpenCode) -> AgentHome {
     let mut asked = home.clone();
-    for (name, value) in environment(program, &home.folder) {
+    for (name, value) in environment(&home.folder, &settings(program, &home.folder)) {
         let value = value.to_string_lossy().into_owned();
         asked.variables.push((name.into(), value));
     }
@@ -225,7 +253,7 @@ fn check_version(text: &str) -> Result<(), AiError> {
     Err(AiError::WrongVersion {
         program: PROGRAM,
         version: version.map(|version| version.to_string()),
-        advice: "Agents that work by themselves need OpenCode 2, from 2.2.6 on.",
+        advice: "Agents need OpenCode 2, from 2.2.6 on.",
     })
 }
 

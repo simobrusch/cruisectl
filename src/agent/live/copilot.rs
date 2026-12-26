@@ -12,7 +12,7 @@ const FIRST: Version = Version(1, 0, 116);
 const HOSTS: [&str; 5] = ["api.github.com", MODELS[0], MODELS[1], MODELS[2], MODELS[3]];
 /// The service with the models. Which one of the last three is used depends on
 /// the plan of the user, which we don't know.
-pub(super) const MODELS: [&str; 4] = [
+const MODELS: [&str; 4] = [
     "api.githubcopilot.com",
     "api.individual.githubcopilot.com",
     "api.business.githubcopilot.com",

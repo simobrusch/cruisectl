@@ -15,9 +15,10 @@ use crate::agent::about::About;
 use crate::agent::copy::StepCopy;
 use crate::agent::home::{Folders, HomeError, delete_unused, login_command};
 use crate::agent::keeper::Keeper;
+use crate::agent::opencode::Service;
 use crate::agent::refusal::Refusal;
 use crate::agent::run::with_left;
-use crate::agent::start::{add_variables, crashed};
+use crate::agent::start::{Care, add_variables, crashed};
 use crate::agent::{AgentPlace, Runner};
 use crate::ai::Program;
 use crate::domain::work::WorkId;
@@ -69,10 +70,12 @@ impl LiveAgents for Runner {
         let program = job.choice.program;
         let opened = self.open_live(place, job).await;
         opened.map_err(|refusal| match &refusal {
-            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => NotOpened::NeedsLogin {
-                why: refusal.to_string(),
-                command: login_command(&self.data_dir, program),
-            },
+            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount | HomeError::NoKey(_)) => {
+                NotOpened::NeedsLogin {
+                    why: refusal.to_string(),
+                    command: login_command(&self.data_dir, program),
+                }
+            }
             _ => NotOpened::Failed(refusal.to_string()),
         })
     }
@@ -81,20 +84,11 @@ impl LiveAgents for Runner {
 impl Runner {
     async fn open_live(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, Refusal> {
         let (program, conversation) = (job.choice.program, job.conversation.id);
-        // The home of another one is made for its steps, and nobody has made sure that it
-        // is right for a terminal too.
-        if program != Program::Claude {
-            let why = LiveError::NotYet(program.name().into()).to_string();
-            return Err(Refusal::Home(HomeError::Unusable(why)));
-        }
-        // It is the only conversation of this home, so its name says it all.
-        let work = WorkId(conversation);
         let own = OwnHome {
             folders: Folders::new(&self.data_dir, program),
             conversation,
         };
-        let opened = self.open_home(&work, program, conversation).await;
-        let (home, copy) = match opened {
+        let (home, care) = match self.home_for(place, &job).await {
             Ok(opened) => opened,
             Err(refusal) => {
                 own.delete_unused().await;
@@ -102,26 +96,59 @@ impl Runner {
             }
         };
         let login = Login {
-            keeper: self.keeper(copy),
+            care,
             about_left: Arc::clone(&self.about_left),
             own,
         };
-        match self.describe_live(home, place, job).await {
+        match self.describe_live(home, &login.care, place, job).await {
             Ok(launch) => Ok(Opened {
                 launch,
                 login: Box::new(login),
             }),
             Err(refusal) => {
-                login.keeper.finish().await;
+                login.care.finish().await;
                 login.own.delete_unused().await;
                 Err(refusal)
             }
         }
     }
 
+    async fn home_for(
+        &self,
+        place: &AgentPlace,
+        job: &LiveJob,
+    ) -> Result<(AgentHome, Care), Refusal> {
+        let LiveJob {
+            choice,
+            conversation,
+            ..
+        } = job;
+        // It is the only conversation of this home, so its name says it all.
+        let work = WorkId(conversation.id);
+        match choice.program {
+            Program::Claude => {
+                let opened = self.open_home(&work, choice.program, conversation.id).await;
+                opened.map(|(home, copy)| (home, Care::Login(self.keeper(copy))))
+            }
+            Program::OpenCode => {
+                let model = choice
+                    .model
+                    .as_deref()
+                    .ok_or_else(|| unusable(&LiveError::NoModel(choice.program)))?;
+                let service = Service::of(model).map_err(LiveError::Model);
+                let service = service.map_err(|error| unusable(&error))?;
+                let opened = self.open_code_in_terminal(&work, place, *conversation, service);
+                let opened = opened.await;
+                opened.map(|(home, step)| (home, Care::Key(step)))
+            }
+            Program::Copilot => Err(unusable(&LiveError::UnknownRights(choice.program))),
+        }
+    }
+
     async fn describe_live(
         &self,
         mut home: AgentHome,
+        care: &Care,
         place: &AgentPlace,
         job: LiveJob,
     ) -> Result<Launch, Refusal> {
@@ -133,6 +160,9 @@ impl Runner {
             task,
         } = describe(&job, place, &home.folder)?;
         add_variables(&mut home, environment)?;
+        if let Care::Key(_) = care {
+            self.asks_the_user(&home, place).await?;
+        }
         if let Some(task) = task {
             let saved = spawn_blocking(move || task.save()).await.map_err(crashed)?;
             saved.map_err(|error| {
@@ -159,13 +189,16 @@ fn describe(job: &LiveJob, place: &AgentPlace, home: &Path) -> Result<LiveStart,
         home: home.into(),
         temp: place.temp.clone(),
     };
-    // Only `OpenCode` starts in another way with another version, and it has no home yet.
-    let start = live_start(job, &places, "");
-    start.map_err(|error| Refusal::Home(HomeError::Unusable(error.to_string())))
+    // Only Copilot CLI looks at its version, and it can't start.
+    live_start(job, &places, "").map_err(|error| unusable(&error))
+}
+
+fn unusable(error: &LiveError) -> Refusal {
+    Refusal::Home(HomeError::Unusable(error.to_string()))
 }
 
 struct Login {
-    keeper: Keeper,
+    care: Care,
     /// What is still to be told about the logins of others.
     about_left: Arc<Mutex<Option<About>>>,
     own: OwnHome,
@@ -194,17 +227,21 @@ impl OwnHome {
 #[async_trait]
 impl LiveLogin for Login {
     async fn watch(&mut self, over: &CancellationToken) -> Option<String> {
-        self.keeper.watch(over).await;
+        self.care.watch(over).await;
         if over.is_cancelled() {
             return None;
         }
+        // A key is the same until the end.
+        let Care::Login(keeper) = &mut self.care else {
+            return None;
+        };
         // It knows by now, and asks nobody again.
-        let verdict = self.keeper.look(false).await;
+        let verdict = keeper.look(false).await;
         verdict.failure().map(|why| format!("{why}."))
     }
 
     async fn finish(self: Box<Self>) -> Option<String> {
-        let finished = self.keeper.finish().await;
+        let finished = self.care.finish().await;
         let text = finished.verdict.text(finished.was_renewed);
         self.own.delete_unused().await;
         with_left(&self.about_left, text)
