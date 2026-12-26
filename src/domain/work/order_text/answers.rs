@@ -137,9 +137,26 @@ fn settled(about: &[&RawAnswer]) -> Option<Settled> {
         return Some(Settled::Fixed);
     }
     let reasons = about.iter().filter_map(|one| one.reason.as_deref());
+    let reasons = reasons.filter(|reason| !is_placeholder(reason));
     let reasons = reasons.collect::<Vec<_>>().join(" ");
     let reason = Said::of(&reasons)?;
     Some(Settled::Rejected(reason.as_str().to_owned()))
+}
+
+/// What AIs write where they have nothing to say.
+fn is_placeholder(reason: &str) -> bool {
+    const PLACEHOLDERS: [&str; 7] = [
+        "na",
+        "nil",
+        "none",
+        "noreason",
+        "notapplicable",
+        "null",
+        "undefined",
+    ];
+    let letters = reason.chars().filter(|sign| sign.is_alphanumeric());
+    let letters = letters.collect::<String>().to_lowercase();
+    PLACEHOLDERS.contains(&letters.as_str())
 }
 
 /// The findings with what the writer says about them. `fix` is the commit that
