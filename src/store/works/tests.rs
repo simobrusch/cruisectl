@@ -3,6 +3,9 @@ use serde_json::json;
 
 use super::*;
 use crate::domain::samples::*;
+use crate::domain::weakened::{
+    Agreed, ChangedLine, ControlFile, Controls, LinePart, WeakChange, WeakKind, Weakened,
+};
 use crate::domain::work::*;
 use crate::domain::{Fingerprint as StoryPrint, Readiness, Sha, StoryKey};
 use crate::store::Copies;
@@ -88,6 +91,7 @@ fn full() -> Work {
             steps: 9,
             failed: 1,
             red: 1,
+            is_red: false,
             merges: 1,
             reviews: 1,
             is_merged: true,
@@ -112,7 +116,66 @@ fn beside() -> Beside {
             since: Some(at(5)),
         }),
         last_run: Some(run_notes()),
+        told: None,
+        weakened: None,
     }
+}
+
+fn told() -> ToldStory {
+    ToldStory {
+        title: "Pay by card".into(),
+        print: StoryPrint::of(&stories()[0], &details()),
+        changed: Some(at(6)),
+    }
+}
+
+/// One of each kind, and one that the user has agreed to.
+fn weakened() -> Vec<SeenChange> {
+    let gone = Weakened {
+        id: WeakId("w1".into()),
+        kind: WeakKind::TestGone,
+        path: "tests/pay.rs".into(),
+        line: Some(3),
+        was: "fn it_pays()".into(),
+        now: String::new(),
+        words: "The test it_pays is gone.".into(),
+    };
+    let part = |text: &str| LinePart {
+        skipped: 0,
+        text: text.into(),
+    };
+    let workflow = ControlFile {
+        path: ".github/workflows/ci.yml".into(),
+        old_path: Some(".github/workflows/old.yml".into()),
+        words: vec!["This file is in another place, or has another name.".into()],
+        lines: vec![ChangedLine {
+            is_new: true,
+            number: 4,
+            below: Some(vec![part("on:")]),
+            parts: vec![part("push:")],
+        }],
+        hidden_old: 1,
+        hidden_new: 2,
+    };
+    let controls = Controls {
+        id: WeakId("w2".into()),
+        files: vec![workflow],
+        more: 2,
+    };
+    let agreed = Agreed {
+        reason: "It was a bad test.".into(),
+        at: at(5),
+    };
+    vec![
+        SeenChange {
+            change: WeakChange::Check(gone),
+            agreed: Some(agreed),
+        },
+        SeenChange {
+            change: WeakChange::Controls(controls),
+            agreed: None,
+        },
+    ]
 }
 
 /// Every phase and every kind of question.
@@ -151,7 +214,28 @@ pub fn saved_works() -> Vec<SavedWork> {
         work,
         beside: Beside::default(),
     });
-    std::iter::once(first).chain(rest).collect()
+    let with_checks = SavedWork {
+        work: queued(100),
+        beside: Beside {
+            weakened: Some(weakened()),
+            ..Beside::default()
+        },
+    };
+    let read = SavedWork {
+        work: Work {
+            counts: Counts {
+                is_red: true,
+                ..Counts::default()
+            },
+            ..queued(37)
+        },
+        beside: Beside {
+            told: Some(told()),
+            ..beside()
+        },
+    };
+    let works = std::iter::once(first).chain(rest);
+    works.chain([with_checks, read]).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -351,9 +435,10 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let saved = saved_works().remove(0);
+    let mut saved = saved_works().pop().expect("a work");
+    saved.beside.weakened = Some(weakened());
     let default = Beside::default();
-    let cases: [(&str, &str, Beside); 6] = [
+    let cases: [(&str, &str, Beside); 8] = [
         (
             "me",
             NO_LOGIN,
@@ -402,6 +487,22 @@ fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
                 ..saved.beside.clone()
             },
         ),
+        (
+            "told",
+            NO_NOTES,
+            Beside {
+                told: default.told,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "weakened",
+            NO_NOTES,
+            Beside {
+                weakened: default.weakened,
+                ..saved.beside.clone()
+            },
+        ),
     ];
     for (part, problem, expected) in cases {
         let (_dir, mut store) = temp_store();
@@ -434,6 +535,9 @@ fn a_work_without_a_readable_id_is_counted() {
     assert!(loaded.items.is_empty());
     let expected = "Could not read 1 work, so it was skipped.";
     assert_eq!(loaded.problems, [expected]);
+    let lost = store.lost_works().expect("load");
+    let (repo, branch) = ("shop/pay".into(), "feat/pay-1".into());
+    assert_eq!(lost, [LostWork { repo, branch }]);
 }
 
 #[test]

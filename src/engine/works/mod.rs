@@ -6,16 +6,21 @@
 //! of it before it does anything again.
 
 mod book;
+mod build;
 mod carry_out;
+mod commit;
 mod deeds;
 mod drive;
 mod entries;
 mod look_up;
 mod outside;
+mod plan;
 mod shelf;
+mod test_run;
 #[cfg(test)]
 pub(super) mod tests;
 mod wake;
+mod words;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,11 +32,12 @@ use uuid::Uuid;
 pub use self::book::StoreBook;
 use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
 pub use self::outside::{
-    Book, Clock, Cut, Failure, Folders, Newest, Outside, Page, Reading, RealClock, Script,
-    Settings, Start,
+    Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
+    RealClock, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
+pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
 use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};
@@ -42,6 +48,7 @@ const GONE: &str = "This work isn't there any more.";
 const ENDING: &str = "cruisectl is ending, so nothing was changed. Try again after the next start.";
 const HAS_BEGUN: &str =
     "This work doesn't wait to begin any more, so it has no place in the queue.";
+const NO_REASON: &str = "Write why this is fine. Nothing was changed.";
 const NO_QUEUE: &str = "Could not read in which order new works begin, so the oldest comes first. \
      Move them if you want another order.";
 
@@ -78,6 +85,7 @@ impl Works {
         }
         let book = &self.hub.outside.book;
         let works = book.works().await?;
+        let lost = book.lost().await?;
         let queue = book.queue().await.unwrap_or_else(|_| Loaded {
             items: Vec::new(),
             problems: vec![NO_QUEUE.into()],
@@ -86,6 +94,7 @@ impl Works {
             return Ok(Vec::new());
         }
         self.hub.set_queue(queue.items);
+        self.hub.set_lost(lost);
         for saved in works.items {
             self.drive(saved, Driver::after_restart);
         }
@@ -129,6 +138,15 @@ impl Works {
             return Err(format!(
                 "{} already works on the branch {}. Finish or drop that first.",
                 owner.story.0, owner.branch
+            ));
+        }
+        if self.hub.is_lost(&work.place()) {
+            return Err(format!(
+                "An earlier work on the branch {} of {} can't be read, so nobody knows how far \
+                 it came. Look at that branch. If you want to begin anew, set another \"branch\" \
+                 for this repo in your settings.",
+                clean(&work.branch),
+                clean(&work.repo)
             ));
         }
         if self.has(&work.story, new.beside.account.as_ref()) {
@@ -199,13 +217,17 @@ impl Works {
         self.send(id, wish, None).await
     }
 
-    /// Lets these weakened checks pass. The reason is saved with them.
+    /// Lets these weakened checks pass. The reason is saved with them, and others read it
+    /// in the pull request.
     pub async fn accept(
         &self,
         id: WorkId,
         checks: Vec<WeakId>,
         reason: &str,
     ) -> Result<(), String> {
+        if clean(reason).trim().is_empty() {
+            return Err(NO_REASON.into());
+        }
         let reason = Some(reason.to_string());
         self.send(id, Wish::Accept(checks), reason).await
     }
