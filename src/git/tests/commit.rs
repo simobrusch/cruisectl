@@ -280,12 +280,14 @@ async fn a_commit_needs_a_name_and_a_message() {
 /// Settings of the clone, and of the user where a repo could name a file.
 #[tokio::test]
 async fn no_program_runs_for_a_commit_or_a_merge() {
-    for setting in SETTINGS {
-        let trapped = Trapped::new().await;
-        let filled = trapped.filled(setting);
-        let trap = trapped.trap.clone();
-        let marker = trapped.world.path("marker");
-        let story = Story::in_world(trapped.world).await;
+    let trapped = Trapped::new().await;
+    let settings = SETTINGS.map(|setting| (setting, trapped.filled(setting)));
+    let trap = trapped.trap.clone();
+    let marker = trapped.world.path("marker");
+    let mut story = Story::in_world(trapped.world).await;
+    let start = story.world.save();
+    for (setting, filled) in settings {
+        story.rewind(&start).await;
         story.write(".gitattributes", "* diff=evil merge=evil\n");
         story.write("total.rs", "ours\n");
         let config = story.path(".git/config");

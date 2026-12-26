@@ -33,9 +33,11 @@ pub struct AgentEnd {
     pub words: String,
     /// What the agent wanted to do and wasn't allowed to, safe to show.
     pub refused: Vec<String>,
-    /// Of this step alone. When a conversation goes on, the program doesn't tell
-    /// the price of this part. `spent_since` finds it out.
+    /// Of this step alone. When a conversation goes on, not each program tells the
+    /// price of this part. `spent_since` finds it out.
     pub spent: Spent,
+    /// What the price in `spent` is for when a conversation goes on.
+    pub price_of: PriceOf,
     /// What the whole conversation has cost so far, as the program says it. It
     /// already has what earlier steps in it cost, so it may not be added up.
     /// `None` if it isn't sure that it has them.
@@ -83,6 +85,22 @@ fn kind(end: &StepEnd) -> &'static str {
     }
 }
 
+/// `None` if it is no price.
+pub(super) fn micro_dollars(dollars: f64) -> Option<u64> {
+    // Through a text, because a number can't be converted without a cast that
+    // hides what doesn't fit.
+    format!("{:.0}", dollars * 1e6).parse().ok()
+}
+
+/// What a program tells the price of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PriceOf {
+    /// This step alone, also when a conversation goes on.
+    Step,
+    /// The whole conversation, so it is that of the step only in a new one.
+    Conversation,
+}
+
 /// What is known about the price of a conversation before a run, in millionths
 /// of a dollar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +123,7 @@ impl AgentEnd {
             words: String::new(),
             refused: Vec::new(),
             spent: Spent::default(),
+            price_of: PriceOf::Conversation,
             conversation_micro_dollars: None,
             is_total_saved: false,
             is_conversation_lost: false,
@@ -119,6 +138,9 @@ impl AgentEnd {
     /// surely from that of the conversation.
     #[must_use]
     pub fn spent_since(&self, before: PriceBefore) -> Spent {
+        if self.price_of == PriceOf::Step {
+            return self.spent;
+        }
         let own = self.spent.micro_dollars;
         let price = match before {
             PriceBefore::New => own,
@@ -185,6 +207,27 @@ mod tests {
         assert_eq!(price(PriceBefore::Unknown, Some(4)), None);
         // This run didn't begin the conversation, whatever the caller thinks.
         assert_eq!(price(PriceBefore::New, Some(4)), None);
+    }
+
+    #[test]
+    fn a_price_of_the_step_alone_counts_whatever_was_before() {
+        let spent = Spent {
+            micro_dollars: Some(4),
+            is_price_complete: false,
+            ..Spent::default()
+        };
+        let end = AgentEnd {
+            spent,
+            price_of: PriceOf::Step,
+            ..with_total(None)
+        };
+        for before in [
+            PriceBefore::New,
+            PriceBefore::Known(1),
+            PriceBefore::Unknown,
+        ] {
+            assert_eq!(end.spent_since(before), spent);
+        }
     }
 
     #[test]
@@ -256,6 +299,7 @@ mod tests {
                 words: foreign(),
                 refused: vec![foreign()],
                 spent: Spent::default(),
+                price_of: PriceOf::Conversation,
                 conversation_micro_dollars: None,
                 is_total_saved: false,
                 is_conversation_lost: false,

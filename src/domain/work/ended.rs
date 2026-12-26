@@ -271,6 +271,7 @@ impl Turn<'_> {
         let is_merged = work.counts.is_merged && !passed;
         let counts = Counts {
             red,
+            is_red: !passed,
             is_merged,
             ..work.counts
         };

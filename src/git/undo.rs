@@ -180,7 +180,7 @@ impl WorkFolders {
         let agent = StandIn::of_agent(&self.store, &git).await?;
         match own_tip(&agent, &folder.branch).await? {
             Some(theirs) if !leads_to(own, &theirs, ours).await? => {
-                self.set_aside(&folder.branch).await
+                self.set_aside(&folder.branch).await.map(drop)
             }
             _ => Ok(()),
         }

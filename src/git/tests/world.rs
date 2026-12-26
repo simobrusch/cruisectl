@@ -122,6 +122,32 @@ impl World {
         self.folders = WorkFolders::new(store.expect("open"));
     }
 
+    /// All folders as they are now, for [`Self::rewind`].
+    pub fn save(&self) -> TempDir {
+        let saved = TempDir::new().expect("temp dir");
+        copy_all(&self.root, saved.path());
+        saved
+    }
+
+    /// Puts all folders back and starts the program again. To make a new world
+    /// takes dozens of calls of Git, so a test that begins again and again from
+    /// the same place saves most of its time.
+    pub async fn rewind(&mut self, saved: &TempDir) {
+        for entry in fs::read_dir(&self.root).expect("folder") {
+            let path = entry.expect("entry").path();
+            // The folder that a link leads to isn't ours.
+            let is_folder = fs::symlink_metadata(&path).expect("entry").is_dir();
+            let deleted = if is_folder {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            deleted.expect("delete");
+        }
+        copy_all(saved.path(), &self.root);
+        self.start_again().await;
+    }
+
     pub async fn create(&self) -> WorkFolder {
         self.create_for(BRANCH).await
     }
@@ -211,6 +237,16 @@ impl World {
             .map(|entry| entry.expect("entry").file_name());
         names.filter(|name| name != "lock").count()
     }
+}
+
+/// With the times, rights and links of all files.
+fn copy_all(from: &Path, to: &Path) {
+    let status = Command::new("cp")
+        .arg("-a")
+        .arg(from.join("."))
+        .arg(to)
+        .status();
+    assert!(status.expect("cp").success());
 }
 
 /// The user's repo with one commit, which the remote has as well.

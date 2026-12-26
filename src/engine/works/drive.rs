@@ -25,7 +25,7 @@ use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
     after_restart, inspect_anew, next,
 };
-use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError};
+use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError, ToldStory};
 
 /// How long a deed waits for the time of GitHub. Without it, one whose answer
 /// gets lost can be harder to find.
@@ -51,6 +51,8 @@ pub(super) struct Outcome {
     /// What the conversation has cost by now.
     pub price: Option<(Uuid, PriceBefore)>,
     pub run: Option<RunNotes>,
+    /// The story that the agent was told.
+    pub story: Option<ToldStory>,
     /// What an inspection has found.
     pub weakened: Option<Vec<SeenChange>>,
     pub notes: Vec<(NoteKind, Note)>,
@@ -62,6 +64,7 @@ impl From<Event> for Outcome {
             event,
             price: None,
             run: None,
+            story: None,
             weakened: None,
             notes: Vec::new(),
         }
@@ -84,7 +87,7 @@ struct Running {
 enum News {
     /// The engine has just started.
     Restart,
-    Outcome(Outcome),
+    Outcome(Box<Outcome>),
     Mail(Mail),
 }
 
@@ -154,7 +157,7 @@ impl Driver {
                 () = closing.cancelled(), if !self.is_closing => self.close(),
                 outcome = end_of(&mut self.running) => {
                     self.running = None;
-                    self.news.push_back(News::Outcome(outcome));
+                    self.news.push_back(News::Outcome(Box::new(outcome)));
                 }
                 mail = self.mail.recv(), if !self.is_closing => match mail {
                     Some(mail) => self.news.push_back(News::Mail(mail)),
@@ -227,7 +230,7 @@ impl Driver {
         let (event, outcome) = match news {
             News::Restart => (None, None),
             News::Mail(mail) => (Some(&mail.event), None),
-            News::Outcome(outcome) => (Some(&outcome.event), Some(outcome)),
+            News::Outcome(outcome) => (Some(&outcome.event), Some(&**outcome)),
         };
         let Next { work, order } = match event {
             Some(event) => next(&before.work, event, &rules, now),
