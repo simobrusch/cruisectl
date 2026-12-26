@@ -1,5 +1,7 @@
 //! What the agent says about the comments that it was told about.
 
+use std::fmt;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,13 +20,23 @@ pub enum NoAnswers {
     UnknownNumber,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FixAnswers {
     /// What counts for the work. A comment that isn't here stays open.
     pub answers: Vec<Answer>,
     /// The agent rejects these, but the user wants them. They stay open, and the
     /// user can read why.
     pub against_user: Vec<Rejection>,
+}
+
+/// Without the reasons, which are words of an agent.
+impl fmt::Debug for FixAnswers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FixAnswers")
+            .field("answers", &self.answers.len())
+            .field("against_user", &self.against_user.len())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Deserialize)]
@@ -116,7 +128,11 @@ fn settled(about: &[&RawAnswer]) -> Option<Settled> {
 /// about a finding that the writer has rejected before, so a second answer to it
 /// changes nothing. That makes it safe to call this when the agent has ended, and
 /// once more with the commit.
-pub fn settle(findings: &[AiFinding], answers: &FixAnswers, fix: Option<&Sha>) -> Vec<AiFinding> {
+pub fn settle_findings(
+    findings: &[AiFinding],
+    answers: &FixAnswers,
+    fix: Option<&Sha>,
+) -> Vec<AiFinding> {
     let state = |finding: &AiFinding| {
         if !finding.starts_round() {
             return None;

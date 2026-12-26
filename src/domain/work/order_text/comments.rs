@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Known, NotTold, Texts, needs_code};
+use super::{NotTold, PointFacts, Texts, needs_code};
 use crate::domain::RemarkId;
 use crate::domain::proof::CriterionId;
 use crate::domain::review::{AiFinding, Decision, Found};
@@ -34,7 +34,11 @@ impl Comment {
     }
 }
 
-pub(super) fn finding(id: &FindingId, known: &Known, texts: &Texts) -> Result<Comment, NotTold> {
+pub(super) fn finding(
+    id: &FindingId,
+    known: &PointFacts,
+    texts: &Texts,
+) -> Result<Comment, NotTold> {
     let review = known.review.ok_or(NotTold::NotRead)?;
     let open = review.open_for(known.head).ok_or(NotTold::NotRead)?;
     let mut all = review.findings.iter();
@@ -84,7 +88,7 @@ fn criterion<'a>(finding: &AiFinding, criteria: &'a [String]) -> Option<&'a str>
     found.map(String::as_str)
 }
 
-pub(super) fn remark(id: &RemarkId, known: &Known, texts: &Texts) -> Result<Comment, NotTold> {
+pub(super) fn remark(id: &RemarkId, known: &PointFacts, texts: &Texts) -> Result<Comment, NotTold> {
     let threads = known.talk.iter().flat_map(|talk| &talk.threads);
     let mut all = threads.flat_map(|thread| thread.remarks.iter().map(move |one| (thread, one)));
     let (thread, remark) = all.find(|(_, one)| one.id == *id).ok_or(NotTold::NotRead)?;

@@ -17,7 +17,7 @@ fn no(reason: &str) -> Settled {
 
 /// The state of one finding after this answer to it.
 fn after(finding: &AiFinding, answers: &FixAnswers, fix: Option<&Sha>) -> AiFinding {
-    let mut all = settle(std::slice::from_ref(finding), answers, fix);
+    let mut all = settle_findings(std::slice::from_ref(finding), answers, fix);
     assert_eq!(all.len(), 1);
     all.remove(0)
 }
@@ -133,7 +133,7 @@ fn other_findings_stay_as_they_were() {
         finding("f", "Slow."),
         finding("b", "Old."),
     ];
-    let after = settle(&findings, &says("f", no("Wrong.")), None);
+    let after = settle_findings(&findings, &says("f", no("Wrong.")), None);
     assert_eq!((&after[0], &after[2]), (&findings[0], &findings[2]));
     assert_eq!(after[1].state, rejected(Reply::NotYet));
 
@@ -146,5 +146,5 @@ fn other_findings_stay_as_they_were() {
         answers: vec![answer],
         against_user: Vec::new(),
     };
-    assert_eq!(settle(&findings, &answers, None), findings);
+    assert_eq!(settle_findings(&findings, &answers, None), findings);
 }

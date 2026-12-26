@@ -77,7 +77,7 @@ impl Case {
     }
 
     fn order(&self) -> FixOrder {
-        let known = Known {
+        let known = PointFacts {
             head: &head(),
             failures: &self.failures,
             talk: self.talk.as_ref(),

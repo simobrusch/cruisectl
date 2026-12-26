@@ -30,7 +30,7 @@ use crate::clean::{clean, clean_lines};
 use crate::domain::review::{About, AiFinding, ReviewAnswer};
 use crate::domain::{Failure, Sha, Talk};
 
-pub use answers::{FixAnswers, NoAnswers, answers_shape, read_answers, settle};
+pub use answers::{FixAnswers, NoAnswers, answers_shape, read_answers, settle_findings};
 use checks::FailedCheck;
 use comments::Rank;
 
@@ -42,7 +42,7 @@ const MOST_FILES: usize = 200;
 
 /// What the engine has read about the points.
 #[derive(Clone, Copy)]
-pub struct Known<'a> {
+pub struct PointFacts<'a> {
     /// The commit that the checks and the review are about.
     pub head: &'a Sha,
     /// Why runs failed at their newest attempt, by the ID of the run.
@@ -54,7 +54,8 @@ pub struct Known<'a> {
     /// The criteria that the reviewer got.
     pub criteria: &'a [String],
     /// Blanks the secrets that cruisectl knows. Every text goes through it
-    /// before it is cut, so that no half of one is left.
+    /// before it is cut here, so that no half of one is left. Whoever has cut a
+    /// text before has to do the same.
     pub hide: &'a dyn Fn(&str) -> String,
 }
 
@@ -90,7 +91,7 @@ pub enum NotTold {
     Settled,
     /// A colleague wrote it. Only the user can answer.
     Colleague,
-    /// Only the text of the pull request is wrong. See [`needs_code`].
+    /// Only the title or the description of the pull request is wrong. See [`needs_code`].
     Description,
     /// There are too many for one round.
     TooMany,
@@ -100,7 +101,7 @@ pub enum NotTold {
 
 /// The order for the points that the agent is told about. Take them from
 /// `before.told` of the step, so that the answers fit.
-pub fn fix_order(told: &[Open], known: &Known) -> FixOrder {
+pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
     let texts = Texts { hide: known.hide };
     let mut not_told = Vec::new();
     let mut comments = Vec::new();
