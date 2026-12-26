@@ -124,10 +124,9 @@ fn a_failure_comes_before_the_title() {
         why: why.into(),
     };
     answer(&mut ui, ask, answered);
-    // It takes two rows, and the title comes behind it.
-    let above = ui.lines()[22].clone();
-    assert!(above.starts_with(" Nothing was sent, because"), "{above}");
-    assert!(ui.bottom().contains("You're offline."), "{}", ui.bottom());
+    // It takes two rows.
+    let rows = [22, 23].map(|row| ui.lines()[row].trim().to_string());
+    assert_eq!(rows.join(" "), why);
 }
 
 #[test]

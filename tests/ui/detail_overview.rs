@@ -33,7 +33,7 @@ fn the_overview_shows_the_state() {
 fn the_overview_says_which_of_two_sprints_with_one_name_it_is() {
     let mut data = snapshot();
     for sprint in &mut data.sprints {
-        sprint.name = "Same".into();
+        sprint.name = "Sa\u{202e}me".into();
     }
     let ui = tab(data, story(142), "1");
     assert_eq!(value(&ui, "Sprint"), "Same (ID 42)", "{}", ui.text());

@@ -429,6 +429,29 @@ fn two_rows_with_one_name_say_what_started_them() {
     assert!(!ui.shows("by schedule"), "{}", ui.text());
 }
 
+#[test]
+fn the_same_workflow_of_another_repo_or_another_name_says_nothing_of_it() {
+    let mut data = with_repo(one_repo(), "shop/docs");
+    let failed = data.runs[1].clone();
+    let other = data.runs.last_mut().expect("the run of the other repo");
+    other.workflow = failed.workflow.clone();
+    other.branch = failed.branch.clone();
+    other.event = "push".into();
+    data.runs.push(Run {
+        id: 71,
+        workflow: "Daily e2e".into(),
+        event: "push".into(),
+        ..failed
+    });
+    let ui = open(":pipelines", data);
+    let nightly = ui.lines().iter().filter(|x| x.contains("Nightly")).count();
+    assert_eq!(nightly, 2, "{}", ui.text());
+    assert_shows(&ui, &["Daily e2e"]);
+    for event in ["by schedule", "push"] {
+        assert!(!ui.shows(event), "{}", ui.text());
+    }
+}
+
 /// It would only name a difference that nobody sees.
 #[test]
 fn a_row_does_not_say_what_started_a_run_if_the_other_one_is_gone() {

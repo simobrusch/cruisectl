@@ -673,7 +673,7 @@ fn every_box_says_which_of_two_sprints_with_the_same_name_starts() {
         name: "Same".into(),
         ..sprint(43, SprintState::Future)
     };
-    let active = vec!["Same (ID 42)".into()];
+    let active = vec!["Sa\u{202e}me (ID 42)".into()];
     answer(&mut ui, ask, SprintAnswer::Start { sprint, active });
     assert!(ui.shows("┌ Start Same  ID 43 (1 of 3) ─"), "{}", ui.text());
     for part in [

@@ -123,7 +123,7 @@ mod tests {
         ] {
             assert_eq!(names(&[name]), [format!("{name} (ID 1)")]);
         }
-        for name in ["Sprint 2", "Sprint (2)", "The backlog 2"] {
+        for name in ["Sprint 2", "Sprint (2)", "The backlog 2", "New ID card"] {
             assert_eq!(names(&[name]), [name]);
         }
     }

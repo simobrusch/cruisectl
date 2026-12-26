@@ -84,6 +84,18 @@ fn a_long_message_hides_neither_the_cursor_nor_a_question() {
     assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
 }
 
+/// It isn't shown while something is typed there, so nothing makes room for it.
+#[test]
+fn a_long_message_waits_until_a_command_is_typed() {
+    let mut ui = waiting((80, 24));
+    ui.keys(":");
+    let before = ui.text();
+    ui.app.on_message(failed(1, REFUSAL));
+    assert_eq!(ui.text(), before);
+    ui.key(ESC);
+    assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
+}
+
 /// Half of the window is enough for one of them.
 #[test]
 fn an_endless_message_leaves_room_for_the_rest() {
@@ -140,8 +152,11 @@ fn a_click_on_a_long_message_does_not_reach_the_pane_behind_it() {
         split.window("v");
         split.window("L");
         split.open("bravo");
-        split.write("alpha", "\x1b[?1000h");
-        split.write("bravo", "\x1b[?1000h");
+        for name in ["alpha", "bravo"] {
+            let lines: Vec<String> = (0..99).map(|x| format!("{x} ").repeat(50)).collect();
+            split.write(name, &lines.join("\r\n"));
+            split.write(name, "\x1b[?1000h");
+        }
         split.keys("i");
         split.told();
         let told = |split: &mut Split| {
@@ -154,7 +169,7 @@ fn a_click_on_a_long_message_does_not_reach_the_pane_behind_it() {
 
         split.ui.app.on_message(failed(1, &long));
         assert_eq!(last(&split.ui, 2), long, "{}", split.ui.text());
-        split.mouse(MouseEventKind::ScrollDown, place);
+        split.mouse(MouseEventKind::ScrollUp, place);
         split.mouse(LEFT, place);
         assert_eq!(told(&mut split), 0);
         assert_eq!(split.ui.text(), text);
@@ -164,6 +179,23 @@ fn a_click_on_a_long_message_does_not_reach_the_pane_behind_it() {
         split.mouse(UP, (100, 43));
         assert_ne!(told(&mut split), 0);
     }
+}
+
+#[test]
+fn a_click_on_a_long_message_opens_nothing_that_lies_behind_it() {
+    let mut split = Split::of(waiting_with(with_shells(6), SMALL));
+    split.window("v");
+    // It says that there is room for only one of them.
+    split.ui.app.on_message(failed(2, "No."));
+    split.mouse(LEFT, (30, 22));
+    let text = split.ui.text();
+    let (_, row) = split.ui.place_of("/work/flint");
+    assert!((12..23).contains(&row), "{text}");
+
+    split.ui.app.on_message(failed(1, &"word ".repeat(1_000)));
+    assert!(split.ui.lines()[usize::from(row)].contains("word word"));
+    split.mouse(LEFT, (30, row));
+    assert_eq!(split.ui.text(), text);
 }
 
 /// It can stay for hours.
@@ -207,4 +239,25 @@ fn a_long_message_waits_until_the_drag_is_over() {
 
     ui.mouse(UP, from);
     assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
+}
+
+/// It changes with each move of the pointer.
+#[test]
+fn what_a_drop_would_do_never_takes_a_second_row() {
+    let mut data = with_shells(2);
+    for shell in &mut data.shells {
+        let folder = format!("{}-{}", shell.folder.display(), "long".repeat(40));
+        shell.folder = folder.into();
+    }
+    let mut split = Split::of(Ui::showing(data));
+    split.ui.size = LARGE;
+    split.open("alpha");
+    split.window("v");
+    split.window("L");
+    split.open("bravo");
+    split.mouse(LEFT, split.title("bravo"));
+    split.mouse(DRAG, (10, 20));
+    let bottom = split.ui.bottom();
+    assert!(bottom.ends_with('…'), "{}", split.ui.text());
+    assert!(split.ui.lines()[43].starts_with('╚'), "{}", split.ui.text());
 }

@@ -771,10 +771,11 @@ fn an_answer_to_something_else_does_not_end_the_drag() {
 fn a_drop_says_which_of_two_sprints_with_one_name_it_is() {
     let mut data = snapshot();
     for sprint in &mut data.sprints {
-        sprint.name = "Same".into();
+        sprint.name = "Sa\u{202e}me".into();
     }
     let mut ui = open(":backlog", data);
     ui.size = (100, 30);
     carry(&mut ui, "PAY-155", "Same  ID 43");
-    assert_shows(&ui, &["PAY-155 goes to Same (ID 43)."]);
+    let text = ui.bottom();
+    assert!(text.contains("PAY-155 goes to Same (ID 43)."), "{text:?}");
 }

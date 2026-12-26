@@ -286,7 +286,8 @@ fn a_long_message_leaves_room_for_the_offer() {
     let [above, text] = [22, 23].map(|row| ui.lines()[row].clone());
     assert_eq!(above, format!(" {why}"));
     assert!(text.starts_with(&format!(" u Undo: {names} to")), "{text}");
-    assert!(text.chars().count() <= 79, "{text}");
+    // It has the whole row then, not only half of it.
+    assert!((70..=79).contains(&text.chars().count()), "{text}");
 
     let effects = ui.click("u Undo");
     assert_eq!(effects, [act(2, undo(), false)]);
