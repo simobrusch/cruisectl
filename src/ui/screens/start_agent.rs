@@ -4,6 +4,8 @@
 mod draw;
 mod reader;
 
+use std::cell::Cell;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(in crate::ui) use self::draw::draw_waiting;
@@ -18,6 +20,8 @@ pub(in crate::ui) enum AgentWish {
     Start,
     /// Writes the instructions in the user's editor.
     Edit,
+    /// Puts the command for the login into the clipboard.
+    Copy(String),
     Close,
 }
 
@@ -49,11 +53,22 @@ pub(in crate::ui) struct AgentSheet {
     agent: usize,
     way: Option<WayToWork>,
     is_moved: bool,
+    /// Its column, if somebody else has moved it while the form was open.
+    moved_to: Option<String>,
     told: Area,
     task: Reader,
     focus: Row,
     /// Why the last thing didn't work.
-    problem: Option<String>,
+    problem: Option<Problem>,
+    /// Whether the window has no room for all that the user agrees to.
+    is_cut: Cell<bool>,
+}
+
+#[derive(Debug)]
+struct Problem {
+    why: String,
+    /// What the user has to run in a terminal first.
+    command: Option<String>,
 }
 
 impl WayToWork {
@@ -80,11 +95,13 @@ impl AgentSheet {
             repo: 0,
             agent: 0,
             is_moved: way.is_some(),
+            moved_to: None,
             way,
             told: Area::new(told),
             task: Reader::new(offer.task.clone()),
             focus: Row::Told,
             problem: None,
+            is_cut: Cell::new(false),
             offer,
         };
         if sheet.repos() > 1 {
@@ -109,7 +126,7 @@ impl AgentSheet {
         });
         self.task = Reader::new(offer.task.clone());
         self.offer = offer;
-        self.problem = Some(format!(
+        self.say_problem(&format!(
             "Nothing has started, because {what} changed meanwhile. Look at it again first."
         ));
     }
@@ -150,11 +167,41 @@ impl AgentSheet {
     pub fn edited(&mut self, text: String) {
         self.told = Area::new(text);
         self.focus = Row::Told;
-        self.problem = None;
+        self.settle();
     }
 
     pub fn say_problem(&mut self, why: &str) {
-        self.problem = Some(why.into());
+        self.problem = Some(Problem {
+            why: why.into(),
+            command: None,
+        });
+    }
+
+    /// The user has to run this first.
+    pub fn say_login(&mut self, why: &str, command: String) {
+        self.problem = Some(Problem {
+            why: format!("{why} Run this in a terminal, then start the agent again:"),
+            command: Some(command),
+        });
+    }
+
+    /// The user goes on, so a problem is old. Only a command is still needed.
+    fn settle(&mut self) {
+        self.problem.take_if(|problem| problem.command.is_none());
+    }
+
+    /// The story may have been moved since the form was opened. Then this is its `way` now,
+    /// and its column.
+    pub fn follow(&mut self, way: Option<WayToWork>, column: Option<&str>) {
+        if self.way.is_some() {
+            self.way = way;
+        } else if self.moved_to.is_none() {
+            return;
+        }
+        self.moved_to = column.filter(|_| self.way.is_none()).map(Into::into);
+        if !self.rows().contains(&self.focus) {
+            self.focus = Row::Told;
+        }
     }
 
     /// Where the story goes afterwards, if the user wants that.
@@ -230,7 +277,13 @@ impl AgentSheet {
     pub fn on_key(&mut self, event: KeyEvent) -> AgentWish {
         if event.modifiers == KeyModifiers::CONTROL {
             match event.code {
+                KeyCode::Char('s') if self.is_cut.get() => return AgentWish::Nothing,
                 KeyCode::Char('s') => return AgentWish::Start,
+                KeyCode::Char('y') => {
+                    let problem = self.problem.as_ref();
+                    let command = problem.and_then(|problem| problem.command.clone());
+                    return command.map_or(AgentWish::Nothing, AgentWish::Copy);
+                }
                 KeyCode::Char('e') => return AgentWish::Edit,
                 _ => {}
             }
@@ -245,7 +298,7 @@ impl AgentSheet {
                 let before = self.told.text().len();
                 self.told.on_key(event);
                 if self.told.text().len() != before {
-                    self.problem = None;
+                    self.settle();
                 }
             }
             (_, Row::Task) => self.task.on_key(event),
@@ -279,13 +332,13 @@ impl AgentSheet {
             Row::Move => self.is_moved = !self.is_moved,
             Row::Told | Row::Task => return,
         }
-        self.problem = None;
+        self.settle();
     }
 
     pub fn on_paste(&mut self, text: &str) {
         if self.focus == Row::Told {
             self.told.insert(text);
-            self.problem = None;
+            self.settle();
         }
     }
 

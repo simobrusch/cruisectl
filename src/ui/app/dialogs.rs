@@ -220,9 +220,10 @@ impl App {
             ActionOutcome::Done(text) => {
                 let offer = self.offer_after(id);
                 let agent = self.offer_agent(&action).filter(|_| !is_foreign);
-                let text = [Some(text), agent].into_iter().flatten();
-                let text = text.collect::<Vec<_>>().join(" ");
                 self.messages.inform_with(&text, offer);
+                if let Some(story) = agent {
+                    self.messages.offer_agent(story);
+                }
             }
             ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
             ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),

@@ -409,6 +409,7 @@ impl App {
                 self.busy = None;
                 self.leave_missing_item();
                 self.follow_unsaved();
+                self.follow_agent_story();
                 self.close_saved_ideas();
                 self.tell_elsewhere();
                 self.follow_stories();

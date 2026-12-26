@@ -248,6 +248,10 @@ pub fn is_act(effect: &Effect) -> bool {
 
 /// Moves the card to "In Progress", after which the engine has this data.
 fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
+    after_a_move_with(change, false)
+}
+
+fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undoes: bool) -> Ui {
     let mut data = real_snapshot();
     let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
     story.expect("a story").status = status("In Progress");
@@ -258,18 +262,26 @@ fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
         panic!("{effects:?}");
     };
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    if undoes {
+        ui.app.on_message(can_undo(id, "PAY-155 to In Progress"));
+    }
     let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
     ui.app.on_message(outcome(id, done));
-    assert!(ui.shows("is in In Progress."), "{}", ui.text());
     ui
 }
 
-const OFFER: &str = "is in In Progress. Press s to start an agent for it.";
+/// Whether the message offers an agent.
+fn offers_agent(ui: &Ui) -> bool {
+    let text = ui.text();
+    let message = text.lines().last().expect("a row");
+    assert!(message.contains("In Progress"), "{text}");
+    message.contains("s Start an agent")
+}
 
 #[test]
 fn a_move_to_in_progress_offers_an_agent_and_starts_none() {
     let mut ui = after_a_move(|_| {});
-    assert!(ui.shows(OFFER), "{}", ui.text());
+    assert!(offers_agent(&ui), "{}", ui.text());
     let sent = ui.app.on_tick(now());
     let agents = |x: &Effect| matches!(x, Effect::Send(ToEngine::Agent { .. }));
     assert!(!sent.iter().any(agents), "{sent:?}");
@@ -278,23 +290,42 @@ fn a_move_to_in_progress_offers_an_agent_and_starts_none() {
 }
 
 #[test]
+fn beside_the_offer_to_undo_an_agent_can_be_started_with_a_click() {
+    for columns in [80, 100, 160] {
+        let mut ui = after_a_move_with(|_| {}, true);
+        ui.size = (columns, 24);
+        let text = ui.text();
+        let message = text.lines().last().expect("a row");
+        for part in ["PAY-155 is in", "u Undo: PAY-155 to In Progress"] {
+            assert!(message.contains(part), "{message}");
+        }
+        assert!(offers_agent(&ui), "{message}");
+        let at = message.find("Start an agent").expect("just seen");
+        let column = message[..at].chars().count();
+        let sent = ui.mouse(LEFT, (u16::try_from(column).expect("small"), 23));
+        let (_, request) = asked(&sent);
+        assert_eq!(request, AgentRequest::Look(StoryKey(STORY.into())));
+    }
+}
+
+#[test]
 fn no_agent_is_offered_where_none_makes_sense() {
     let ui = after_a_move(|s| s.repos.clear());
-    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    assert!(!offers_agent(&ui), "{}", ui.text());
     let mut session = real_snapshot().sessions[0].clone();
     session.story = StoryKey(STORY.into());
     session.state = SessionState::Working;
     let ui = after_a_move(|s| s.sessions.push(session.clone()));
-    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    assert!(!offers_agent(&ui), "{}", ui.text());
     session.state = SessionState::Finished;
     let ui = after_a_move(|s| s.sessions.push(session));
-    assert!(ui.shows(OFFER), "{}", ui.text());
+    assert!(offers_agent(&ui), "{}", ui.text());
     // Somebody has moved it on.
     let ui = after_a_move(|s| {
         let story = s.stories.iter_mut().find(|story| story.key.0 == STORY);
         story.expect("a story").status = status("Done");
     });
-    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    assert!(!offers_agent(&ui), "{}", ui.text());
 }
 
 /// `s` would then be about another story.
@@ -313,7 +344,7 @@ fn no_agent_is_offered_for_a_story_that_the_user_has_left() {
     let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
     ui.app.on_message(outcome(id, done));
     assert!(ui.shows("is in In Progress."), "{}", ui.text());
-    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    assert!(!offers_agent(&ui), "{}", ui.text());
 }
 
 /// Keys that were meant for the form never get to the agent.

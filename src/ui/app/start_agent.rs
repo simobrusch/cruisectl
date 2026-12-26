@@ -16,7 +16,6 @@ use crate::domain::{
     Action, AgentAnswer, AgentOffer, AgentRequest, JiraAccount, Snapshot, StoryKey,
 };
 use crate::protocol::ToEngine;
-use crate::ui::Cmd;
 use crate::ui::hits::Hits;
 use crate::ui::screens::start_agent::{AgentSheet, AgentWish, WayToWork, draw_waiting};
 use crate::ui::text::clean;
@@ -27,6 +26,7 @@ const LOOKING: &str = "Asking Jira for the story.";
 const STARTING: &str = "Starting. A new work folder can take some minutes.";
 const NOTHING_STARTED: &str = "No agent has started.";
 const KEPT: &str = "No agent has started. What you wrote is here again the next time.";
+const COPIED: &str = "Copied the command. Run it in a terminal, then start the agent again.";
 const STILL_STARTS: &str = "The agent still starts. You'll see here how that ends.";
 
 /// The form for one story.
@@ -62,6 +62,8 @@ struct Asked {
     starts: bool,
     /// Where the story goes then.
     way: Option<WayToWork>,
+    /// The words that the agent gets.
+    told: Option<String>,
 }
 
 impl Starting {
@@ -115,14 +117,19 @@ impl App {
         request: AgentRequest,
         way: Option<WayToWork>,
     ) -> Effect {
+        let told = match &request {
+            AgentRequest::Start(start) => Some(start.instructions.clone()),
+            AgentRequest::Look(_) => None,
+        };
         self.last_ask += 1;
         let (ask, account) = (self.last_ask, self.account());
         self.agents.asked.push(Asked {
             ask,
             account: account.clone(),
             story,
-            starts: matches!(request, AgentRequest::Start(_)),
+            starts: told.is_some(),
             way,
+            told,
         });
         Effect::Send(ToEngine::Agent {
             ask,
@@ -199,6 +206,10 @@ impl App {
                 let text = self.agent_sheet().map(|sheet| sheet.told().to_string());
                 text.map(Effect::EditText).into_iter().collect()
             }
+            AgentWish::Copy(command) => {
+                self.messages.inform(COPIED);
+                vec![Effect::Copy(command)]
+            }
             AgentWish::Start => self.start_agent(now),
         }
     }
@@ -269,12 +280,6 @@ impl App {
         let is_awaited = self
             .starting()
             .is_some_and(|starting| starting.waits_for.is_some_and(|(its, _)| its == ask));
-        let answer = match answer {
-            AgentAnswer::NeedsLogin { why, command } => AgentAnswer::Failed(format!(
-                "{why} Run this in a terminal, then start it again: {command}"
-            )),
-            answer => answer,
-        };
         match answer {
             AgentAnswer::Offer(offer) if is_awaited => self.show_offer(*offer),
             AgentAnswer::Changed(offer) if is_awaited => {
@@ -288,6 +293,14 @@ impl App {
                 }
             }
             AgentAnswer::Failed(why) if is_awaited => self.on_agent_failed(&why),
+            AgentAnswer::NeedsLogin { why, command } if is_awaited => {
+                if let Some(starting) = self.starting() {
+                    starting.waits_for = None;
+                    if let Some(sheet) = &mut starting.sheet {
+                        sheet.say_login(&why, command);
+                    }
+                }
+            }
             AgentAnswer::Started(session) => self.on_agent_started(session, asked, is_awaited),
             // The user has closed the form, so only what became of a start matters.
             AgentAnswer::Changed(_) if asked.starts => self.messages.fail(&format!(
@@ -295,10 +308,17 @@ impl App {
                  it.",
                 asked.story
             )),
+            AgentAnswer::NeedsLogin { .. } if asked.starts => self.messages.fail(&format!(
+                "Agents have no login yet. Start one for {} again to see what to do.",
+                asked.story
+            )),
             AgentAnswer::Failed(why) if asked.starts => self
                 .messages
                 .fail(&format!("No agent has started for {}. {why}", asked.story)),
-            AgentAnswer::Offer(_) | AgentAnswer::Changed(_) | AgentAnswer::Failed(_) | AgentAnswer::NeedsLogin { .. } => {}
+            AgentAnswer::Offer(_)
+            | AgentAnswer::Changed(_)
+            | AgentAnswer::NeedsLogin { .. }
+            | AgentAnswer::Failed(_) => {}
         }
     }
 
@@ -335,14 +355,16 @@ impl App {
     fn on_agent_started(&mut self, session: Uuid, asked: Asked, is_awaited: bool) {
         if is_awaited {
             self.close_agent_form();
-            self.agents
-                .told
-                .remove(&(asked.account.clone(), asked.story.clone()));
             // What the user still types was meant for the form.
             self.open_pane(session, false);
         } else {
             let text = format!("An agent works on {} now. It's in :agents.", asked.story);
             self.messages.inform(&text);
+        }
+        // They are used. Later ones for the same story aren't.
+        let of = (asked.account.clone(), asked.story.clone());
+        if self.agents.told.get(&of) == asked.told.as_ref() {
+            self.agents.told.remove(&of);
         }
         // Another account would mean another story.
         let way = asked.way.filter(|_| asked.account == self.account());
@@ -351,8 +373,40 @@ impl App {
             .as_ref()
             .and_then(|s| way_to_work(&asked.story, s));
         // Somebody can have moved it meanwhile.
+        let is_moved = way.as_ref().is_some_and(|way| {
+            let s = self.snapshot.as_ref();
+            let story = s.and_then(|s| s.stories.iter().find(|story| story.key == asked.story));
+            let column = s
+                .zip(story)
+                .and_then(|(s, story)| Some(&s.columns[s.column_of(story)?]));
+            now.as_ref() != Some(way) && column.is_none_or(|column| column.name != way.to)
+        });
+        if is_moved {
+            let story = clean(&asked.story.0);
+            self.messages.inform(&format!(
+                "The agent has started. Somebody has moved {story}, so it stays there."
+            ));
+        }
         let way = way.filter(|way| now.as_ref() == Some(way));
         self.agents.to_move.extend(way.map(|way| way.action));
+    }
+
+    /// The form says where its story goes, and somebody else can move it meanwhile.
+    pub(super) fn follow_agent_story(&mut self) {
+        let Some(snapshot) = self.snapshot.take() else {
+            return;
+        };
+        if let Some(starting) = self.starting() {
+            let key = starting.story.clone();
+            let mut stories = snapshot.stories.iter();
+            let story = stories.find(|story| story.key == key);
+            let column = story.and_then(|story| snapshot.column_of(story));
+            let column = column.map(|at| &*snapshot.columns[at].name);
+            if let Some(sheet) = &mut starting.sheet {
+                sheet.follow(way_to_work(&key, &snapshot), column);
+            }
+        }
+        self.snapshot = Some(snapshot);
     }
 
     /// The stories of agents that have just started.
@@ -366,7 +420,7 @@ impl App {
 
     /// After a card was moved to where the board has the work: an agent is offered there, but
     /// never starts by itself. `None` if that isn't about this move.
-    pub(super) fn offer_agent(&self, moved: &Action) -> Option<String> {
+    pub(super) fn offer_agent(&self, moved: &Action) -> Option<StoryKey> {
         let Action::MoveStory { key, .. } = moved else {
             return None;
         };
@@ -377,12 +431,16 @@ impl App {
             .sessions
             .iter()
             .any(|session| session.story == *key && !session.state.is_over());
-        let is_here = self.story_to_comment().as_ref() == Some(key)
+        let fits = is_there && !is_worked_on && !s.repos.is_empty();
+        fits.then(|| key.clone())
+            .filter(|key| self.can_start_agent(key))
+    }
+
+    /// Whether the key and a click are about this story now.
+    pub(super) fn can_start_agent(&self, story: &StoryKey) -> bool {
+        self.story_to_comment().as_ref() == Some(story)
             && self.panes.open().is_none()
-            && self.dialogs.is_empty();
-        let keys = self.keys_for(Cmd::StartAgent)?;
-        let fits = is_there && is_here && !is_worked_on && !s.repos.is_empty();
-        fits.then(|| format!("Press {keys} to start an agent for it."))
+            && self.dialogs.is_empty()
     }
 
     /// Nobody will answer any more.

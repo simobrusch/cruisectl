@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cruisectl::domain::{AgentAnswer, AgentKind, JiraAccount, Snapshot};
 use cruisectl::protocol::ToUi;
+use cruisectl::ui::app::Effect;
 use insta::assert_snapshot;
 
 use super::starting::*;
@@ -78,12 +79,55 @@ fn a_second_start_right_after_a_change_does_not_count() {
     starts(&ui.app.on_key(event, then));
 }
 
+const FOLDER: &str =
+    "/home/alex/.local/share/cruisectl/profiles/default/agent-homes/claude/sign-in";
+
+fn login_command() -> String {
+    format!("cd '{FOLDER}' && CLAUDE_CONFIG_DIR='{FOLDER}' claude auth login")
+}
+
+fn needs_login() -> AgentAnswer {
+    AgentAnswer::NeedsLogin {
+        why: "There is no login for agents yet.".into(),
+        command: login_command(),
+    }
+}
+
+/// Without the frame, and with the rows of a long word in one piece.
+fn joined(ui: &Ui) -> String {
+    let text = ui.text();
+    text.lines()
+        .map(|row| row.trim_matches([' ', '│']))
+        .collect()
+}
+
+/// Marking it with the mouse would take the frame along.
+#[test]
+fn the_command_for_the_login_can_be_copied_and_read_to_its_end() {
+    for is_click in [false, true] {
+        let (mut ui, ask) = sent();
+        answer(&mut ui, ask, needs_login());
+        let all: String = login_command().split(' ').collect();
+        assert!(joined(&ui).replace(' ', "").contains(&all), "{}", ui.text());
+        // It is still there after another word.
+        ui.keys("x");
+        let copied = if is_click {
+            ui.click("Copy command")
+        } else {
+            ui.ctrl('y')
+        };
+        assert_eq!(copied, [Effect::Copy(login_command())]);
+        assert!(ui.shows("Copied the command."), "{}", ui.text());
+    }
+    let mut ui = form();
+    assert_eq!(ui.ctrl('y'), []);
+    assert!(!ui.shows("Copy command"), "{}", ui.text());
+}
+
 #[test]
 fn after_a_failure_the_form_is_there_as_it_was() {
     let (mut ui, ask) = sent();
-    let why = "There is no login for agents yet. Run this in a terminal, then start it again: \
-               cd '/home/alex/data' && claude auth login";
-    answer(&mut ui, ask, AgentAnswer::Failed(why.into()));
+    answer(&mut ui, ask, needs_login());
     assert_snapshot!(ui.text());
     let (_, start) = starts(&ui.ctrl('s'));
     assert!(start.instructions.contains(OWN));
@@ -112,6 +156,10 @@ fn a_form_that_was_closed_too_early_says_how_the_start_ended() {
         (
             AgentAnswer::Failed("The disk is full.".into()),
             "No agent has started for PAY-155. The disk is full.",
+        ),
+        (
+            needs_login(),
+            "Agents have no login yet. Start one for PAY-155 again to see what to do.",
         ),
         (
             AgentAnswer::Changed(Box::new(offer(STORY))),
@@ -197,13 +245,47 @@ fn the_words_are_there_again_with_the_account_they_were_written_for() {
     }
 }
 
-#[test]
-fn a_story_that_somebody_moved_meanwhile_is_left_alone() {
-    let (mut ui, ask) = sent();
+fn somebody_moves_it(ui: &mut Ui, column: &str) {
     let mut data = snapshot();
     let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
-    story.expect("a story").status = status("Done");
+    story.expect("a story").status = status(column);
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+}
+
+#[test]
+fn a_story_that_somebody_moved_meanwhile_is_left_alone() {
+    for (column, is_told) in [("Done", true), ("In Progress", false)] {
+        let (mut ui, ask) = sent();
+        somebody_moves_it(&mut ui, column);
+        answer(&mut ui, ask, AgentAnswer::Started(SESSION));
+        let text = "Somebody has moved PAY-155, so it stays there.";
+        assert_eq!(ui.shows(text), is_told, "{}", ui.text());
+        assert!(!ui.app.on_tick(now()).iter().any(is_act));
+    }
+}
+
+/// Otherwise the user agrees to a move that never happens.
+#[test]
+fn the_form_follows_a_story_that_somebody_moves() {
+    let mut ui = form();
+    ui.key(TAB);
+    somebody_moves_it(&mut ui, "Done");
+    assert!(!ui.shows("goes from"), "{}", ui.text());
+    assert!(
+        ui.shows("is in Done now, so it stays there"),
+        "{}",
+        ui.text()
+    );
+    ui.keys("Now. ");
+    let (_, start) = starts(&ui.ctrl('s'));
+    assert!(start.instructions.contains("Now. "), "the keys go on");
+
+    // Nobody has seen that it would move again.
+    let mut ui = form();
+    somebody_moves_it(&mut ui, "Done");
+    somebody_moves_it(&mut ui, "To Do");
+    assert!(ui.shows("is in To Do now"), "{}", ui.text());
+    let (ask, _) = starts(&ui.ctrl('s'));
     answer(&mut ui, ask, AgentAnswer::Started(SESSION));
     assert!(!ui.app.on_tick(now()).iter().any(is_act));
 }
@@ -268,6 +350,40 @@ fn a_long_repo_and_a_long_branch_are_shown_to_their_end() {
     assert!(ui.shows("-first (1 of 2)"), "{}", ui.text());
 }
 
+/// Nobody can agree to what they don't see.
+#[test]
+fn in_the_smallest_window_long_names_and_a_reason_leave_room_for_both_texts() {
+    let long = |repo: usize, branch: usize| {
+        let mut long = offer(STORY);
+        long.repos.truncate(1);
+        long.repos[0].name = format!("shop/{}-api", "a".repeat(repo));
+        long.repos[0].branch = Ok(format!("feat/{STORY}-{}-end", "x".repeat(branch)));
+        with_form(long)
+    };
+    let mut ui = long(80, 150);
+    ui.size = (80, 24);
+    let (ask, _) = starts(&ui.ctrl('s'));
+    answer(&mut ui, ask, needs_login());
+    for part in [
+        "-api",
+        "-end",
+        "Don't push.",
+        "Line 1 of the story",
+        "There is no login",
+    ] {
+        assert!(ui.shows(part), "{part}\n{}", ui.text());
+    }
+    starts(&ui.ctrl('s'));
+
+    let mut ui = long(300, 400);
+    ui.size = (80, 24);
+    assert!(ui.shows("Make the window larger"), "{}", ui.text());
+    assert_eq!(ui.ctrl('s'), []);
+    ui.size = (160, 45);
+    assert!(ui.shows("Line 1 of the story"), "{}", ui.text());
+    starts(&ui.ctrl('s'));
+}
+
 #[test]
 fn where_there_is_no_story_the_user_hears_where_to_go() {
     let mut ui = Ui::real();
@@ -302,6 +418,31 @@ fn after_the_start_the_next_form_has_the_usual_text() {
     answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
     assert!(ui.shows("Work on the story."), "{}", ui.text());
     assert!(!ui.shows(OWN), "{}", ui.text());
+}
+
+/// Only the words of the last start are used.
+#[test]
+fn words_that_were_used_after_the_form_was_closed_do_not_come_back() {
+    let (mut ui, first) = sent();
+    ui.key(ESC);
+    answer(&mut ui, first, AgentAnswer::Started(SESSION));
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
+    assert!(ui.shows("Work on the story."), "{}", ui.text());
+    assert!(!ui.shows(OWN), "{}", ui.text());
+
+    let (mut ui, first) = sent();
+    ui.key(ESC);
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
+    ui.click(OWN);
+    ui.key(KeyCode::End);
+    ui.keys(" And later.");
+    ui.key(ESC);
+    answer(&mut ui, first, AgentAnswer::Started(SESSION));
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
+    assert!(ui.shows("And later."), "{}", ui.text());
 }
 
 /// A line in it can't start the agent or leave the form.

@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -10,7 +11,7 @@ use super::{AgentSheet, Row};
 use crate::ui::app::{Hint, place};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::screens::new_story::draw_frame;
-use crate::ui::text::{clean, fit, pad, width, wrap};
+use crate::ui::text::{clean, cut_rows, fit, pad, width, wrap};
 use crate::ui::theme::Theme;
 
 const CURSOR: &str = "▌";
@@ -18,6 +19,9 @@ const CURSOR: &str = "▌";
 const LABELS: usize = 10;
 /// Rows of the reason why something isn't possible.
 const MOST_REASONS: usize = 6;
+/// Rows that are always there: the names of the two texts, one row of each, and the keys.
+const LEAST: usize = 5;
+const TOO_SMALL: &str = "Make the window larger to see all that you agree to.";
 /// Before a row of the task in what a click names. The rows of the instructions come
 /// before.
 const TASK: usize = usize::MAX;
@@ -69,7 +73,16 @@ impl AgentSheet {
         hits.add(inside, Target::Pane(Pane::Dialog));
         let columns = usize::from(inside.width);
         let values = self.values(columns);
+        let values_height = values.iter().map(|value| value.rows.len()).sum();
         let reasons = self.reasons(columns);
+        let used = LEAST + values_height + self.branch(columns).len();
+        let free = usize::from(inside.height).checked_sub(used + usize::from(!reasons.is_empty()));
+        self.is_cut.set(free.is_none());
+        let Some(free) = free else {
+            return draw_alone(frame, inside, hits, (TOO_SMALL, theme.warning()), theme);
+        };
+        let gap = free.min(1);
+        let reasons = cut_rows(reasons, 1 + free - gap, columns);
         let height = |lines: usize| Constraint::Length(u16::try_from(lines).unwrap_or(0));
         // The one that has the keys gets more room.
         let share = |row| Constraint::Fill(if self.focus == row { 2 } else { 1 });
@@ -84,9 +97,9 @@ impl AgentSheet {
             below,
             keys,
         ] = Layout::vertical([
-            height(values.iter().map(|value| value.rows.len()).sum()),
+            height(values_height),
             height(self.branch(columns).len()),
-            height(1),
+            height(gap),
             height(1),
             share(Row::Told),
             height(1),
@@ -174,6 +187,13 @@ impl AgentSheet {
                 name: "Story",
                 rows: rows(&text),
                 is_choice: true,
+            });
+        } else if let Some(column) = &self.moved_to {
+            values.push(Value {
+                row: Row::Move,
+                name: "Story",
+                rows: rows(&format!("is in {} now, so it stays there", clean(column))),
+                is_choice: false,
             });
         }
         values
@@ -305,13 +325,16 @@ impl AgentSheet {
     }
 
     fn reasons(&self, columns: usize) -> Vec<String> {
-        let why = self.problem.as_deref().or(self.why_not());
-        let mut rows = why.map_or_else(Vec::new, |why| wrap(&clean(why), columns));
-        if rows.len() > MOST_REASONS {
-            rows.truncate(MOST_REASONS);
-            rows[MOST_REASONS - 1] = fit(&(rows[MOST_REASONS - 1].clone() + " …"), columns);
-        }
-        rows
+        let problem = self.problem.as_ref();
+        let why = problem.map(|problem| &*problem.why).or(self.why_not());
+        let rows = why.map_or_else(Vec::new, |why| wrap(&clean(why), columns));
+        let Some(command) = problem.and_then(|problem| problem.command.as_ref()) else {
+            return cut_rows(rows, MOST_REASONS, columns);
+        };
+        // All of it, for those who can't copy it.
+        rows.into_iter()
+            .chain(wrap(&clean(command), columns))
+            .collect()
     }
 
     fn hints(&self, is_waiting: bool) -> Vec<Hint> {
@@ -325,7 +348,10 @@ impl AgentSheet {
         }
         let is_choice = matches!(self.focus, Row::Repo | Row::Agent | Row::Move);
         let start = self.why_not().is_none().then(|| with_ctrl('s', "Start"));
+        let problem = self.problem.as_ref();
+        let has_command = problem.is_some_and(|problem| problem.command.is_some());
         let others = [
+            has_command.then(|| with_ctrl('y', "Copy command")),
             Some(key("Tab", "Next", KeyCode::Tab)),
             is_choice.then(|| key("\u{2192}", "Change", KeyCode::Right)),
             Some(with_ctrl('e', "Editor")),
@@ -361,7 +387,18 @@ pub(in crate::ui) fn draw_waiting(
 ) {
     let inside = draw_frame(frame, body, theme, &title(story));
     hits.add(inside, Target::Pane(Pane::Dialog));
-    frame.render_widget(Line::styled(text.to_string(), theme.active()), inside);
+    draw_alone(frame, inside, hits, (text, theme.active()), theme);
+}
+
+/// Only a text and the way out.
+fn draw_alone(
+    frame: &mut Frame,
+    inside: Rect,
+    hits: &Hits,
+    (text, style): (&str, Style),
+    theme: Theme,
+) {
+    frame.render_widget(Line::styled(text.to_string(), style), inside);
     let close = [Hint::new("Esc", "Close", Target::key(KeyCode::Esc))];
     if let Some(row) = inside.rows().next_back() {
         let line: Line = close.iter().flat_map(|hint| hint.draw(theme)).collect();
