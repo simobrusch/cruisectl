@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+use super::judge_tests::until_clean;
 use super::support::*;
+use super::team_tests::ready;
 use crate::domain::work::*;
 
 fn as_json(work: &Work) -> Value {
@@ -181,6 +183,16 @@ fn a_question_about_a_lost_part_is_not_over_with_the_work() {
         assert_eq!(goes_on.hold, None);
         assert!(may_have_left(&wish(&goes_on, Wish::Drop).work), "{name}");
     }
+}
+
+/// Whoever went on after the question knows of it, so it is no reason to ask again.
+#[test]
+fn a_lost_part_does_not_hold_up_a_work_that_goes_on() {
+    let clean = until_clean(&checking(queued()));
+    let work = with(&clean, "has_lost", json!(true));
+    let sent = told(&work, ready(facts(&work))).work;
+    assert_eq!((sent.phase, &sent.hold), (Phase::WithTeam, &None));
+    assert!(may_have_left(&wish(&sent, Wish::Drop).work));
 }
 
 /// The step that ends last can't tell what the lost part was.
