@@ -500,6 +500,12 @@ fn an_answer_stays_where_the_work_takes_none_any_more() {
     assert!(ui.shows("Use the mock"), "{}", ui.text());
     assert_eq!(asked_for(&ui.ctrl('s')), []);
     assert!(ui.shows("It takes no answer now."), "{}", ui.text());
+    // The next sync brings nothing new about it, so the keys go on working.
+    let again = one(|x| x.since = ago(1));
+    ui.app.on_message(ToUi::Snapshot(Box::new(again)));
+    let ctrl_e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
+    let effects = ui.app.on_key(ctrl_e, now());
+    assert!(!effects.is_empty(), "{}", ui.text());
 
     // As soon as it asks again, the text can be for that.
     show(&mut ui, asks_again());

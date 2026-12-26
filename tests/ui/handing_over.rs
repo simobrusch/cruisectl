@@ -281,7 +281,7 @@ fn no_agent_is_offered_for_a_story_that_one_builds_already() {
 #[test]
 fn a_name_from_github_reaches_the_terminal_only_cleaned() {
     let mut s = snapshot();
-    s.github_me.as_mut().expect("a login").name = "\u{1b}[31m\u{202e}bad".into();
+    s.github_me.as_mut().expect("a login").name = "\u{1b}[31m\u{202e}b\u{e0061}ad".into();
     let mut ui = on_story_of(s);
     let (ask, _) = asked(&ui.keys("s"));
     answer(&mut ui, ask, AgentAnswer::Offer(Box::new(both())));
