@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{
-    Block, Fingerprint, JiraAccount, Missing, ReadyBy, RichComment, Span, samples,
+    Block, Fingerprint, JiraAccount, Missing, ReadyBy, RichComment, Span, StoryDetails, samples,
 };
+use crate::engine::works::readiness::doubts;
 use crate::engine::works::words::LOOK;
 
 const WHY: &str = "Nobody says who pays.";
@@ -35,6 +36,11 @@ fn handed_over(branch: usize) -> NewWork {
         },
         ..new_work(branch)
     }
+}
+
+fn for_good(why: &str) -> StepEnd {
+    let why = why.into();
+    StepEnd::Failed { why, again: false }
 }
 
 /// Agents for so many plans, of which none can go on. So each work ends in a question once
@@ -133,7 +139,131 @@ async fn the_answer_of_the_user_reaches_the_one_who_plans() {
 
     assert_eq!(stage.until_held(id).await, planned());
     assert_eq!(asked(&stage), (1, 1));
-    assert_eq!(team(&stage).jobs()[0].data["orders"], json!(["The buyer"]));
+    let plan = &team(&stage).jobs()[0];
+    assert_eq!(plan.data["orders"], json!(["The buyer"]));
+    let check = json!({
+        "found": "unclear", "reason": WHY, "questions": ["Who pays?"], "answer": "The buyer",
+    });
+    assert_eq!(plan.data["check"], check);
+    // An agent wrote it after it had read the story.
+    assert!(plan.instructions.contains("- `check`:"));
+    assert!(!plan.instructions.contains(WHY));
+}
+
+/// Its own answer may depend on it, as long as the user's words are still to be done.
+#[tokio::test(start_paused = true)]
+async fn whoever_builds_hears_the_question_too() {
+    let (stage, id) = office([unclear()], 0).await;
+    team(&stage).add_turns([Turn::plans(), Turn::builds("form")]);
+    stage.until_held(id).await;
+    stage.wish(id, Wish::SendBack("The buyer".into())).await;
+
+    stage.until_step(id, Step::Build).await;
+    let saved = stage.saved(id);
+    stage.until_step(id, Step::Test).await;
+
+    let jobs = team(&stage).jobs();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[1].data["check"], jobs[0].data["check"]);
+    let mut record = saved.work.step.clone().expect("a step");
+    assert!(doubts(&saved, &record).is_some());
+    record.before.told.clear();
+    assert_eq!(doubts(&saved, &record), None, "the order is done");
+}
+
+/// It would ask the same again, for money.
+#[tokio::test(start_paused = true)]
+async fn after_go_on_anyway_only_the_one_who_plans_hears_the_doubts() {
+    let (stage, id) = office([unclear()], 0).await;
+    team(&stage).add_turns([Turn::plans(), Turn::builds("form")]);
+    stage.until_held(id).await;
+    stage.wish(id, Wish::Go).await;
+
+    stage.until_step(id, Step::Test).await;
+
+    let jobs = team(&stage).jobs();
+    let check = &jobs[0].data["check"];
+    assert_eq!(check["questions"], json!(["Who pays?"]));
+    assert_eq!(check["answer"], json!(null));
+    assert_eq!(jobs[0].data.get("orders"), None);
+    assert_eq!(jobs[1].data.get("check"), None);
+}
+
+/// What the user has decided is noted at the work.
+#[tokio::test(start_paused = true)]
+async fn a_word_of_the_user_about_the_check_stays_with_the_work() {
+    let print = Fingerprint::of_details(&story());
+    let not_judged = || Turn::ends(for_good("it was too much"));
+    for (turn, wish, question, answer) in [
+        (unclear(), Wish::Go, not_ready(), None),
+        (
+            unclear(),
+            Wish::SendBack("The buyer".into()),
+            not_ready(),
+            Some(OrderId(1)),
+        ),
+        (not_judged(), Wish::Go, not_checked("it was too much"), None),
+    ] {
+        let (stage, id) = office([turn], 1).await;
+        assert_eq!(stage.until_held(id).await, question);
+        let check = stage.saved(id).beside.check.expect("a check");
+        assert_eq!((check.story, check.word), (Some(print.clone()), None));
+
+        stage.wish(id, wish).await;
+
+        assert_eq!(stage.until_held(id).await, planned());
+        let check = stage.saved(id).beside.check.expect("a check");
+        assert_eq!(check.story, Some(print.clone()));
+        let word = check.word.expect("a word");
+        assert_eq!(
+            (Hold::Needs(word.question), word.answer),
+            (question, answer)
+        );
+    }
+}
+
+/// Else the word would seem to be about a story that the user has not seen.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_can_not_be_read_any_more_was_not_checked() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_held(id).await;
+    let readable = team(&stage).story.lock().expect("a story").clone();
+    let gone = Failure {
+        why: "Jira doesn't answer".into(),
+        again: true,
+    };
+    *team(&stage).story.lock().expect("a story") = Err(gone);
+    stage.wish(id, Wish::CheckAgain).await;
+    assert_eq!(
+        stage.until_held(id).await,
+        not_checked("Jira doesn't answer")
+    );
+    assert_eq!(stage.saved(id).beside.check, None);
+    *team(&stage).story.lock().expect("a story") = readable;
+
+    stage.wish(id, Wish::Go).await;
+
+    assert_eq!(stage.until_held(id).await, planned());
+    let check = stage.saved(id).beside.check.expect("a check");
+    assert_eq!(check.story, None);
+    assert!(check.word.is_some());
+}
+
+/// Nobody has anything to say to them.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_is_ready_brings_no_doubts() {
+    let (stage, id) = office([], 2).await;
+
+    stage.until_held(id).await;
+
+    assert_eq!(team(&stage).jobs()[0].data.get("check"), None);
+    let check = stage.saved(id).beside.check.expect("a check");
+    assert_eq!(check.word, None);
+    // It is known now, and the next work has to know what was looked at too.
+    let second = once_more(&stage, id, 2).await;
+    stage.until_step(second, Step::Plan).await;
+    assert_eq!(asked(&stage).0, 1);
+    assert_eq!(stage.saved(second).beside.check, Some(check));
 }
 
 #[tokio::test(start_paused = true)]
@@ -315,6 +445,31 @@ async fn a_story_that_nobody_changed_is_paid_for_once() {
     assert_eq!(asked(&stage), (2, 1));
 }
 
+/// Whoever looked for payments in the wrong repo has not looked in this one.
+#[tokio::test(start_paused = true)]
+async fn another_repo_is_another_question() {
+    let ready = || Turn::judges("ready", "", &[]);
+    for (turns, hold, counts) in [
+        ([unclear(), ready()], planned(), (2, 1)),
+        ([ready(), unclear()], not_ready(), (2, 1)),
+    ] {
+        let (stage, first) = office(turns, 1).await;
+        stage.until_held(first).await;
+        stage.wish(first, Wish::Drop).await;
+        let elsewhere = NewWork {
+            repo: "shop/checkout".into(),
+            ..handed_over(2)
+        };
+
+        let second = stage.works.add(elsewhere).await.expect("add");
+
+        assert_eq!(stage.until_held(second).await, hold);
+        assert_eq!(asked(&stage), counts);
+        let records = records(&stage);
+        assert_eq!(records[0].repo.as_deref(), Some("shop/checkout"));
+    }
+}
+
 /// It may be the answer to a question of the agent.
 #[tokio::test(start_paused = true)]
 async fn a_new_comment_is_a_reason_to_look_again() {
@@ -383,6 +538,42 @@ async fn what_the_user_says_during_the_check_counts() {
     assert_eq!(records(&stage)[0].by, ReadyBy::Me);
 }
 
+/// The agent still reads the old text, and its answer comes later.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_says_about_a_newer_text_counts() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+    team(&stage).change_story(|story| story.description = text("The buyer pays."));
+    let now = team(&stage).story.lock().expect("a story").clone();
+    let now = Fingerprint::of_details(&now.expect("a story"));
+    let mine = ReadyRecord::by_me(now, Readiness::Ready, fixtures::at(1));
+    keep(&stage, |_| mine.clone());
+
+    assert_eq!(stage.until_held(id).await, planned());
+
+    assert_eq!(asked(&stage), (1, 1));
+    assert_eq!(records(&stage), [mine]);
+}
+
+/// It was there before the check, so the check is newer.
+#[tokio::test(start_paused = true)]
+async fn a_word_about_an_older_text_does_not_stay() {
+    let (stage, id) = office([unclear()], 0).await;
+    let old = StoryDetails {
+        description: text("Buyers pay by invoice."),
+        ..story()
+    };
+    let old = Fingerprint::of_details(&old);
+    keep(&stage, |_| {
+        ReadyRecord::by_me(old, Readiness::Ready, fixtures::at(1))
+    });
+
+    assert_eq!(stage.until_held(id).await, not_ready());
+
+    assert_eq!(records(&stage)[0].by, ReadyBy::Agent("Claude Code".into()));
+}
+
 /// They have said nothing about the story then.
 #[tokio::test(start_paused = true)]
 async fn other_words_of_the_user_make_no_story_ready() {
@@ -439,11 +630,19 @@ async fn without_a_site_nothing_is_remembered() {
 #[tokio::test(start_paused = true)]
 async fn comments_that_can_not_be_read_are_said_and_not_left_out() {
     let (stage, id) = office([], 1).await;
-    let offline = Some("You're offline.".into());
+    let offline = Some("\u{1b}You're offline.".into());
     team(&stage).change_story(|story| story.comments_problem = offline);
+
+    let began = Instant::now();
 
     let hold = stage.until_held(id).await;
 
+    // Both pauses, but not for every try of the step.
+    assert!(
+        began.elapsed() < Duration::from_secs(75),
+        "{:?}",
+        began.elapsed()
+    );
     let why = "its comments can't be read: You're offline";
     assert_eq!(hold, not_checked(why));
     assert_eq!((asked(&stage), records(&stage)), ((0, 0), vec![]));
@@ -498,6 +697,7 @@ async fn go_on_anyway_says_nothing_about_a_newer_check() {
         let name = "Claude Code".into();
         let answer = newer.clone().into();
         ReadyRecord::by_agent(story, name, answer, Vec::new(), fixtures::at(1))
+            .with_repo("shop/pay")
     });
 
     stage.wish(id, Wish::Go).await;
@@ -520,6 +720,107 @@ async fn a_story_that_changes_during_the_check_is_looked_at_again() {
     let told = team(&stage).check_jobs();
     let told: Vec<_> = told.iter().map(|job| &job.data["description"]).collect();
     assert_eq!(told, ["Buyers can pay by card.", "Somebody pays."]);
+}
+
+/// The plan can wait for days: for a free agent, or because the user has paused the work.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_changes_before_its_plan_is_checked_again() {
+    let (stage, id) = paused_after_the_check([Turn::judges("ready", "", &[]), unclear()]).await;
+    team(&stage).change_story(|story| story.description = text("Somebody pays."));
+
+    stage.wish(id, Wish::Go).await;
+
+    assert_eq!(stage.until_held(id).await, not_ready());
+    assert_eq!(asked(&stage), (2, 0));
+    // Whoever plans it later begins the conversation.
+    stage.wish(id, Wish::Go).await;
+    assert_eq!(stage.until_held(id).await, planned());
+    let plan = &team(&stage).jobs()[0];
+    assert!(!plan.conversation.is_started);
+}
+
+/// Otherwise anybody could keep the work from its plan.
+#[tokio::test(start_paused = true)]
+async fn a_comment_before_the_plan_is_no_reason_for_another_check() {
+    let (stage, id) = paused_after_the_check([]).await;
+    team(&stage).change_story(|story| story.comments.push(comment("Hurry")));
+
+    stage.wish(id, Wish::Go).await;
+
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(asked(&stage), (1, 1));
+}
+
+/// They may have put their own answer into the story.
+#[tokio::test(start_paused = true)]
+async fn after_a_word_of_the_user_a_change_brings_no_other_check() {
+    for wish in [Wish::Go, Wish::SendBack("The buyer".into())] {
+        let (stage, id) = office([unclear()], 1).await;
+        stage.until_held(id).await;
+        team(&stage).change_story(|story| story.description = text("The buyer pays."));
+
+        stage.wish(id, wish).await;
+
+        assert_eq!(stage.until_held(id).await, planned());
+        assert_eq!(asked(&stage), (1, 1));
+    }
+}
+
+/// Its agent has answered, and the user has paused it before the plan.
+async fn paused_after_the_check(checks: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
+    let (stage, id) = office(checks, 1).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+    stage.wish(id, Wish::Pause).await;
+    let is_over = |state: &WorkState| state.saved.work.step.is_none();
+    stage.until(id, "over", is_over).await;
+    assert_eq!(asked(&stage), (1, 0));
+    assert_eq!(stage.work(id).phase, Phase::Doing(Step::Plan));
+    (stage, id)
+}
+
+/// Each try costs something, so the user decides about another one.
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_fails_for_good_can_be_left_out() {
+    let why = "Some programs could not be ended\u{1b}";
+    let (stage, id) = office([Turn::ends(for_good(why))], 1).await;
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, not_checked("Some programs could not be ended"));
+    assert_eq!((asked(&stage), records(&stage)), ((1, 0), vec![]));
+    stage.wish(id, Wish::Go).await;
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(asked(&stage), (1, 1));
+    // Nobody has judged the story, and another work has to ask again.
+    assert_eq!(records(&stage), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_failed_for_good_can_try_again() {
+    let (stage, id) = office([Turn::ends(for_good("It was too much"))], 1).await;
+    stage.until_held(id).await;
+
+    stage.wish(id, Wish::CheckAgain).await;
+
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(asked(&stage), (2, 1));
+}
+
+/// Only what has changed is worth another look.
+#[tokio::test(start_paused = true)]
+async fn another_check_costs_nothing_until_the_story_changes() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_held(id).await;
+
+    stage.wish(id, Wish::CheckAgain).await;
+    assert_eq!(stage.until_held(id).await, not_ready());
+    assert_eq!(asked(&stage), (1, 0));
+
+    team(&stage).change_story(|story| story.description = text("The buyer pays."));
+    stage.wish(id, Wish::CheckAgain).await;
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(asked(&stage), (2, 1));
 }
 
 #[tokio::test(start_paused = true)]

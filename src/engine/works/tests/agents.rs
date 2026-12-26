@@ -2,6 +2,7 @@
 
 use super::world::*;
 use super::*;
+use crate::engine::works::outside::NoJob;
 
 #[async_trait]
 impl StepRunner for World {
@@ -90,11 +91,14 @@ impl Truth {
 #[async_trait]
 impl Judge for World {
     async fn check(&self, saved: &SavedWork, record: &StepRecord) -> Result<FirstLook, Failure> {
-        let Assignment { job, .. } = self.job(saved, record).await?;
+        let Ok(Assignment { job, .. }) = self.job(saved, record).await else {
+            unreachable!("there is a job for each check");
+        };
         Ok(FirstLook::Ask(Box::new(Asked {
             job,
             story: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
             left_out: Vec::new(),
+            known: None,
         })))
     }
 
@@ -120,14 +124,12 @@ impl Script for World {
         "claude".into()
     }
 
-    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
+    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob> {
         let left = self.truth().plan.failed_jobs;
         if record.step == Step::Build && left > 0 {
             self.truth().plan.failed_jobs = left - 1;
-            return Err(Failure {
-                why: "the story could not be read".into(),
-                again: true,
-            });
+            let why = "the story could not be read".into();
+            return Err(Failure { why, again: true }.into());
         }
         let job = StepJob {
             choice: ai::Choice {

@@ -676,13 +676,13 @@ async fn an_agent_hears_that_the_plan_or_the_tests_can_not_be_read() {
     ] {
         stage.damage(damage);
         let told = words(&stage).job(&stage.saved(id), &record).await;
-        let data = told.map_err(|failure| failure.why).expect("a job").job.data;
+        let data = told.expect("a job").job.data;
         assert_eq!(data["left_out"], json!([tests]), "{damage}");
         assert_eq!(data.get("failed_tests"), None);
     }
 
     let told = words(&stage).job(&without_steps, &record).await;
-    let data = told.map_err(|failure| failure.why).expect("a job").job.data;
+    let data = told.expect("a job").job.data;
     let steps = "the plan, which can't be read any more";
     assert_eq!(data["left_out"], json!([steps]));
 }
@@ -782,7 +782,7 @@ async fn points_of_github_need_a_later_version() {
         record.step = step;
         let told = words.job(&saved, &record).await.map(drop);
         let why = "This version of cruisectl can't do that yet".into();
-        assert_eq!(told, Err(Failure { why, again: false }));
+        assert_eq!(told, Err(Failure { why, again: false }.into()));
     }
     record.step = Step::Fix;
     record.before.told = vec![Open::Undo {

@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::drive::{Mail, Outcome};
 use crate::domain::weakened::Agreed;
-use crate::domain::work::{Event, Found, Hold, Spent, WeakId, Wish, Work};
-use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult};
+use crate::domain::work::{CheckWord, Event, Found, Hold, Spent, WeakId, Wish, Work};
+use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult, StoryCheck};
 
 /// The version of the notes about accepted checks.
 pub(super) const ACCEPTED: u32 = 1;
@@ -30,6 +30,12 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     if outcome.weakened.is_some() {
         beside.weakened.clone_from(&outcome.weakened);
     }
+    if outcome.checked.is_some() {
+        beside.check = Some(StoryCheck {
+            story: outcome.checked.clone(),
+            word: None,
+        });
+    }
     beside
 }
 
@@ -40,6 +46,21 @@ pub(super) fn with_login(beside: Beside, before: &Work, event: Option<&Event>) -
         && before.may_change_login(*seen)
     {
         beside.act_for(me);
+    }
+    beside
+}
+
+/// With what the user said when they were asked whether the story is ready.
+pub(super) fn with_word(
+    beside: Beside,
+    before: &Work,
+    event: Option<&Event>,
+    after: &Work,
+    at: Timestamp,
+) -> Beside {
+    let mut beside = beside;
+    if let Some(word) = event.and_then(|event| CheckWord::of(before, event, after, at)) {
+        beside.check.get_or_insert_default().word = Some(word);
     }
     beside
 }

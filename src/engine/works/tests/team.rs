@@ -124,6 +124,11 @@ impl Team {
         })
     }
 
+    /// These come after the others.
+    pub fn add_turns(&self, turns: impl IntoIterator<Item = Turn>) {
+        self.turns.lock().expect("turns").extend(turns);
+    }
+
     pub fn jobs(&self) -> Vec<StepJob> {
         self.jobs.lock().expect("jobs").clone()
     }

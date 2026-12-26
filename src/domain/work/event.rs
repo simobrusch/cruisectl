@@ -88,6 +88,8 @@ pub enum Wish {
         /// came later.
         seen: Timestamp,
     },
+    /// Look again whether the story is ready. An agent may have to do that.
+    CheckAgain,
     TakeOver,
     /// The user is done in the folder, and nothing runs there any more. These
     /// are the files that it has now.

@@ -42,7 +42,7 @@ pub use sessions::{Program, SavedSession};
 pub use wipe::{Copies, is_marked, mark};
 pub use works::{
     Beside, LostWork, Note, NoteKind, SavedReady, SavedWork, SentDeed, StepLine, StepPart,
-    StepResult, ToldStory,
+    StepResult, StoryCheck, ToldStory,
 };
 
 /// One entry per database version, oldest first. Never change a released one.

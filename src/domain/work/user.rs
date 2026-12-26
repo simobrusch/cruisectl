@@ -18,7 +18,10 @@ impl Turn<'_> {
             Wish::Pause => self.pause(work),
             Wish::Go => self.go_on(work),
             Wish::GoAs { seen, .. } if work.may_change_login(*seen) => self.go_on(work),
-            Wish::GoAs { .. } => Next::rest(work),
+            Wish::CheckAgain if readiness::is_asked(&work) => {
+                self.go_to(start_afresh(work), Step::Readiness)
+            }
+            Wish::GoAs { .. } | Wish::CheckAgain => Next::rest(work),
             Wish::TakeOver => self.take_over(work),
             Wish::HandBack(tree) => self.take_back(work, tree),
             Wish::Accept(ids) => self.accept(work, ids),

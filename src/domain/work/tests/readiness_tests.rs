@@ -1,6 +1,7 @@
 //! Before anything is planned, somebody looks whether the story is ready.
 
 use super::support::*;
+use crate::domain::samples::at;
 use crate::domain::work::*;
 use crate::domain::{Readiness, ReadyAnswer};
 
@@ -194,4 +195,86 @@ fn a_damaged_work_is_checked_again() {
     let work: Work = serde_json::from_value(saved).expect("read");
 
     assert_eq!(work.phase, Phase::Doing(Step::Folder));
+}
+
+/// It has cost something already, and another try would only cost more.
+#[test]
+fn a_check_that_failed_for_good_can_be_left_out_or_done_again() {
+    let end = StepEnd::Done(Yield::NotJudged("no program could be ended".into()));
+    let work = judging();
+
+    let asked = send(&work, &ends(&work, end)).work;
+
+    let need = need(&asked);
+    assert_eq!(need, &Need::NotChecked("no program could be ended".into()));
+    let anyway = wish(&asked, Wish::Go);
+    assert_eq!(phase(&anyway), Phase::Doing(Step::Plan));
+    let again = wish(&asked, Wish::CheckAgain);
+    assert_eq!(phase(&again), Phase::Doing(Step::Readiness));
+}
+
+#[test]
+fn a_story_that_was_changed_can_be_checked_again() {
+    let asked = judged(&judging(), unclear()).work;
+
+    let next = wish(&asked, Wish::CheckAgain);
+
+    assert_eq!(phase(&next), Phase::Doing(Step::Readiness));
+    assert_eq!(next.work.counts.failed, 0);
+}
+
+#[test]
+fn only_a_question_about_the_story_leads_to_another_check() {
+    let running = until(queued(), Step::Build);
+    let paused = wish(&running, Wish::Pause).work;
+    let failed = StepEnd::Login("claude /login".into());
+    let asked = send(&running, &ends(&running, failed)).work;
+
+    for work in [running, paused, asked] {
+        let next = wish(&work, Wish::CheckAgain);
+
+        assert_eq!((next.work, next.order), (work, None));
+    }
+}
+
+/// The agent that plans has not heard of it yet, so its conversation is still to begin.
+#[test]
+fn a_story_that_is_another_one_now_is_checked_before_it_is_planned() {
+    let plan = until(judged(&judging(), Readiness::Ready.into()).work, Step::Plan);
+
+    let next = send(&plan, &ends(&plan, StepEnd::Done(Yield::Outdated)));
+
+    assert_eq!(phase(&next), Phase::Doing(Step::Readiness));
+    let check = until(next.work, Step::Readiness);
+    let plan = until(judged(&check, Readiness::Ready.into()).work, Step::Plan);
+    let conversation = plan.step.expect("a step").before.conversation;
+    assert!(!conversation.expect("a conversation").is_started);
+}
+
+#[test]
+fn what_the_user_says_to_the_question_is_known() {
+    let asked = judged(&judging(), unclear()).work;
+    let word = |said: Wish| {
+        let after = wish(&asked, said.clone()).work;
+        CheckWord::of(&asked, &Event::User(said), &after, at(9))
+    };
+    let word_with = |answer| {
+        Some(CheckWord {
+            question: Need::NotReady(unclear()),
+            answer,
+            at: at(9),
+        })
+    };
+
+    assert_eq!(word(Wish::Go), word_with(None));
+    let answered = word(Wish::SendBack("The buyer".into()));
+    assert_eq!(answered, word_with(Some(OrderId(1))));
+    // An empty text answers nothing.
+    for other in [Wish::SendBack(" ".into()), Wish::CheckAgain, Wish::Drop] {
+        assert_eq!(word(other.clone()), None, "{other:?}");
+    }
+    let paused = wish(&judging(), Wish::Pause).work;
+    let gone_on = wish(&paused, Wish::Go).work;
+    let word = CheckWord::of(&paused, &Event::User(Wish::Go), &gone_on, at(9));
+    assert_eq!(word, None);
 }

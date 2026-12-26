@@ -13,7 +13,8 @@ use super::{Loaded, Store, StoreError};
 use crate::agent::PriceBefore;
 use crate::domain::weakened::{Agreed, SeenChange, WeakId};
 use crate::domain::work::{
-    Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
+    CheckWord, Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace,
+    Yield,
 };
 use crate::domain::{Fingerprint, JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
 
@@ -74,6 +75,28 @@ pub struct Beside {
     /// only knows their IDs. `None` if nobody knows them, which isn't the same as none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weakened: Option<Vec<SeenChange>>,
+    /// The last check whether the story is ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<StoryCheck>,
+}
+
+/// What was checked before the plan, and what the user said to that.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoryCheck {
+    /// The story as it was then. `None` if nobody could read it.
+    pub story: Option<Fingerprint>,
+    /// `None` if the story was ready, or as long as the user hasn't answered.
+    pub word: Option<CheckWord>,
+}
+
+impl StoryCheck {
+    /// Whether the story that counted as ready had another text. Once the user has spoken,
+    /// their word counts.
+    pub fn is_outdated(&self, now: &Fingerprint) -> bool {
+        let is_other = |then: &Fingerprint| !then.has_same_text(now);
+        self.word.is_none() && self.story.as_ref().is_some_and(is_other)
+    }
 }
 
 /// The place of a work of which nobody knows how far it came, or if it is over.

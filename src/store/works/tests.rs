@@ -7,7 +7,9 @@ use crate::domain::weakened::{
     Agreed, ChangedLine, ControlFile, Controls, LinePart, WeakChange, WeakKind, Weakened,
 };
 use crate::domain::work::*;
-use crate::domain::{Fingerprint as StoryPrint, Readiness, ReadyAnswer, Sha, StoryDetails, StoryKey};
+use crate::domain::{
+    Fingerprint as StoryPrint, Readiness, ReadyAnswer, Sha, StoryDetails, StoryKey,
+};
 use crate::store::Copies;
 use crate::store::tests::temp_store;
 
@@ -119,6 +121,7 @@ fn beside() -> Beside {
         last_run: Some(run_notes()),
         told: None,
         weakened: None,
+        check: None,
     }
 }
 
@@ -131,6 +134,24 @@ fn story_print() -> StoryPrint {
         ..details()
     };
     StoryPrint::of(&stories()[0], &alone)
+}
+
+/// The user's word is there, or the story was ready.
+fn checks() -> [StoryCheck; 2] {
+    let story = Some(story_print());
+    let word = CheckWord {
+        question: Need::NotReady(ReadyAnswer {
+            readiness: Readiness::Unclear("Nobody says who pays.".into()),
+            questions: vec!["Who pays?".into()],
+        }),
+        answer: Some(OrderId(1)),
+        at: at(7),
+    };
+    let answered = StoryCheck {
+        story: story.clone(),
+        word: Some(word),
+    };
+    [answered, StoryCheck { story, word: None }]
 }
 
 fn told() -> ToldStory {
@@ -256,7 +277,18 @@ pub fn saved_works() -> Vec<SavedWork> {
         },
     };
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks, read]).chain(new).collect()
+    let checked = checks()
+        .into_iter()
+        .zip(301..)
+        .map(|(check, number)| SavedWork {
+            work: queued(number),
+            beside: Beside {
+                check: Some(check),
+                ..Beside::default()
+            },
+        });
+    let works = works.chain([with_checks, read]).chain(new);
+    works.chain(checked).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -343,6 +375,8 @@ pub fn step_lines() -> Vec<StepLine> {
                 questions: vec!["Who pays?".into()],
             }),
         ),
+        done(Step::Readiness, Yield::NotJudged("no answer".into())),
+        done(Step::Plan, Yield::Outdated),
     ];
     let lines = steps
         .into_iter()
@@ -385,7 +419,11 @@ pub fn saved_ready() -> Vec<SavedReady> {
         story: StoryKey(story.into()),
         record,
     };
-    [("PAY-1", mine), ("PAY-2", rules)].map(saved).to_vec()
+    let ready = Readiness::Ready.into();
+    let agent = ReadyRecord::by_agent(story_print(), "Codex".into(), ready, Vec::new(), at(5));
+    let agent = agent.with_repo("shop/pay");
+    let all = [("PAY-1", mine), ("PAY-2", rules), ("PAY-3", agent)];
+    all.map(saved).to_vec()
 }
 
 #[test]
@@ -468,82 +506,23 @@ fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
     let mut saved = works.rfind(has_all).expect("a work");
     saved.beside.weakened = Some(weakened());
     saved.beside.earlier = vec!["b2".into()];
-    let default = Beside::default();
-    let cases: [(&str, &str, Beside); 9] = [
-        (
-            "me",
-            NO_LOGIN,
-            Beside {
-                me: default.me,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "earlier",
-            NO_NOTES,
-            Beside {
-                earlier: default.earlier,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "account",
-            NO_NOTES,
-            Beside {
-                account: default.account,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "agent",
-            NO_NOTES,
-            Beside {
-                agent: default.agent,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "prices",
-            NO_NOTES,
-            Beside {
-                prices: default.prices,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "sent",
-            NO_NOTES,
-            Beside {
-                sent: default.sent,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "last_run",
-            NO_NOTES,
-            Beside {
-                last_run: default.last_run,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "told",
-            NO_NOTES,
-            Beside {
-                told: default.told,
-                ..saved.beside.clone()
-            },
-        ),
-        (
-            "weakened",
-            NO_NOTES,
-            Beside {
-                weakened: default.weakened,
-                ..saved.beside.clone()
-            },
-        ),
+    saved.beside.check = Some(checks()[0].clone());
+    let parts: [(&str, fn(&mut Beside)); 10] = [
+        ("me", |all| all.me = Default::default()),
+        ("earlier", |all| all.earlier = Default::default()),
+        ("account", |all| all.account = Default::default()),
+        ("agent", |all| all.agent = Default::default()),
+        ("prices", |all| all.prices = Default::default()),
+        ("sent", |all| all.sent = Default::default()),
+        ("last_run", |all| all.last_run = Default::default()),
+        ("told", |all| all.told = Default::default()),
+        ("weakened", |all| all.weakened = Default::default()),
+        ("check", |all| all.check = Default::default()),
     ];
-    for (part, problem, expected) in cases {
+    for (part, lose) in parts {
+        let mut expected = saved.beside.clone();
+        lose(&mut expected);
+        let problem = if part == "me" { NO_LOGIN } else { NO_NOTES };
         let (_dir, mut store) = temp_store();
         store.save_work(&saved, &[]).expect("save");
         let sql = "UPDATE works SET beside = json_set(beside, '$.' || ?1, 7)";
@@ -830,7 +809,7 @@ fn a_story_has_one_ready_record_on_each_site() {
 
     let loaded = store.ready_records().expect("load").items;
 
-    assert_eq!(loaded.len(), 3);
+    assert_eq!(loaded.len(), saved.len() + 1);
     for ready in saved.iter().chain([&elsewhere]) {
         assert!(loaded.contains(ready), "{ready:?}");
     }

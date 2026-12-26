@@ -215,6 +215,20 @@ pub enum Reading {
     Failed(Failure),
 }
 
+/// Why there is no job for an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoJob {
+    Failed(Failure),
+    /// The story isn't the one any more that was checked.
+    Outdated,
+}
+
+impl From<Failure> for NoJob {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
 /// What an agent is told in a step.
 #[derive(Clone)]
 pub struct Assignment {
@@ -232,7 +246,7 @@ pub trait Script: Judge {
 
     /// The job for this step of an agent. It can take minutes while a service doesn't
     /// answer, and ends at once if nobody waits for it any more.
-    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure>;
+    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, NoJob>;
 
     /// What the agent has said after it came to its end.
     async fn read(&self, saved: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading;

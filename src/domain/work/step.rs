@@ -124,8 +124,12 @@ pub enum Yield {
     Read(Tree),
     /// Whether the story is ready, and what to ask if it isn't.
     Judged(ReadyAnswer),
+    /// Why nobody could tell whether the story is ready, and another try wouldn't help.
+    NotJudged(String),
     /// The text of the plan.
     Plan(String),
+    /// Nobody began to plan, because the story isn't the one any more that was checked.
+    Outdated,
     /// The files after an agent has come to its end, and what it says about the
     /// points that it was told about.
     Files {

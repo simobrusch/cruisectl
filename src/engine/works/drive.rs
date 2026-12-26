@@ -15,11 +15,12 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::carry_out::{Task, carry_out};
-use super::entries::{accepted, agreed, learned, lines, with_login};
+use super::entries::{accepted, agreed, learned, lines, with_login, with_word};
 use super::look_up::look_up;
 use super::outside::Page;
 use super::shelf::Hub;
 use crate::agent::PriceBefore;
+use crate::domain::Fingerprint;
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
@@ -55,6 +56,8 @@ pub(super) struct Outcome {
     pub story: Option<ToldStory>,
     /// What an inspection has found.
     pub weakened: Option<Vec<SeenChange>>,
+    /// The story as it was looked at to find out whether it is ready.
+    pub checked: Option<Fingerprint>,
     pub notes: Vec<(NoteKind, Note)>,
 }
 
@@ -66,6 +69,7 @@ impl From<Event> for Outcome {
             run: None,
             story: None,
             weakened: None,
+            checked: None,
             notes: Vec::new(),
         }
     }
@@ -249,7 +253,8 @@ impl Driver {
             self.stop_step();
         }
         let beside = learned(&before.beside, outcome);
-        let mut beside = with_login(beside, &before.work, event);
+        let beside = with_login(beside, &before.work, event);
+        let mut beside = with_word(beside, &before.work, event, &work, now);
         let mut price = self.price;
         let mut work = work;
         if let Some(Order::Do(record)) = &order {
@@ -394,6 +399,9 @@ async fn prepare(hub: &Hub, beside: &mut Beside, record: &StepRecord) -> PriceBe
         let Some(conversation) = record.before.conversation else {
             return PriceBefore::Unknown;
         };
+        if record.step == Step::Readiness {
+            beside.check = None;
+        }
         let price = beside.price_before(&conversation);
         beside.set_price(conversation.id, PriceBefore::Unknown);
         return price;

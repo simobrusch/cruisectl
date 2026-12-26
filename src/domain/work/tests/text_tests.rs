@@ -102,23 +102,23 @@ fn questions_about_the_story() -> Vec<(Need, &'static str)> {
     vec![
         (
             unclear(&[]),
-            "The story isn't clear enough: \"Nobody says who pays\". Tell the agent what to do, or go on anyway.",
+            "The story isn't clear enough: \"Nobody says who pays\". Tell the agent what to do, change the story and check again, or go on anyway.",
         ),
         (
             unclear(&["Who pays?"]),
-            "The story isn't clear enough: \"Nobody says who pays\". 1 question is open. Answer the agent, or go on anyway.",
+            "The story isn't clear enough: \"Nobody says who pays\". 1 question is open. Answer the agent, change the story and check again, or go on anyway.",
         ),
         (
             unclear(&["Who pays?", "When?"]),
-            "The story isn't clear enough: \"Nobody says who pays\". 2 questions are open. Answer the agent, or go on anyway.",
+            "The story isn't clear enough: \"Nobody says who pays\". 2 questions are open. Answer the agent, change the story and check again, or go on anyway.",
         ),
         (
             Need::NotReady(Readiness::TooBig("It is two stories.".into()).into()),
-            "The story is too big for one pull request: \"It is two stories\". Tell the agent what to do, or go on anyway.",
+            "The story is too big for one pull request: \"It is two stories\". Tell the agent what to do, change the story and check again, or go on anyway.",
         ),
         (
             Need::NotChecked("the agent kept stalling".into()),
-            "Nobody could check whether the story is ready: \"the agent kept stalling\". Go on to begin without that, or drop the work.",
+            "Nobody could check whether the story is ready: \"the agent kept stalling\". Check again, which costs something, go on without the check, or drop the work.",
         ),
     ]
 }

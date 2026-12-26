@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -16,8 +17,10 @@ use super::outside::{Book, Failure, Guide};
 use super::shelf::Hub;
 use super::words::{LOOK, Words, limits_of, unread};
 use crate::agent::{AgentEnd, Rights, StepJob};
+use crate::clean::clean;
 use crate::domain::work::{
-    Conversation, Event, Hold, Need, StepEnd, StepRecord, Wish, WorkId, WorkPlace, Yield,
+    Conversation, Event, Hold, Need, Open, Step, StepEnd, StepRecord, Wish, WorkId, WorkPlace,
+    Yield,
 };
 use crate::domain::{
     Fingerprint, LeftOut, Readiness, ReadyAnswer, ReadyBy, ReadyRecord, StoryDetails,
@@ -38,8 +41,9 @@ const PAUSES: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)]
 
 /// Who can tell whether a story is ready.
 pub enum FirstLook {
-    /// It is known already, and costs nothing.
-    Known(ReadyAnswer),
+    /// It is known already, and costs nothing. An error is the reason why neither we nor
+    /// an agent can tell.
+    Known(Fingerprint, Result<ReadyAnswer, String>),
     Ask(Box<Asked>),
 }
 
@@ -48,6 +52,8 @@ pub struct Asked {
     pub job: StepJob,
     pub story: Fingerprint,
     pub left_out: Vec<LeftOut>,
+    /// What was known about the story before.
+    pub known: Option<ReadyRecord>,
 }
 
 /// Judges stories. Nothing of it changes a story.
@@ -83,7 +89,13 @@ pub(super) async fn look(
         check = judge.check(&task.saved, &task.record) => check,
     };
     let asked = match check {
-        Ok(FirstLook::Known(answer)) => return unspent(StepEnd::Done(Yield::Judged(answer))),
+        Ok(FirstLook::Known(story, answer)) => {
+            let judged = answer.map_or_else(|why| Yield::NotJudged(clean(&why)), Yield::Judged);
+            return Outcome {
+                checked: Some(story),
+                ..unspent(StepEnd::Done(judged))
+            };
+        }
         Ok(FirstLook::Ask(asked)) => asked,
         Err(failure) => return unspent(failed(failure)),
     };
@@ -109,6 +121,8 @@ pub(super) async fn look(
             Err(failure) => failed(failure),
         },
         StepEnd::Failed { .. } if task.stop.is_cancelled() => StepEnd::Stopped,
+        // Another try would cost something again, and the story can go on without it.
+        StepEnd::Failed { why, again: false } => StepEnd::Done(Yield::NotJudged(clean(why))),
         other => other.clone(),
     };
     let step = task.record.id;
@@ -120,6 +134,7 @@ pub(super) async fn look(
     Outcome {
         // No other step goes on with its conversation, so nobody has to know its price.
         run: Some(run_notes(step, &end)),
+        checked: Some(asked.story),
         ..event.into()
     }
 }
@@ -134,18 +149,19 @@ impl Judge for Words {
         let means = self.sources.means(saved).await?;
         let limits = limits_of(&means, saved)?;
         let mut pauses = PAUSES.into_iter();
-        let (story, print) = loop {
+        let (story, print, known) = loop {
             let story = self.sources.story(saved).await?;
             let print = Fingerprint::of_details(&story);
-            match self.known(saved, &story, &print).await? {
+            let known = kept(&*self.book, saved).await?;
+            match self.tell(saved, &story, &print, known.clone()).await {
                 Some(answer) if answer.readiness != Readiness::Unknown => {
-                    return Ok(FirstLook::Known(answer));
+                    return Ok(FirstLook::Known(print, Ok(answer)));
                 }
                 Some(_) => match pauses.next() {
                     Some(pause) => sleep(pause).await,
-                    None => return Err(without_comments(&story)),
+                    None => return Ok(FirstLook::Known(print, Err(without_comments(&story)))),
                 },
-                None => break (story, print),
+                None => break (story, print, known),
             }
         };
 
@@ -159,6 +175,7 @@ impl Judge for Words {
         Ok(FirstLook::Ask(Box::new(Asked {
             story: print,
             left_out: left_out(&story, text.as_deref()),
+            known,
             job: StepJob {
                 choice: means.choice,
                 conversation,
@@ -188,8 +205,9 @@ impl Judge for Words {
         let program = asked.job.choice.program.name().into();
         let left_out = asked.left_out.clone();
         let found =
-            ReadyRecord::by_agent(print.clone(), program, answer, left_out, self.clock.now());
-        let answer = self.remember(saved, found).await;
+            ReadyRecord::by_agent(print.clone(), program, answer, left_out, self.clock.now())
+                .with_repo(&saved.work.repo);
+        let answer = self.remember(saved, found, asked.known.as_ref()).await;
         let now = tokio::select! {
             biased;
             () = stop.cancelled() => None,
@@ -206,39 +224,52 @@ impl Judge for Words {
 impl Words {
     /// What can be told without an agent. `Unknown` if the comments can't be read, since an
     /// answer may be among them.
-    async fn known(
+    async fn tell(
         &self,
         saved: &SavedWork,
         story: &StoryDetails,
         print: &Fingerprint,
-    ) -> Result<Option<ReadyAnswer>, Failure> {
-        let kept = kept(&*self.book, saved).await?;
-        let kept = kept.filter(|kept| kept.readiness(print) != Readiness::Unknown);
-        let is_mine = |kept: &ReadyRecord| kept.by == ReadyBy::Me;
-        if let Some(mine) = kept.clone().filter(is_mine) {
-            return Ok(Some(mine.answer));
+        before: Option<ReadyRecord>,
+    ) -> Option<ReadyAnswer> {
+        let is_known = |kept: &&ReadyRecord| {
+            kept.is_for(&saved.work.repo) && kept.readiness(print) != Readiness::Unknown
+        };
+        let kept = before.as_ref().filter(is_known);
+        if let Some(mine) = kept.filter(|kept| kept.by == ReadyBy::Me) {
+            return Some(mine.answer.clone());
         }
-        Ok(match rules(story) {
+        match rules(story) {
             Some(Readiness::Unknown) => Some(ReadyAnswer::default()),
             Some(readiness) => {
                 let found = ReadyRecord::by_rules(print.clone(), readiness, self.clock.now());
-                Some(self.remember(saved, found).await)
+                Some(self.remember(saved, found, before.as_ref()).await)
             }
             // A new version of our rules may see it in another way.
             None => kept
                 .filter(|kept| kept.by != ReadyBy::Rules)
-                .map(|kept| kept.answer),
-        })
+                .map(|kept| kept.answer.clone()),
+        }
     }
 
     /// Saves it, so that nobody pays for the same answer twice. Returns the answer that
-    /// counts: the user can have said something else meanwhile.
-    async fn remember(&self, saved: &SavedWork, found: ReadyRecord) -> ReadyAnswer {
+    /// counts: the user can have said something else meanwhile. `before` is what was known
+    /// when the check began.
+    async fn remember(
+        &self,
+        saved: &SavedWork,
+        found: ReadyRecord,
+        before: Option<&ReadyRecord>,
+    ) -> ReadyAnswer {
         let answer = found.answer.clone();
         let Ok(kept) = kept(&*self.book, saved).await else {
             return answer;
         };
         let print = found.story.clone();
+        // What came meanwhile can be about a newer text than this one.
+        let is_newer = |kept: &ReadyRecord| !kept.is_about(&print) && Some(kept) != before;
+        if kept.as_ref().is_some_and(is_newer) {
+            return answer;
+        }
         let Some(record) = found.or_kept(kept, &print) else {
             return answer;
         };
@@ -324,10 +355,43 @@ fn text_of(guide: &Guide) -> Option<String> {
     (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
-fn without_comments(story: &StoryDetails) -> Failure {
+fn without_comments(story: &StoryDetails) -> String {
     let problem = story.comments_problem.as_deref().unwrap_or_default();
     let problem = problem.trim_end_matches('.');
-    again(&format!("its comments can't be read: {problem}"))
+    format!("its comments can't be read: {problem}")
+}
+
+/// Why the story didn't seem ready, for those who have not seen the check. They need it as
+/// long as they are told what the user answered. If there was no answer, only the plan has
+/// to know that nobody will give one.
+pub(super) fn doubts(saved: &SavedWork, record: &StepRecord) -> Option<Value> {
+    let word = saved.beside.check.as_ref()?.word.as_ref()?;
+    let Need::NotReady(asked) = &word.question else {
+        return None;
+    };
+    let answer = match word.answer {
+        Some(order) => {
+            let mut told = record.before.told.iter();
+            let text = told.find_map(|open| match open {
+                Open::Wish { id, text } if *id == order => Some(text.clone()),
+                _ => None,
+            });
+            Some(text?)
+        }
+        None if record.step == Step::Plan => None,
+        None => return None,
+    };
+    let (found, reason) = match &asked.readiness {
+        Readiness::Unclear(why) => ("unclear", why),
+        Readiness::TooBig(why) => ("too big", why),
+        Readiness::Ready | Readiness::Unknown => return None,
+    };
+    Some(json!({
+        "found": found,
+        "reason": reason,
+        "questions": asked.questions,
+        "answer": answer,
+    }))
 }
 
 /// Another try can help.

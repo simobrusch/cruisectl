@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::deeds::{Answered, ask, made};
 use super::drive::Outcome;
-use super::outside::{Assignment, Cut, Failure, Reading};
+use super::outside::{Assignment, Cut, Failure, NoJob, Reading};
 use super::readiness;
 use super::shelf::Hub;
 use super::test_run;
@@ -304,11 +304,9 @@ async fn let_agent(task: &Task) -> Outcome {
     }
     let (end, spent, story) = match task.run_agent(&place, conversation).await {
         Ok(run) => run,
-        Err(failure) if task.stop.is_cancelled() => {
-            drop(failure);
-            return unspent(StepEnd::Stopped);
-        }
-        Err(failure) => return unspent(failed(failure)),
+        Err(_) if task.stop.is_cancelled() => return unspent(StepEnd::Stopped),
+        Err(NoJob::Outdated) => return unspent(StepEnd::Done(Yield::Outdated)),
+        Err(NoJob::Failed(failure)) => return unspent(failed(failure)),
     };
     let (told, notes) = task.result(&place, &end).await;
     // Any other end can have come before it read the story.
@@ -324,6 +322,7 @@ async fn let_agent(task: &Task) -> Outcome {
         run: Some(run_notes(step, &end)),
         story: story.filter(|_| has_answered),
         weakened: None,
+        checked: None,
         notes,
     }
 }
@@ -335,7 +334,7 @@ impl Task {
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<(AgentEnd, Spent, Option<ToldStory>), Failure> {
+    ) -> Result<(AgentEnd, Spent, Option<ToldStory>), NoJob> {
         let (end, story) = self.run_once(place, conversation).await?;
         let spent = end.spent_since(self.price);
         if !end.is_conversation_lost || !conversation.is_started || self.stop.is_cancelled() {
@@ -355,13 +354,13 @@ impl Task {
         &self,
         place: &WorkPlace,
         conversation: Conversation,
-    ) -> Result<(AgentEnd, Option<ToldStory>), Failure> {
+    ) -> Result<(AgentEnd, Option<ToldStory>), NoJob> {
         let outside = &self.hub.outside;
         let mut record = self.record.clone();
         record.before.conversation = Some(conversation);
         let assignment = tokio::select! {
             biased;
-            () = self.stop.cancelled() => return Err(stopped()),
+            () = self.stop.cancelled() => return Err(stopped().into()),
             assignment = outside.script.job(&self.saved, &record) => assignment?,
         };
         let Assignment { mut job, story } = assignment;

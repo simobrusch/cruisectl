@@ -13,6 +13,7 @@ const _: fn(WorkRequest, UserWish) = |request, wish| {
     match wish {
         UserWish::Pause
         | UserWish::Go
+        | UserWish::CheckAgain
         | UserWish::TakeOver
         | UserWish::HandBack
         | UserWish::Accept { .. }
@@ -222,6 +223,7 @@ pub fn work_requests() -> Vec<WorkRequest> {
         UserWish::Undo,
         UserWish::SendBack("Also for Visa".into()),
         UserWish::Drop,
+        UserWish::CheckAgain,
     ];
     let wishes = wishes.map(|what| WorkRequest::Tell { work, what });
     let first = [

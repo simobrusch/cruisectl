@@ -38,7 +38,9 @@ fn ends_of_steps_are_kept() {
             readiness: Readiness::TooBig("It is two stories.".into()),
             questions: vec!["Which first?".into()],
         }),
+        Yield::NotJudged("no answer".into()),
         Yield::Plan("First the form".into()),
+        Yield::Outdated,
         Yield::Files {
             tree: tree(),
             answers: vec![Answer {

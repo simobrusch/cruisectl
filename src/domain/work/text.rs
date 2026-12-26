@@ -83,7 +83,7 @@ fn question(need: &Need) -> String {
             let why = quoted(why.trim_end_matches('.'));
             format!(
                 "Nobody could check whether the story is ready: {why}. \
-                 Go on to begin without that, or drop the work."
+                 Check again, which costs something, go on without the check, or drop the work."
             )
         }
         Need::StepFailed { step, why } => {
@@ -188,7 +188,10 @@ fn not_ready(answer: &ReadyAnswer) -> String {
             (format!(" {questions} open."), "Answer the agent")
         }
     };
-    format!("The story {what}{why}.{asks} {advice}, or go on anyway.")
+    format!(
+        "The story {what}{why}.{asks} {advice}, change the story and check again, \
+         or go on anyway."
+    )
 }
 
 const USAGE_LIMIT: &str =

@@ -254,10 +254,14 @@ impl World {
                 let ids = (0..=random.u8(..2)).map(|id| WeakId(id.to_string()));
                 Yield::Inspected(ids.collect())
             }
+            Step::Readiness if rarely && random.bool() => {
+                Yield::NotJudged("the comments can't be read".into())
+            }
             Step::Readiness if rarely => {
                 let why = "Nobody says who pays.".into();
                 Yield::Judged(Readiness::Unclear(why).into())
             }
+            Step::Plan if rarely => Yield::Outdated,
             Step::MergeMain if rarely => Yield::MergedMain(Merged::Nothing),
             Step::MergeMain if !self.is_calm && random.bool() => {
                 // The same conflict looks the same each time.

@@ -130,6 +130,8 @@ pub struct HandOver {
 pub enum UserWish {
     Pause,
     Go,
+    /// Look again whether the story is ready.
+    CheckAgain,
     TakeOver,
     /// The engine looks which files the folder has now.
     HandBack,
