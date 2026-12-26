@@ -356,6 +356,9 @@ fn a_story_that_is_there_already_stays() {
     assert_eq!(two.with_ways("In Review", None, &[]), ReviewMove::There);
     let column = board("To Do; Code Review: Checking; Done");
     assert_eq!(column.from("Checking", None), ReviewMove::There);
+    // Another column doesn't make it less sure.
+    let other = board("To Do; Code Review: Checking; In Review; Done");
+    assert_eq!(other.from("Checking", None), ReviewMove::There);
     // Somebody has just moved it there, and the list doesn't have that status yet.
     let mut old = board("To Do; Review: Ready for review, In Review; Done");
     old.statuses.retain(|status| status.name != "In Review");
@@ -401,6 +404,12 @@ fn a_story_that_is_further_has_nothing_to_choose() {
     assert_eq!(unsure.from("Testing", None), further);
     let set = board("To Do; Team: Waiting, Checking; Testing; Done");
     assert_eq!(set.from("Testing", Some("Team")), past("Testing", "Team"));
+    // The reason has the name that says review.
+    let own = board("To Do; Team: Waiting, In Review; Testing; Done");
+    assert_eq!(own.from("Testing", None), past("Testing", "In Review"));
+    let column = board("To Do; Code Review: Checking; Testing; Done");
+    let further = past("Testing", "Code Review");
+    assert_eq!(column.from("Testing", None), further);
     // It isn't further than all of them.
     let between = board("To Do; Code Review; Testing; In Review; Done");
     let both = several(&["Code Review", "In Review"]);

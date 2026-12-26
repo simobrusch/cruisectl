@@ -179,7 +179,7 @@ const BEFORE: [&str; 7] = [
 ];
 /// Signs within one name. Any other can put two things into it, as in
 /// `Review / Testing`, or say how the review ended, as a tick does.
-const WITHIN: [char; 8] = ['-', '_', '.', ':', '(', ')', '[', ']'];
+const WITHIN: [char; 7] = ['-', '_', ':', '(', ')', '[', ']'];
 
 /// Finds where the story goes. It never picks one of several places, also not if the
 /// workflow allows only that one right now, and never one that only might be right.
@@ -267,8 +267,8 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     })
 }
 
-/// A place is where the story can be with the team, but one of several in a column
-/// can also be there for stories that came back.
+/// Whether the story is in one of the places. If only the column says that they are
+/// right and it has several, this one can also be for stories that came back.
 fn is_there(fitting: &[Place], now: &Status) -> bool {
     let is_alone = |place: &Place| {
         let beside = fitting.iter().filter(|other| other.column == place.column);
@@ -327,8 +327,7 @@ fn in_set_column<'a>(inside: &[Place<'a>]) -> Vec<Place<'a>> {
     let own = own.filter_map(|place| fitting(*place, &place.status.name));
     let own: Vec<Place> = own.collect();
     match own[..] {
-        [] => {}
-        [Place { doubt: Some(_), .. }] => {}
+        [] | [Place { doubt: Some(_), .. }] => {}
         _ => return own,
     }
     let all = inside.iter().map(|place| Place {
