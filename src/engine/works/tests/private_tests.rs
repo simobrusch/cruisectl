@@ -75,13 +75,15 @@ async fn markdown_hides_nothing_that_is_private() {
         (TITLE, "See [it](https://shop.atlassian.net/browse/PAY-1)"),
         (TITLE, "It is in /home/al\u{200b}ex/a and /home/**alex**"),
         (TITLE, "The key is Hunter\\22"),
+        (TITLE, "The key is Hunt~~er~~22"),
+        (TITLE, "The key is Hunt*er22"),
         (TITLE, "The key is Hunt\u{200b}er22, or Hunt&#101;r22"),
     ] {
         let message = "Add a form";
         let pr = public(story, message, words, message, &[]).await;
         let private = [story, "shop.atlassian", "/home/alex", LOGIN];
         let is_told = |text: &&str| letters(&pr.body).contains(&letters(text));
-        let is_told = private.iter().any(|text| is_told(text));
+        let is_told = private.iter().any(is_told);
         let other = ["Cafe", "%2E", "\u{ff30}"];
         if is_told || other.iter().any(|text| pr.body.contains(text)) {
             told.push(format!("{words:?}:\n{}", pr.body));

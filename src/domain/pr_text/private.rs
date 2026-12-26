@@ -134,6 +134,8 @@ impl fmt::Debug for Private<'_> {
 /// How often a text that is read as Markdown is read again. Code can show signs of Markdown
 /// or HTML that a reader easily sees through.
 const READINGS: usize = 3;
+/// The signs of Markdown that can be inside of a word.
+const SIGNS: [char; 5] = ['\\', '~', '*', '_', '`'];
 
 impl Private<'_> {
     /// Only without the names of folders. Unlike the rest, a path can lose its start before
@@ -206,10 +208,10 @@ fn ways_to_read(markdown: &str) -> Vec<String> {
     }
     let addresses = texts.iter().filter(|text| text.contains('%'));
     let addresses: Vec<String> = addresses.map(|text| without_percents(text)).collect();
-    // One stays where it escapes nothing, and everybody reads on after it.
-    let escaped = texts.iter().filter(|text| text.contains('\\'));
-    let escaped: Vec<String> = escaped.map(|text| text.replace('\\', "")).collect();
-    [texts, addresses, escaped].concat()
+    // They stay where they do nothing, and everybody reads on after them.
+    let signed = texts.iter().filter(|text| text.contains(SIGNS));
+    let unsigned: Vec<String> = signed.map(|text| text.replace(SIGNS, "")).collect();
+    [texts, addresses, unsigned].concat()
 }
 
 /// Only the words, with the addresses of links at the end.
@@ -219,14 +221,15 @@ fn read(markdown: &str) -> String {
     for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
         match event {
             Event::Text(part) | Event::Code(part) => text += &part,
-            Event::SoftBreak | Event::HardBreak | Event::Rule => text.push('\n'),
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
                 addresses.push('\n');
                 addresses += &dest_url;
             }
             // These are inside of a word.
             Event::Start(Tag::Emphasis | Tag::Strong) => {}
-            Event::Start(_) => text.push('\n'),
+            Event::SoftBreak | Event::HardBreak | Event::Rule | Event::Start(_) => {
+                text.push('\n');
+            }
             _ => {}
         }
     }
