@@ -43,19 +43,48 @@ pub fn find_template<'a>(paths: &[&'a str], wanted: Option<&str>) -> TemplateAt<
         let found = paths.iter().find(|path| **path == wanted);
         return found.map_or(TemplateAt::Lost, |path| TemplateAt::Path(path));
     }
-    // GitHub doesn't tell which of two in one folder it takes. So it is always the same one.
     let usual = FOLDERS.iter().find_map(|folder| {
-        ENDINGS.iter().find_map(|ending| {
-            let name = format!("{folder}{NAME}{ending}");
-            let same = paths.iter().filter(|path| path.eq_ignore_ascii_case(&name));
-            same.min()
-        })
+        let of_folder = paths
+            .iter()
+            .filter(|path| folder_of(path).eq_ignore_ascii_case(folder));
+        first_usual(of_folder)
     });
     if let Some(path) = usual {
         return TemplateAt::Path(path);
     }
-    let mut others = paths.iter().filter(|path| is_one_of_several(path));
-    match (others.next(), others.next()) {
+    let others = paths.iter().filter(|path| is_one_of_several(path));
+    only_one(others)
+}
+
+/// The same for the names that GitHub gives for its templates, which don't always have the
+/// folder.
+pub fn choose_template<'a>(names: &[&'a str]) -> TemplateAt<'a> {
+    first_usual(names.iter()).map_or_else(|| only_one(names.iter()), |name| TemplateAt::Path(name))
+}
+
+/// The one that GitHub takes if nobody chooses. Of two, it doesn't tell which one that is,
+/// so it is always the same here.
+fn first_usual<'a, 'b>(paths: impl Iterator<Item = &'b &'a str> + Clone) -> Option<&'b &'a str>
+where
+    'a: 'b,
+{
+    ENDINGS.iter().find_map(|ending| {
+        let name = format!("{NAME}{ending}");
+        let is_it = |path: &&&str| path[folder_of(path).len()..].eq_ignore_ascii_case(&name);
+        paths.clone().filter(is_it).min()
+    })
+}
+
+/// With the slash at its end.
+fn folder_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |at| &path[..=at])
+}
+
+fn only_one<'a, 'b>(mut paths: impl Iterator<Item = &'b &'a str>) -> TemplateAt<'a>
+where
+    'a: 'b,
+{
+    match (paths.next(), paths.next()) {
         (None, _) => TemplateAt::None,
         (Some(path), None) => TemplateAt::Path(path),
         (Some(_), Some(_)) => TemplateAt::Several,

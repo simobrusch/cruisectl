@@ -475,3 +475,27 @@ fn no_words_change_the_template() {
         );
     }
 }
+
+#[test]
+fn of_several_named_templates_only_the_usual_one_is_taken() {
+    for (names, expected) in [
+        (vec![], TemplateAt::None),
+        (vec!["bug.md"], TemplateAt::Path("bug.md")),
+        (vec!["bug.md", "feature.md"], TemplateAt::Several),
+        (
+            vec!["bug.md", "PULL_REQUEST_TEMPLATE.md"],
+            TemplateAt::Path("PULL_REQUEST_TEMPLATE.md"),
+        ),
+        (
+            vec!["bug.md", ".github/pull_request_template.txt"],
+            TemplateAt::Path(".github/pull_request_template.txt"),
+        ),
+        // It only looks like one.
+        (
+            vec!["bug.md", "pull_request_template_old.md"],
+            TemplateAt::Several,
+        ),
+    ] {
+        assert_eq!(choose_template(&names), expected, "{names:?}");
+    }
+}

@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::now::{Answer, latest, unclear, whole};
 use crate::clean::clean_draft;
+use crate::domain::pr_text::{TemplateAt, choose_template};
 use crate::domain::{Deed, Made, NewPr, PrId, Sha};
 use crate::github::cloud::not_yet;
 use crate::github::error::Failed;
@@ -18,8 +19,6 @@ use crate::ports::{Found, Sent};
 
 /// Of one branch. Nobody has more of them.
 const MOST: usize = 100;
-/// The template that GitHub takes if nobody chooses one, without its ending.
-const USUAL_TEMPLATE: &str = "pull_request_template";
 
 const NEW_PR: &str = "query NewPr(
   $owner: String!, $name: String!, $branch: String!, $ref: String!
@@ -121,14 +120,6 @@ struct Open {
 struct Template {
     filename: Option<String>,
     body: Option<String>,
-}
-
-impl Template {
-    fn is_usual(&self) -> bool {
-        let name = self.filename.as_deref().unwrap_or_default();
-        let name = name.rsplit('/').next().unwrap_or(name).to_lowercase();
-        name.split('.').next() == Some(USUAL_TEMPLATE)
-    }
 }
 
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
@@ -267,15 +258,18 @@ pub(in crate::github) async fn plan(
 }
 
 /// `None` if the repo has no template. With several, only the user can choose.
-fn template(mut all: Vec<Template>) -> Option<String> {
-    let at = all.iter().position(Template::is_usual);
-    let one = match (at, all.len()) {
-        (_, 0) => return None,
-        (Some(at), _) => all.swap_remove(at),
-        (None, 1) => all.swap_remove(0),
-        (None, _) => return Some(String::new()),
-    };
-    one.body
+fn template(all: Vec<Template>) -> Option<String> {
+    let name = |template: &Template| template.filename.clone().unwrap_or_default();
+    let names: Vec<String> = all.iter().map(name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    match choose_template(&names) {
+        TemplateAt::None | TemplateAt::Lost => None,
+        TemplateAt::Several => Some(String::new()),
+        TemplateAt::Path(chosen) => {
+            let at = names.iter().position(|name| *name == chosen)?;
+            all.into_iter().nth(at)?.body
+        }
+    }
 }
 
 #[cfg(test)]

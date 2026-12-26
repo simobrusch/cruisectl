@@ -16,6 +16,7 @@ use crate::domain::{
 };
 use crate::pty::Launch;
 
+mod about_repo;
 mod error;
 mod github;
 mod hands;
@@ -23,6 +24,7 @@ mod not_connected;
 mod post;
 mod sprints;
 
+pub use about_repo::{AboutRepo, NamedTemplate};
 pub use error::{LoginProblem, PortError, no_connection};
 pub use github::{
     Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart,
