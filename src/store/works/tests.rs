@@ -95,6 +95,7 @@ fn full() -> Work {
             merges: 1,
             reviews: 1,
             is_merged: true,
+            is_retitled: true,
             more: 1,
         },
         ..queued(1)

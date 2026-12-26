@@ -10,7 +10,7 @@ use super::turn::{Turn, remember_round};
 use super::waiting::forget;
 use super::{
     Counts, Event, Facts, Hold, LoopRules, Need, Next, Open, Phase, PrState, RoundMark, Standstill,
-    Step, Verdict, Why, Work, judge,
+    Step, Verdict, Why, Work, judge, title,
 };
 
 /// The work after the event, and what to do now. An event that doesn't fit
@@ -98,6 +98,7 @@ impl Turn<'_> {
         match verdict {
             Verdict::Weakened(ids) => self.hold(work, Hold::Weakened(ids)),
             Verdict::Review => self.go_to(work, Step::AskCopilot),
+            Verdict::Retitle => self.go_to(title::with_try(work, facts), Step::Retitle),
             Verdict::Rerun { run, attempt } => self.go_to(work, Step::Rerun { run, attempt }),
             Verdict::MergeMain(open) => {
                 let work = with(open);

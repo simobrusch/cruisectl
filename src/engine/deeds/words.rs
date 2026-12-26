@@ -204,6 +204,11 @@ pub fn label(deed: &Deed) -> Label {
             pr.to_string(),
             "Changed the description of".into(),
         ),
+        Deed::Retitle { pr, .. } => (
+            "change the title".into(),
+            pr.to_string(),
+            "Changed the title of".into(),
+        ),
         Deed::DeleteBranch { pr, branch, .. } => (
             format!("delete the branch {branch}"),
             pr.to_string(),

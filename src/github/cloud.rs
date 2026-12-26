@@ -13,7 +13,7 @@ use super::reader::{Hands, Reader};
 use super::repos::{Lists, Watched};
 use super::writing::WHOLE;
 use super::{changes, deeds, deployments, failure, merge_plan, now, repos, talk, texts, workflows};
-use crate::domain::{Content, Deed, Made, Pr, PrId, Subject};
+use crate::domain::{Content, Deed, Evidence, Made, Pr, PrId, Subject};
 use crate::ports::{
     AboutRepo, DEED_LIMIT, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, LOOK_LIMIT,
     LoginProblem, PortError, PrTexts, Sent, other_login,
@@ -105,6 +105,12 @@ impl GitHub for GitHubCloud {
         let on = self.reader().until(Whose::Nobody.end());
         let now = now::read(&on, &self.lists.watched(), id).await?;
         Ok(now.map(|now| now.pr))
+    }
+
+    async fn pr_with_evidence(&self, id: &PrId) -> Result<Option<(Pr, Evidence)>, PortError> {
+        let on = self.reader().until(Whose::Nobody.end());
+        let now = now::read(&on, &self.lists.watched(), id).await?;
+        Ok(now.map(|now| (now.pr, now.evidence)))
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {

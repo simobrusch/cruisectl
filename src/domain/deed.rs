@@ -103,6 +103,12 @@ pub enum Deed {
         /// The part that the user saw. Another one was changed by somebody else.
         was: PartHash,
     },
+    Retitle {
+        pr: PrId,
+        title: String,
+        /// The title that it has now, as far as we know. Another one is from somebody else.
+        was: String,
+    },
     Merge {
         pr: PrId,
         head: Sha,
@@ -180,6 +186,7 @@ impl Deed {
                 is_there(title) || is_there(body)
             }
             Self::Describe { part, .. } => is_there(part),
+            Self::Retitle { title, .. } => is_there(title),
             Self::Deploy { comment, .. } => is_there(comment),
             Self::Answer {
                 answer: Answered::Rejected(why),
@@ -205,6 +212,10 @@ impl Deed {
                 body.clear();
             }
             Self::Describe { part, .. } => part.clear(),
+            Self::Retitle { title, was, .. } => {
+                title.clear();
+                was.clear();
+            }
             Self::Deploy { comment, .. } => comment.clear(),
             Self::Start { inputs, .. } => inputs.clear(),
             Self::Answer {

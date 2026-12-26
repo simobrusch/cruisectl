@@ -210,6 +210,11 @@ impl Truth {
                 assert_eq!(now, attempt, "it is started twice");
                 *now += 1;
             }
+            LoopDeed::Retitle { pr, title, was } => {
+                let pr = self.pr(pr);
+                assert_eq!(pr.title, *was, "somebody else changed it");
+                pr.title.clone_from(title);
+            }
             LoopDeed::Answer { .. } => panic!("GitHub gets an answer"),
         }
         done
@@ -262,6 +267,7 @@ impl Truth {
             LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() == Some(part),
             LoopDeed::AskCopilot { pr, head, .. } => self.pr(pr).asked.contains(head),
             LoopDeed::Rerun { run, attempt, .. } => self.attempts[run] > *attempt,
+            LoopDeed::Retitle { pr, title, .. } => self.pr(pr).title == *title,
             LoopDeed::Answer { .. } => panic!("GitHub is asked for an answer"),
         };
         if is_done {

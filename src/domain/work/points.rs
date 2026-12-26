@@ -1,12 +1,12 @@
 //! What is left to do at a pull request.
 
-use super::{Facts, Open};
+use super::{Facts, Open, title};
 use crate::domain::checks::Outcome;
 use crate::domain::{Check, CheckState, Cleanliness, Evidence, Flaw, cleanliness, newest};
 
 /// The points that an agent can do something about, but no conflict.
 pub(super) fn fixable_points(facts: &Facts) -> Vec<Open> {
-    let checks = failed_checks(&facts.evidence);
+    let checks = checks_to_fix(facts);
     let remarks = flaws(&facts.evidence)
         .into_iter()
         .filter_map(|flaw| match flaw {
@@ -51,7 +51,15 @@ fn flaws(e: &Evidence) -> Vec<Flaw> {
 }
 
 /// The failed checks that a change of the code can turn green.
-pub(super) fn failed_checks(e: &Evidence) -> Vec<Check> {
+pub(super) fn checks_to_fix(facts: &Facts) -> Vec<Check> {
+    let refusing = title::refusing(facts);
+    let mut checks = failed_checks(&facts.evidence);
+    checks.retain(|check| !refusing.contains(check));
+    checks
+}
+
+/// The checks that have failed by themselves, and not because of GitHub.
+pub fn failed_checks(e: &Evidence) -> Vec<Check> {
     let is_fixable =
         |check: &Check| matches!(check.state, CheckState::Failed | CheckState::TimedOut);
     flaws(e)

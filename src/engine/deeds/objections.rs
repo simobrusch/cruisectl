@@ -160,6 +160,7 @@ fn pr_id(deed: &Deed) -> Option<&PrId> {
         | Deed::AskReviewers { pr, .. }
         | Deed::AskCopilot { pr, .. }
         | Deed::Describe { pr, .. }
+        | Deed::Retitle { pr, .. }
         | Deed::DeleteBranch { pr, .. }
         | Deed::Merge { pr, .. } => Some(pr),
         Deed::Open { .. }

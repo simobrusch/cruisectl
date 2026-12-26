@@ -499,6 +499,8 @@ impl Script for Words {
             wants_review: standing.wants_review,
             weakened: Vec::new(),
             errors: Vec::new(),
+            title: String::new(),
+            can_retitle: false,
             since_push: SignedDuration::ZERO,
             pr: PrState::Draft,
         }

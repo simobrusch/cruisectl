@@ -124,7 +124,7 @@ pub fn good(work: &Work) -> Yield {
         Step::Push => Yield::Pushed(head()),
         Step::Open => Yield::Opened(pr_id(1)),
         Step::Review => Yield::Reviewed,
-        Step::AskCopilot | Step::Describe | Step::Rerun { .. } => Yield::Nothing,
+        Step::AskCopilot | Step::Describe | Step::Retitle | Step::Rerun { .. } => Yield::Nothing,
         Step::MergeMain => Yield::MergedMain(Merged::Done { commit, tree }),
     }
 }
@@ -180,6 +180,8 @@ pub fn facts(work: &Work) -> Facts {
         wants_review: false,
         weakened: Vec::new(),
         errors: Vec::new(),
+        title: "Pay by card".into(),
+        can_retitle: false,
         since_push: SignedDuration::from_mins(5),
         pr: PrState::Draft,
     }

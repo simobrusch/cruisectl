@@ -195,6 +195,13 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
         Deed::Describe { pr, .. } => {
             format!("Change our part of the description of {}?", pr_name(pr, s))
         }
+        Deed::Retitle { pr, title, .. } => {
+            format!(
+                "Change the title of {} to {}?",
+                pr_name(pr, s),
+                in_quotes(title)
+            )
+        }
         Deed::DeleteBranch { pr, branch, head } => {
             let (branch, at) = (in_quotes(branch), short(head));
             format!("Delete the branch {branch} of {} at {at}?", pr_name(pr, s))

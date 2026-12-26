@@ -47,6 +47,12 @@ pub enum LoopDeed {
         /// The part that is there now, as far as we know.
         was: PartHash,
     },
+    /// Changes only a title that is still ours.
+    Retitle {
+        pr: PrId,
+        title: String,
+        was: String,
+    },
     AskCopilot {
         pr: PrId,
         head: Sha,
@@ -73,6 +79,7 @@ impl LoopDeed {
         match self {
             Self::Open { .. } => "Open",
             Self::Describe { .. } => "Describe",
+            Self::Retitle { .. } => "Retitle",
             Self::AskCopilot { .. } => "AskCopilot",
             Self::Rerun { .. } => "Rerun",
             Self::Answer { .. } => "Answer",
@@ -105,6 +112,7 @@ impl From<LoopDeed> for Deed {
                 draft: true,
             },
             LoopDeed::Describe { pr, part, was } => Self::Describe { pr, part, was },
+            LoopDeed::Retitle { pr, title, was } => Self::Retitle { pr, title, was },
             LoopDeed::AskCopilot { pr, head, effort } => Self::AskCopilot { pr, head, effort },
             LoopDeed::Rerun {
                 repo,

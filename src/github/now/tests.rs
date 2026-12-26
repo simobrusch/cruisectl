@@ -5,7 +5,9 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::domain::{Cleanliness, Flaw, Gap, MergeBlock, MergeState, Pr, PrId, PrState, RemarkId};
+use crate::domain::{
+    Cleanliness, Flaw, Gap, MergeBlock, MergeState, Pr, PrId, PrState, RemarkId, cleanliness,
+};
 use crate::github::fake::{Reply, date};
 use crate::github::prs::tests::{ROLLUP, rollup, run};
 use crate::github::repos::tests::{World, node, whole};
@@ -121,6 +123,36 @@ async fn a_run_without_a_job_is_seen_at_once() {
 }
 
 /// The rules are known only after the pull request, whose target they belong to.
+/// The loop judges by what is behind the answer, and must not find it clean where the user
+/// is told that nobody knows.
+#[tokio::test(start_paused = true)]
+async fn the_evidence_says_the_same_as_the_answer() {
+    let mut failed = fine();
+    let check = run("Test", "COMPLETED", Some("FAILURE"));
+    *failed.pointer_mut(ROLLUP).expect("a field") = rollup(1, &json!([check]));
+    let mut conflict = fine();
+    conflict["mergeable"] = json!("CONFLICTING");
+    let mut new = fine();
+    new["updatedAt"] = json!(Timestamp::now().to_string());
+    let without_rules = world(fine()).await;
+    without_rules.rules(json!([{"type": "pull_request", "parameters": 3}]));
+    let mut clean = 0;
+    for world in [
+        world(fine()).await,
+        world(failed).await,
+        world(conflict).await,
+        world(new).await,
+        without_rules,
+    ] {
+        let read = world.cloud.pr_with_evidence(&id(7)).await;
+        let (pr, evidence) = read.expect("an answer").expect("a pull request");
+        assert_eq!(evidence.head, pr.head);
+        assert_eq!(cleanliness(&evidence), pr.clean);
+        clean += usize::from(matches!(pr.clean, Cleanliness::Clean(_)));
+    }
+    assert_eq!(clean, 1, "only the first one is clean");
+}
+
 #[tokio::test(start_paused = true)]
 async fn commits_without_a_signature_count_if_the_target_asks_for_them() {
     let mut pr = fine();

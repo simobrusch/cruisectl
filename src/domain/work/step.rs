@@ -24,6 +24,8 @@ pub enum Step {
     Review,
     /// Writes our part of the text of the pull request.
     Describe,
+    /// Changes the title of the pull request after a check has refused it.
+    Retitle,
     /// Starts a workflow run again that has got this far. A higher attempt of
     /// the run shows that it was done.
     Rerun {
@@ -57,7 +59,7 @@ impl Step {
     pub fn needs_login(self) -> bool {
         matches!(
             self,
-            Self::Open | Self::AskCopilot | Self::Describe | Self::Rerun { .. }
+            Self::Open | Self::AskCopilot | Self::Describe | Self::Retitle | Self::Rerun { .. }
         )
     }
 
