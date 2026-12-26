@@ -46,6 +46,14 @@ fn java(cases: &[(Say, &str)]) {
 #[test]
 fn a_return_before_the_check_is_a_doubt_in_rust() {
     rust(&[
+        (
+            Unsure,
+            "for x in a() { for y in x { if y { return; } } }\nassert_eq!(1, 2);",
+        ),
+        (
+            Unsure,
+            "loop { if a() { return; } assert!(b()); if c() { break; } }\nassert!(d());",
+        ),
         (Unsure, "if !has_docker() { return; }\nassert_eq!(1, 2);"),
         (Unsure, "if !has_docker() { return }\nassert_eq!(1, 2);"),
         (
@@ -98,6 +106,14 @@ fn a_return_before_the_check_is_a_doubt_in_rust() {
             "rt.block_on(async {\n if !docker().await { return; }\n assert!(false);\n});",
         ),
         (Unsure, "skip_without_docker!();\nassert_eq!(1, 2);"),
+    ]);
+    // Nobody looks deeper than that.
+    let deep = |code: &str| format!("{}{code}{}", "{ ".repeat(70), "}".repeat(70));
+    rust(&[
+        (Unsure, &deep("if a() { return; } assert!(b());")),
+        (Unsure, &deep("")),
+        (Unsure, &format!("b{}1{};", "(".repeat(70), ")".repeat(70))),
+        (Runs, &format!("b{}1{};", "(".repeat(30), ")".repeat(30))),
     ]);
     // A macro of this file with a return in it.
     check(
@@ -247,8 +263,15 @@ fn a_return_before_the_check_is_a_doubt_in_go() {
             (Runs, &part("if err != nil {\n\tt.Fatal(err)\n}")),
             (Runs, &part("if err != nil {\n\tt.Error(err)\n\treturn\n}")),
             (Runs, &part("b(func() { return })")),
+            (
+                Unsure,
+                &part(&format!("{} return {}", "{ ".repeat(70), "}".repeat(70))),
+            ),
         ],
     );
+    let in_loop = "func TestB(t *testing.T) {\nfor _, c := range cards {\nif c.old { return }\n\
+                   t.Run(\"visa\", func(t *testing.T) { t.Fatal(1) })\n}\n}";
+    check("p_test.go", "visa", &[(Unsure, in_loop)]);
     // What stands behind the part changes nothing for it.
     let behind = "func TestB(t *testing.T) {\nt.Run(\"visa\", func(t *testing.T) { t.Fatal(1) })\n\
                   if testing.Short() { return }\nb()\n}";
@@ -429,6 +452,21 @@ fn a_return_before_the_check_is_a_doubt_in_java() {
 #[test]
 fn checks_that_only_run_under_a_condition_are_a_doubt() {
     rust(&[
+        (
+            Unsure,
+            "for x in all() { let Some(y) = x else { continue }; assert!(y); }",
+        ),
+        (Unsure, "if a() {} else if check_card(1) {}"),
+        (Runs, "if check_card(1) {}"),
+        (
+            Unsure,
+            "match a() { A if check_card(1) => b(), C => assert!(d()) }",
+        ),
+        (Unsure, "match a() {}\nif b() { assert!(c()); }"),
+        (
+            Runs,
+            "let x = b().unwrap_or_else(|| panic!(\"no\"));\nc(x);",
+        ),
         (Unsure, "if docker() { assert_eq!(1, 2); }"),
         (Unsure, "if let Some(x) = docker() { assert_eq!(x, 2); }"),
         (Unsure, "if a() { assert!(b()); } else { c(); }"),
@@ -509,6 +547,12 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "b(t)"),
     ]);
     script(&[
+        (
+            Runs,
+            "switch (a) { case 1: case 2: expect(1).toBe(2); break; default: expect(1).toBe(3); }",
+        ),
+        (Runs, "b(c?.d, expect(1).toBe(2));"),
+        (Runs, "b(c ?? d, expect(1).toBe(2));"),
         (Unsure, "if (a) { expect(1).toBe(2); }"),
         (Unsure, "if (a) expect(1).toBe(2);"),
         (Unsure, "a && expect(1).toBe(2);"),
@@ -553,6 +597,10 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "    async with a:\n        assert b"),
     ]);
     java(&[
+        (
+            Runs,
+            "int x = switch (a) { case 1 -> 2; default -> throw new B(); };",
+        ),
         (Unsure, "if (a) { assertEquals(1, 2); }"),
         (Unsure, "if (a) assertEquals(1, 2);"),
         (
@@ -684,6 +732,7 @@ fn a_caught_check_is_a_doubt() {
 #[test]
 fn a_check_that_nobody_waits_for_is_a_doubt() {
     script(&[
+        (Runs, "cards.forEach(function (x) { expect(x).toBe(2); });"),
         (Unsure, "b().then(x => { expect(x).toBe(2); });"),
         (Unsure, "b().then(x => expect(x).toBe(2));"),
         (Unsure, "setTimeout(() => { expect(1).toBe(2); }, 10);"),
@@ -770,6 +819,8 @@ fn a_check_that_nobody_waits_for_is_a_doubt() {
         ),
     ]);
     rust(&[
+        (Unsure, "let all = b().map(|x| assert!(x));"),
+        (Runs, "b().for_each(|x| -> () { assert!(x) });"),
         (Unsure, "std::thread::spawn(|| { assert_eq!(1, 2); });"),
         (Unsure, "tokio::spawn(async { assert_eq!(1, 2); });"),
         (Unsure, "let all = b().map(|x| { assert!(x); x });"),

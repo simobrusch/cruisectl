@@ -257,10 +257,9 @@ impl<'a> Look<'_, 'a> {
             Shape::Choice {
                 heads,
                 ways,
-                is_whole,
                 takes_break,
             } => {
-                let mut flow = self.choice(&heads, &ways, is_whole, place);
+                let mut flow = self.choice(&heads, &ways, place);
                 flow.jumps.breaks &= !takes_break;
                 flow
             }
@@ -312,7 +311,8 @@ impl<'a> Look<'_, 'a> {
         scan.tongue() == Tongue::Python && head.any(|i| scan.code(i) == "suppress")
     }
 
-    fn choice(&mut self, heads: &[Range], ways: &[Range], is_whole: bool, place: Place) -> Flow {
+    fn choice(&mut self, heads: &[Range], ways: &[Range], place: Place) -> Flow {
+        let has_ways = !ways.is_empty();
         let heads: Vec<_> = heads.iter().map(|head| self.plain(*head, place)).collect();
         let place = Place {
             is_way: true,
@@ -320,9 +320,9 @@ impl<'a> Look<'_, 'a> {
         };
         let mut all = Flow::default();
         let mut every = Every {
-            checks: is_whole,
-            skips: is_whole,
-            fails: is_whole,
+            checks: has_ways,
+            skips: has_ways,
+            fails: has_ways,
         };
         let mut can_fail = false;
         for way in ways {
@@ -507,9 +507,8 @@ impl<'a> Look<'_, 'a> {
     fn is_later(&self, i: usize) -> bool {
         let scan = self.scan;
         let end = scan.skip(i + 1);
-        scan.code(i) == "expect"
-            && scan.code(end) == "."
-            && matches!(scan.code(end + 1), "resolves" | "rejects")
+        let behind = (scan.code(end), scan.code(end + 1));
+        scan.code(i) == "expect" && matches!(behind, (".", "resolves" | "rejects"))
     }
 
     /// A brace in a statement: `let x = match y { ... }`, `else { return }`.
@@ -517,19 +516,14 @@ impl<'a> Look<'_, 'a> {
         let scan = self.scan;
         let code = scan.inside(i);
         let inner = place.deeper();
-        let is_method = scan.before(i) == ")"
-            && word.is_empty()
-            && matches!(scan.tongue(), Tongue::Script | Tongue::Java);
-        if is_method {
+        // `{ pays() { ... } }`, or a class without a name.
+        if scan.before(i) == ")" && word.is_empty() {
             let method = self.function(code, false, place);
             flow.has_checks |= method.has_checks;
             return;
         }
         let found = match word {
-            "match" | "switch" | "select" => {
-                let (ways, is_whole) = arms(scan, i, word);
-                self.choice(&[], &ways, is_whole, inner)
-            }
+            "match" | "switch" | "select" => self.choice(&[], &arms(scan, i, word), inner),
             _ => {
                 let of_macro = open
                     .and_then(|open| open.checked_sub(2))
@@ -565,12 +559,8 @@ impl<'a> Look<'_, 'a> {
     /// A function in a statement.
     fn inner(&mut self, inner: &Inner<'a>, place: Place, flow: &mut Flow, start: usize) {
         let scan = self.scan;
-        if let Some(part) = self.part {
-            // The part has its own look at the function around it.
-            if (start..inner.end).contains(&part) {
-                flow.has_checks = true;
-                flow.does_something = true;
-            }
+        if self.part.is_some() {
+            // It isn't around the part: that one has a look of its own.
             return;
         }
         let found = self.function(inner.code, inner.is_value, place);

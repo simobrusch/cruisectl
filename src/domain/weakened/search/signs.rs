@@ -61,9 +61,6 @@ pub(super) fn counts_checks(scan: &Scan, i: usize) -> bool {
 }
 
 pub(super) fn sign(scan: &Scan, i: usize) -> Sign {
-    if !scan.is_word(i) {
-        return Sign::None;
-    }
     if is_skip(scan, i) {
         Sign::Skips
     } else if is_failure(scan, i) {

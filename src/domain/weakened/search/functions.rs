@@ -27,9 +27,6 @@ pub(super) fn function(scan: &Scan, (from, to): Range) -> Option<Function> {
             code: scan.inside(open),
         });
     }
-    if scan.tongue() == Tongue::Go {
-        return None;
-    }
     let is_arrow = |i: usize| matches!(scan.code(i), "=" | "-") && scan.code(i + 1) == ">";
     let arrow = tokens.find(|&i| is_arrow(i))?;
     let given = match scan.code(from) {

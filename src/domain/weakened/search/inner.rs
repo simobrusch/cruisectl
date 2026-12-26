@@ -96,10 +96,9 @@ fn rust(scan: &Scan, i: usize, at: usize, to: usize) -> Option<usize> {
         return (at > i && scan.code(i) == "async").then_some(at);
     }
     let before = i.saturating_sub(1);
-    let is_operator = scan.is_word(before)
-        && !matches!(scan.code(before), "return" | "in" | "else" | "break")
-        || scan.is_text(before)
-        || matches!(scan.code(before), ")" | "]" | "}" | "?" | "|");
+    // `a | b` and `Some(1) | None`
+    let is_operator =
+        scan.is_word(before) || matches!(scan.code(before), ")" | "]" | "}" | "?" | "|");
     if scan.code(at) != "|" || at == i && is_operator {
         return None;
     }

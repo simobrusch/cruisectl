@@ -10,11 +10,10 @@ pub(super) enum Shape {
     Plain(Range),
     /// A block that runs whenever the statement does.
     Block { head: Range, code: Range },
-    /// One of these blocks runs. `is_whole` says that there is always one.
+    /// One of these blocks runs. An empty one stands for the case that none does.
     Choice {
         heads: Vec<Range>,
         ways: Vec<Range>,
-        is_whole: bool,
         /// Whether `break` only leaves these blocks.
         takes_break: bool,
     },
@@ -115,10 +114,13 @@ fn python(scan: &Scan, start: usize, group: &[Range]) -> Shape {
     match scan.code(from) {
         "if" => {
             let parts: Vec<_> = parts.collect();
+            let mut ways: Vec<_> = parts.iter().map(|part| part.2).collect();
+            if parts.iter().all(|part| part.0 != "else") {
+                ways.push((whole.1, whole.1));
+            }
             Shape::Choice {
                 heads: vec![parts[0].1],
-                ways: parts.iter().map(|part| part.2).collect(),
-                is_whole: parts.iter().any(|part| part.0 == "else"),
+                ways,
                 takes_break: false,
             }
         }
@@ -158,19 +160,17 @@ fn python(scan: &Scan, start: usize, group: &[Range]) -> Shape {
         }
         "match" if is_match() => {
             let code = (behind_colon(scan, (from, to)), to);
-            let (ways, is_whole) = cases(scan, code);
+            let ways = cases(scan, code, false);
             Shape::Choice {
                 heads: Vec::new(),
                 ways,
-                is_whole,
                 takes_break: false,
             }
         }
         // An `else` without its `if` can't be, but it doesn't have to run either.
         "else" | "elif" | "except" | "finally" => Shape::Choice {
             heads: Vec::new(),
-            ways: vec![whole],
-            is_whole: false,
+            ways: vec![whole, (whole.1, whole.1)],
             takes_break: false,
         },
         _ => Shape::Plain(whole),
@@ -189,7 +189,7 @@ fn braces(scan: &Scan, (from, to): Range) -> Shape {
     match scan.code(from) {
         "{" if scan.skip(from) == to => block(from),
         "unsafe" | "synchronized" => brace(from).map_or(Shape::Plain((from, to)), block),
-        "if" => chain(scan, (from, to)),
+        "if" => choice(scan, (from, to)),
         "for" | "while" | "loop" => {
             let (head, code, _) = part(scan, (from, to));
             let word = scan.code(from);
@@ -214,11 +214,10 @@ fn braces(scan: &Scan, (from, to): Range) -> Shape {
             let Some(open) = brace(from) else {
                 return Shape::Plain((from, to));
             };
-            let (ways, is_whole) = arms(scan, open, scan.code(from));
+            let ways = arms(scan, open, scan.code(from));
             Shape::Choice {
                 heads: vec![(from + 1, open)],
                 ways,
-                is_whole,
                 takes_break: scan.code(from) != "match",
             }
         }
@@ -262,40 +261,20 @@ fn part(scan: &Scan, (from, to): Range) -> (Range, Range, usize) {
     }
 }
 
-/// `if a { ... } else if b { ... } else { ... }`
-fn chain(scan: &Scan, (from, to): Range) -> Shape {
-    let mut heads = Vec::new();
-    let mut ways = Vec::new();
-    let mut at = from;
-    loop {
-        let (head, code, end) = part(scan, (at, to));
-        if heads.is_empty() {
-            heads.push(head);
-        }
-        ways.push(code);
-        if end >= to || scan.code(end) != "else" {
-            return Shape::Choice {
-                heads,
-                ways,
-                is_whole: false,
-                takes_break: false,
-            };
-        }
-        if scan.code(end + 1) == "if" {
-            at = end + 1;
-            continue;
-        }
-        ways.push(if scan.code(end + 1) == "{" {
-            scan.inside(end + 1)
-        } else {
-            (end + 1, to)
-        });
-        return Shape::Choice {
-            heads,
-            ways,
-            is_whole: true,
-            takes_break: false,
-        };
+/// `if a { ... } else { ... }`. An `if` behind the `else` is a statement in it.
+fn choice(scan: &Scan, (from, to): Range) -> Shape {
+    let (head, code, end) = part(scan, (from, to));
+    let other = if scan.code(end) != "else" || end >= to {
+        (to, to)
+    } else if scan.code(end + 1) == "{" {
+        scan.inside(end + 1)
+    } else {
+        (end + 1, to)
+    };
+    Shape::Choice {
+        heads: vec![head],
+        ways: vec![code, other],
+        takes_break: false,
     }
 }
 
@@ -330,13 +309,11 @@ fn attempt(scan: &Scan, (from, to): Range) -> Shape {
     }
 }
 
-/// The ways through a `match` or a `switch` whose brace opens here, and whether one of
-/// them is always taken.
-pub(super) fn arms(scan: &Scan, open: usize, word: &str) -> (Vec<Range>, bool) {
+/// The ways through a `match` or a `switch` whose brace opens here.
+pub(super) fn arms(scan: &Scan, open: usize, word: &str) -> Vec<Range> {
     let code = scan.inside(open);
     if word != "match" {
-        let (ways, has_other) = cases(scan, code);
-        return (ways, has_other || word == "select");
+        return cases(scan, code, word == "select");
     }
     let mut ways = Vec::new();
     let mut start = None;
@@ -357,11 +334,11 @@ pub(super) fn arms(scan: &Scan, open: usize, word: &str) -> (Vec<Range>, bool) {
         i = next;
     }
     ways.extend(start.map(|from| (from, code.1)));
-    (ways, true)
+    ways
 }
 
-/// The code behind each `case`, and whether there is one for all the rest.
-fn cases(scan: &Scan, code: Range) -> (Vec<Range>, bool) {
+/// The code behind each `case`, and an empty one if there is none for all the rest.
+fn cases(scan: &Scan, code: Range, is_whole: bool) -> Vec<Range> {
     let is_python = scan.tongue() == Tongue::Python;
     let column = is_python.then(|| scan.column(code.0));
     let is_case = |i: usize| match scan.code(i) {
@@ -373,7 +350,7 @@ fn cases(scan: &Scan, code: Range) -> (Vec<Range>, bool) {
     };
     let starts: Vec<usize> = on_level(scan, code).filter(|&i| is_case(i)).collect();
     let mut ways = Vec::new();
-    let mut is_whole = false;
+    let mut is_whole = is_whole;
     for (at, &start) in starts.iter().enumerate() {
         let end = starts.get(at + 1).copied().unwrap_or(code.1);
         let is_colon = |i: &usize| scan.code(*i) == ":" && scan.code(i + 1) != "=";
@@ -389,5 +366,8 @@ fn cases(scan: &Scan, code: Range) -> (Vec<Range>, bool) {
             ways.push((from, end));
         }
     }
-    (ways, is_whole)
+    if !is_whole {
+        ways.push((code.1, code.1));
+    }
+    ways
 }

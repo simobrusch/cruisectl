@@ -66,16 +66,53 @@ fn the_same_work_always_has_the_same_answer() {
         [""; 0]
     );
     let all = work::take();
-    let mut seen = Vec::new();
     for part in 0..=20 {
         let limit = all * part / 10;
         let first = why("p.test.js", &source, "a", &mut Budget::of(limit, limit));
         let again = why("p.test.js", &source, "a", &mut Budget::of(limit, limit));
         assert_eq!(first, again);
-        seen.push(first.is_empty());
+        assert_eq!(first.is_empty(), limit >= all, "{limit} of {all}");
     }
-    assert!(!seen[0] && seen[20]);
-    assert!(seen.is_sorted(), "{seen:?}");
+}
+
+#[test]
+fn nothing_is_read_for_nothing() {
+    let few = |path: &str, name: &str, budget: &mut Budget| {
+        work::take();
+        why(path, "#[test]\nfn a() { assert!(b()); }", name, budget);
+        work::take()
+    };
+    // No word of the name is there, or nothing is left.
+    assert_eq!(few("p.rs", "takes_visa", &mut Budget::default()), 0);
+    assert_eq!(few("p.rs", "a", &mut Budget::of(0, 100)), 0);
+    assert!(few("p.rs", "a", &mut Budget::default()) > 0);
+    // Once it is spent, the other tests of the name aren't looked at.
+    let source = "@d\ndef test_a():\n  assert 1\n".repeat(60);
+    let steps = |limit| {
+        work::take();
+        why(
+            "test_p.py",
+            &source,
+            "test_a",
+            &mut Budget::of(limit, limit),
+        );
+        work::take()
+    };
+    let all = steps(1_000_000_000);
+    assert!(steps(all / 2) < all * 3 / 4);
+}
+
+/// Without a budget, only a file that a runner looks into can have other names.
+#[test]
+fn a_file_that_nobody_read_is_a_doubt_where_a_runner_looks() {
+    let ask = |path: &str| {
+        let text = Text::Whole("it('a', () => {});".into());
+        let named = tests_named(path, &text, &["a", "b"], false, &mut Budget::of(0, 1));
+        let names = named.unsure.iter().map(|doubt| doubt.name);
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(ask("p.test.js"), ["a", "b"]);
+    assert_eq!(ask("src/pay.js"), ["a"]);
 }
 
 /// The files of a commit share what they have.
