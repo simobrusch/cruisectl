@@ -22,7 +22,8 @@ const MOST: usize = 65_536;
 pub enum PartMissing {
     /// There is no mark at all.
     #[error(
-        "Somebody took cruisectl's part out of the description, so cruisectl leaves it as it is."
+        "Somebody took cruisectl's part out of the description, so cruisectl leaves it as it is. \
+         You don't have to do anything."
     )]
     Gone,
     #[error(
@@ -33,7 +34,8 @@ pub enum PartMissing {
     /// One of the marks is gone or was changed, or they are in the wrong order.
     #[error(
         "The marks around cruisectl's part of the description were changed, so cruisectl leaves \
-         it as it is."
+         it as it is. To get updates again, put the old text back: \"edited\" above it on GitHub \
+         shows it."
     )]
     Damaged,
     #[error(
