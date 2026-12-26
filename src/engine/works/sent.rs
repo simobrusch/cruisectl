@@ -235,3 +235,78 @@ async fn began(hub: &Hub, saved: &SavedWork) -> Result<Option<Timestamp>, Failur
     let began = began.min();
     Ok(began.and_then(|began| began.checked_sub(CLOCKS).ok()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::work::Yield;
+
+    fn draft(text: &str) -> Draft {
+        Draft {
+            step: Uuid::nil(),
+            since: None,
+            text: Text::Describe {
+                part: text.into(),
+                was: PartHash(None),
+            },
+        }
+    }
+
+    /// Or the next text would replace the one of a person, or never replace ours.
+    #[test]
+    fn a_part_is_ours_only_once_it_has_arrived() {
+        let before = part_hash("before");
+        let kept = Kept {
+            part: before.clone(),
+            draft: Some(draft("now")),
+        };
+        let after = |answer| {
+            let note = kept.after(&answer)?;
+            let notes = Loaded {
+                items: vec![note],
+                problems: Vec::new(),
+            };
+            let kept = Kept::of(&notes);
+            assert!(kept.draft.is_none());
+            Some(kept.part)
+        };
+        assert_eq!(
+            after(Answered::Done(Yield::Nothing)),
+            Some(part_hash("now"))
+        );
+        assert_eq!(after(Answered::Theirs(String::new())), Some(before.clone()));
+        let failure = Failure {
+            why: String::new(),
+            again: true,
+        };
+        assert_eq!(after(Answered::Failed(failure)), Some(before));
+        assert_eq!(after(Answered::Unclear), None);
+    }
+
+    /// Then whatever is in the description looks like the words of somebody else.
+    #[test]
+    fn without_a_readable_note_nothing_is_ours() {
+        let kept = Kept {
+            part: part_hash("before"),
+            draft: Some(draft("now")),
+        };
+        for note in [
+            Note {
+                version: VERSION + 1,
+                ..kept.note()
+            },
+            Note {
+                json: json!("?"),
+                ..kept.note()
+            },
+        ] {
+            let notes = Loaded {
+                items: vec![note],
+                problems: Vec::new(),
+            };
+            let read = Kept::of(&notes);
+            assert_eq!(read.part, PartHash(None));
+            assert!(read.draft.is_none());
+        }
+    }
+}

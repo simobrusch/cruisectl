@@ -109,3 +109,51 @@ pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
         "blocked": kept.blocked,
     })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::TestEnd;
+    use crate::domain::fixtures::at;
+    use crate::engine::works::outside::TestRun;
+
+    fn kept(end: Option<(TestStop, i32)>) -> Loaded<Note> {
+        let run = end.map(|(how, code)| TestRun {
+            command: "just test".into(),
+            end: TestEnd {
+                how,
+                code: Some(code),
+                output: String::new(),
+                passed: Vec::new(),
+                is_memory_open: false,
+                blocked: Vec::new(),
+            },
+        });
+        let tree = Tree("now".into());
+        Loaded {
+            items: vec![note(&Tested { tree, run }, at(1))],
+            problems: Vec::new(),
+        }
+    }
+
+    /// Colleagues trust what a pull request says about the tests.
+    #[test]
+    fn only_a_run_on_the_same_files_says_that_the_tests_passed() {
+        let (now, before) = (Tree("now".into()), Tree("before".into()));
+        let passed = kept(Some((TestStop::Ended, 0)));
+        assert_eq!(state(&passed, Some(&now)), TestsRun::Passed);
+        assert_eq!(state(&passed, Some(&before)), TestsRun::Unknown);
+        assert_eq!(state(&passed, None), TestsRun::Unknown);
+        for end in [(TestStop::Ended, 1), (TestStop::TimeUp, 0)] {
+            assert_eq!(state(&kept(Some(end)), Some(&now)), TestsRun::Unknown);
+        }
+        assert_eq!(state(&kept(None), Some(&now)), TestsRun::NoCommand);
+        assert_eq!(state(&kept(None), Some(&before)), TestsRun::Unknown);
+
+        let mut newer = passed;
+        newer.items[0].version += 1;
+        assert_eq!(state(&newer, Some(&now)), TestsRun::Unknown);
+        newer.items.clear();
+        assert_eq!(state(&newer, Some(&now)), TestsRun::Unknown);
+    }
+}

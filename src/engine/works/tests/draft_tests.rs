@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::JiraAccount;
+use crate::ports::NamedTemplate;
 use crate::secrets::Secret;
 
 const TITLE: &str = "Pay by card";
@@ -240,6 +241,34 @@ async fn an_agent_that_says_nothing_leaves_the_template_empty() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_repo_without_a_template_gets_the_one_of_its_owner() {
+    let one = |name: &str, text: Option<&str>| NamedTemplate {
+        name: name.into(),
+        text: text.map(Into::into),
+    };
+    let ours = one("pull_request_template.md", Some("## Why\n"));
+    let more = [
+        one(".github/PULL_REQUEST_TEMPLATE/a.md", Some("## A\n")),
+        one(".github/PULL_REQUEST_TEMPLATE/b.md", Some("## B\n")),
+    ];
+    let hidden = one("pull_request_template.md", None);
+    for (own, owner_templates, start) in [
+        (None, vec![ours.clone()], "## Why\n\nNobody could pay."),
+        (Some("## Mine\n"), vec![ours], "## Mine\n"),
+        (None, more.into(), "<!-- cruisectl:start"),
+        (None, vec![hidden], "<!-- cruisectl:start"),
+    ] {
+        let plan = Plan {
+            template: own.map(Into::into),
+            owner_templates,
+            ..with_message("PAY-1 Pay by card")
+        };
+        let pr = opened(plan, says(&usual()), |_| {}).await;
+        assert!(pr.body.starts_with(start), "{}", pr.body);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agent_hears_which_headings_there_are() {
     let plan = Plan {
         template: Some("## Why\n\n## How to test\n".into()),
@@ -297,7 +326,9 @@ fn told(stage: &Stage, id: WorkId) -> Vec<Yield> {
     let ends = ends.filter_map(|line| match &line.part {
         StepPart::Ended { result, .. } => match result {
             StepResult::Said(StepEnd::Done(done)) | StepResult::Seen(done) => Some(done.clone()),
-            _ => panic!("a step without an end"),
+            StepResult::Said(end) => panic!("{end:?}"),
+            // The next one did it.
+            _ => None,
         },
         StepPart::Began(_) => None,
     });

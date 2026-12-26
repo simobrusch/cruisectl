@@ -49,7 +49,7 @@ impl GitHub for World {
             is_public: Some(plan.is_public),
             base: "main".into(),
             titles: plan.titles.clone(),
-            templates: Vec::new(),
+            templates: plan.owner_templates.clone(),
         })
     }
 

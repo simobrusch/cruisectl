@@ -2,6 +2,7 @@
 //! when an engine dies, and it panics at once about what must never happen.
 
 use super::*;
+use crate::ports::NamedTemplate;
 
 /// How long each call takes.
 pub const SHORT: Duration = Duration::from_secs(1);
@@ -80,6 +81,8 @@ pub struct Plan {
     pub has_usage_limit: bool,
     /// GitHub doesn't answer, and surely gets nothing.
     pub is_offline: bool,
+    /// The templates that GitHub offers for a repo without one of its own.
+    pub owner_templates: Vec<NamedTemplate>,
     /// Copilot reviews by itself what is opened.
     pub has_review_rule: bool,
     /// GitHub doesn't show yet who was asked for a review.

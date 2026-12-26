@@ -118,3 +118,79 @@ pub(super) fn shape() -> Value {
         "additionalProperties": false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A build is not repeated only because its text is strange.
+    #[test]
+    fn whatever_can_be_read_of_the_words_is_taken() {
+        let answer = json!({ "pull_request": {
+            "title": "  Add a form \n",
+            "summary": 5,
+            "sections": [
+                { "heading": "Why", "text": "It was missing." },
+                { "heading": "How", "text": " " },
+                { "heading": "What" },
+                "nothing",
+            ],
+        } });
+        let saying = Saying::read(&answer).expect("words");
+        assert_eq!(saying.title.as_deref(), Some("Add a form"));
+        assert_eq!(saying.summary, None);
+        assert_eq!(saying.sections().len(), 1);
+
+        for nothing in [
+            json!({}),
+            json!({ "pull_request": "Add a form" }),
+            json!({ "pull_request": { "title": "", "sections": [] } }),
+        ] {
+            assert!(Saying::read(&nothing).is_none(), "{nothing}");
+        }
+    }
+
+    #[test]
+    fn words_without_an_end_are_cut() {
+        let long = "é".repeat(MOST_TEXT + 5);
+        let section = json!({ "heading": long, "text": long });
+        let sections = vec![section; MOST_SECTIONS + 1];
+        let answer = json!({ "pull_request":
+            { "title": long, "summary": long, "sections": sections } });
+        let saying = Saying::read(&answer).expect("words");
+        let size = |text: &str| text.chars().count();
+        assert_eq!(saying.title.as_deref().map(size), Some(MOST_TITLE));
+        assert_eq!(saying.summary.as_deref().map(size), Some(MOST_TEXT));
+        assert_eq!(saying.sections.len(), MOST_SECTIONS);
+        let (heading, text) = &saying.sections[0];
+        assert_eq!((size(heading), size(text)), (MOST_TITLE, MOST_TEXT));
+    }
+
+    #[test]
+    fn a_note_that_nobody_can_read_says_nothing() {
+        let answer = json!({ "pull_request": { "title": "Add a form" } });
+        let note = Saying::read(&answer).expect("words").note();
+        let of = |note: Note| {
+            Saying::of(&Loaded {
+                items: vec![note],
+                problems: Vec::new(),
+            })
+            .title
+        };
+        assert_eq!(of(note.clone()).as_deref(), Some("Add a form"));
+        assert_eq!(
+            of(Note {
+                version: VERSION + 1,
+                ..note.clone()
+            }),
+            None
+        );
+        assert_eq!(
+            of(Note {
+                json: json!([1]),
+                ..note
+            }),
+            None
+        );
+    }
+}
