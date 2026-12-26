@@ -72,6 +72,8 @@ struct Jumps {
 /// What is around some code.
 #[derive(Clone, Copy, Debug, Default)]
 struct Place {
+    /// It is the code before a part, which doesn't run after any return.
+    has_part: bool,
     /// Only checks count as left out, as in a loop or a function.
     only_checks: bool,
     /// It is one of many ways, so a check before a return is enough.
@@ -165,7 +167,11 @@ impl<'a> Early<'a> {
     /// Whether some code surely gets to the token `part` in it.
     pub(super) fn before(&self, code: Range, part: usize) -> Runs {
         let mut look = self.look(Some(part), false);
-        let flow = look.list(code, Place::default());
+        let place = Place {
+            has_part: true,
+            ..Place::default()
+        };
+        let flow = look.list(code, place);
         if look.is_too_deep.get() {
             TOO_DEEP
         } else if flow.leaves.is_early {
@@ -618,7 +624,9 @@ fn in_a_row(flows: &[Flow], place: Place) -> Flow {
         let every = flow.every;
         // Nothing is sure behind a `break` or a `continue`.
         if !all.jumps.breaks && !all.jumps.continues {
-            if every.checks || every.skips {
+            // A part behind it still needs to run after a check that passed.
+            let is_enough = every.checks && !place.has_part;
+            if is_enough || every.skips || every.fails {
                 first_check = first_check.min(at);
             }
             all.every.checks |= every.checks;

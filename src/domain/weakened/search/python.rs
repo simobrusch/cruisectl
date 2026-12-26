@@ -379,9 +379,6 @@ impl<'a> Python<'a> {
                 self.blocks(at, Some(line))
             };
             runs = runs.and(own.not().and(around).not());
-            if runs == Runs::Never {
-                break;
-            }
         }
         runs
     }
@@ -389,9 +386,6 @@ impl<'a> Python<'a> {
     /// Whether a word is a skip of the test around it, and not `reader.skip(...)`.
     fn is_skip(&self, i: usize) -> bool {
         let scan = self.scan;
-        if !scan.is_word(i) {
-            return false;
-        }
         let word = self.skips.get(scan.code(i)).copied();
         let word = word.unwrap_or(scan.code(i));
         let owner = i.checked_sub(2).map_or("", |i| scan.code(i));

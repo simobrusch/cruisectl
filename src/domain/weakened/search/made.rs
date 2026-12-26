@@ -41,9 +41,6 @@ impl Made {
             texts: String::new(),
             words: HashSet::new(),
         };
-        if titles.is_empty() {
-            return made;
-        }
         let is_open = |i: usize| matches!(scan.code(i + 1), "." | "[");
         let mut titles = titles.iter().peekable();
         let mut end = 0;
@@ -110,11 +107,7 @@ impl Pattern {
         let mut i = first;
         loop {
             let text = said(scan.text(i), tongue);
-            if is_whole || is_format {
-                texts.extend(cut(&text));
-            } else {
-                texts.push(text);
-            }
+            texts.extend(cut(&text));
             let hole = i + 1;
             let is_template = scan.text(i).ends_with('$') && scan.code(hole) == "{";
             let next = scan.skip(hole);

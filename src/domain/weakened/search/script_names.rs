@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use super::super::aliases::{Aliases, is_library};
+use super::super::call::{Base, SKIPS};
 use super::super::scan::Scan;
 
 /// How many brackets around a name can belong to what a function is given.
@@ -17,7 +18,8 @@ pub(super) fn redefined<'a>(scan: &Scan<'a>, aliases: &Aliases<'a>) -> HashSet<&
     names.chain(of_other_files(scan)).collect()
 }
 
-/// The names that the file imports from something else than a library for tests.
+/// The names that the file imports from something else than a library for tests, and
+/// those that stand for something else of such a library.
 fn of_other_files<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
     let mut names = Vec::new();
     let mut i = 0;
@@ -31,8 +33,17 @@ fn of_other_files<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
         while scan.is_word(i) || matches!(scan.code(i), "{" | "}" | "," | "*") {
             i += 1;
         }
-        if scan.before(i) == "from" && !is_library(scan.text(i)) {
-            let is_new = |i: &usize| matches!(scan.code(i + 1), "," | "}" | "from");
+        if scan.before(i) == "from" {
+            let is_library = is_library(scan.text(i));
+            // `import { bench as it } from 'vitest'`
+            let is_other = |i: usize| {
+                let first = scan.code(i.saturating_sub(2));
+                let is_test = Base::of(first).is_some() || SKIPS.contains(&first);
+                scan.before(i) == "as" && !is_test && first != "default"
+            };
+            let is_new = |i: &usize| {
+                matches!(scan.code(i + 1), "," | "}" | "from") && (!is_library || is_other(*i))
+            };
             names.extend((start + 1..i - 1).filter(is_new).map(|i| scan.code(i)));
         }
     }
@@ -47,10 +58,6 @@ fn is_redefined(scan: &Scan, i: usize) -> bool {
     }
     if gets_value {
         return !is_extended(scan, i + 2);
-    }
-    // `check as it`, but not `it as check`
-    if scan.before(i) == "as" {
-        return scan.code(i.saturating_sub(2)) != scan.code(i);
     }
     let is_given = sign == "=" && scan.code(i + 2) == ">";
     is_given || matches!(sign, "," | "}" | ")" | "]" | ":") && is_in_head(scan, i)

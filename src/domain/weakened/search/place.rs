@@ -234,23 +234,14 @@ fn behind_semicolon(scan: &Scan, (from, to): Range) -> Range {
     (last.map_or(from, |at| at + 1), to)
 }
 
-/// When the code behind this `else` runs, and where the first `if` starts.
+/// When the code behind this `else` runs, and where its `if` starts.
 fn behind_else(scan: &Scan, word: usize) -> (Runs, usize) {
-    let mut runs = Runs::Always;
-    let mut word = word;
-    for _ in 0..MAX_DEPTH {
-        let close = word.checked_sub(1).filter(|&i| scan.code(i) == "}");
-        let open = close.and_then(|close| scan.partner(close));
-        let Some(Block::If(asked, start)) = open.map(|open| block(scan, open)) else {
-            return (PART_OF_MORE, word);
-        };
-        runs = runs.and(condition(scan, asked).not());
-        if scan.before(start) != "else" {
-            return (runs, start);
-        }
-        word = start - 1;
+    let close = word.checked_sub(1).filter(|&i| scan.code(i) == "}");
+    let open = close.and_then(|close| scan.partner(close));
+    match open.map(|open| block(scan, open)) {
+        Some(Block::If(asked, start)) => (condition(scan, asked).not(), start),
+        _ => (PART_OF_MORE, word),
     }
-    (TOO_DEEP, word)
 }
 
 /// The function that is given to a call, if its code starts at `start`.

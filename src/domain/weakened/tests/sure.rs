@@ -7,6 +7,7 @@ use super::*;
 mod early;
 mod go;
 mod java;
+mod near;
 mod odd;
 mod python;
 mod rust;

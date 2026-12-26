@@ -67,6 +67,7 @@ const OTHER_ATTRIBUTE: Runs = Runs::Unknown("it has an attribute that isn't know
 const OTHER_CONDITION: Runs = Runs::Unknown("it has a condition that isn't known here");
 const LEFT_OUT: Runs = Runs::Unknown("one of its cases is left out");
 const IN_MACRO: Runs = Runs::Unknown("it is in a macro that isn't known here");
+const NO_CODE: Runs = Runs::Unknown("its code can't be found");
 const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
 
 pub(super) struct Rust<'a> {
@@ -114,7 +115,7 @@ impl<'a> Rust<'a> {
             // Without a panic it fails.
             Some(_) if own.has_to_panic => Runs::Always,
             Some(code) => self.early.whole(code, Kind::default()),
-            None => Runs::Always,
+            None => NO_CODE,
         };
         Some((start, own.runs.and(around).and(body)))
     }
@@ -307,9 +308,6 @@ impl<'a> Rust<'a> {
     pub(super) fn is_in_attribute(&self, name: &str) -> bool {
         let scan = self.scan;
         let has_name = |i: usize| {
-            if !scan.is_text(i) {
-                return scan.code(i) == name;
-            }
             let text = super::said(scan, i).to_lowercase();
             text.replace(|c: char| !c.is_alphanumeric(), "_") == name
         };

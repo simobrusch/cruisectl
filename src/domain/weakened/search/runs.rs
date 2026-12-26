@@ -59,16 +59,9 @@ impl Runs {
         }
     }
 
-    /// All of them have to run. It stops where more can't change the answer.
+    /// All of them have to run.
     pub(super) fn all(parts: impl IntoIterator<Item = Self>) -> Self {
-        let mut all = Self::Always;
-        for part in parts {
-            all = all.and(part);
-            if all == Self::Never {
-                break;
-            }
-        }
-        all
+        parts.into_iter().fold(Self::Always, Self::and)
     }
 }
 

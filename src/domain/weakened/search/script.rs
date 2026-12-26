@@ -9,7 +9,7 @@ use super::super::leaves::leaves_early;
 use super::super::scan::{Scan, without_quotes};
 use super::super::statements::statements;
 use super::early::{Early, Kind};
-use super::functions::{Callee, function};
+use super::functions::{Callee, Function, function};
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, condition, on_level};
 use super::script_names::redefined;
@@ -103,6 +103,12 @@ pub(super) struct Script<'a> {
     has_only: bool,
 }
 
+/// A function that is given to a test.
+struct Given {
+    part: Range,
+    function: Function,
+}
+
 struct Loose {
     /// The tests in this code are skipped.
     scope: Range,
@@ -164,10 +170,8 @@ impl<'a> Script<'a> {
                 && matches!(without_quotes(scan.text(i - 2)), "name" | "title")
                 && scan.before(open) == "(";
             // `test(function pays() { ... })`
-            let is_function = scan.is_word(i)
-                && scan.before(i) == "function"
-                && matches!(scan.code(open + 1), "function" | "async")
-                && i <= open + 3;
+            let is_function =
+                scan.is_word(i) && scan.before(i) == "function" && !scan.is_text(open + 1);
             if is_title || is_option {
                 Some((super::said(scan, i), i))
             } else {
@@ -374,11 +378,11 @@ impl<'a> Script<'a> {
             .any(|(word, _)| matches!(*word, "each" | "for"));
         given
             .iter()
-            .fold(runs, |runs, part| runs.and(self.skips(*part, has_table)))
+            .fold(runs, |runs, it| runs.and(self.skips(it, has_table)))
     }
 
     /// The function that a test is given.
-    fn code(&self, part: Range) -> Option<Range> {
+    fn code(&self, part: Range) -> Option<Given> {
         let scan = self.scan;
         let (from, to) = part;
         let is_wrapped = WRAPPERS.contains(&scan.code(from)) && scan.skip(from + 1) == to;
@@ -387,7 +391,7 @@ impl<'a> Script<'a> {
         } else {
             part
         };
-        function(scan, part).map(|_| part)
+        function(scan, part).map(|function| Given { part, function })
     }
 
     fn table(&self, table: Range) -> Runs {
@@ -439,11 +443,8 @@ impl<'a> Script<'a> {
     }
 
     /// Whether a test goes on to its end: it could skip itself or return too early.
-    fn skips(&self, part: Range, has_table: bool) -> Runs {
+    fn skips(&self, Given { part, function }: &Given, has_table: bool) -> Runs {
         let scan = self.scan;
-        let Some(function) = function(scan, part) else {
-            return ELSEWHERE;
-        };
         let (from, to) = function.code;
         if leaves_early(scan, &statements(scan, from, to)).is_some() {
             return Runs::Never;
@@ -455,7 +456,7 @@ impl<'a> Script<'a> {
             .filter(|i| is_new(*i))
             .map(|i| scan.code(i))
             .collect();
-        let skip = given_skip(scan, &[part]);
+        let skip = given_skip(scan, &[*part]);
         let is_done = |word: &&str| matches!(*word, "done" | "cb" | "callback" | "next" | "finish");
         let kind = Kind {
             is_value: scan.before(from) != "{",
@@ -471,9 +472,6 @@ impl<'a> Script<'a> {
             let word = scan.code(i);
             if self.takes_skip(i, &is_tester) {
                 return runs.and(GIVEN_AWAY);
-            }
-            if !scan.is_word(i) {
-                continue;
             }
             let is_alone = scan.before(i) != ".";
             let start = if is_alone {
@@ -512,9 +510,6 @@ impl<'a> Script<'a> {
                 return runs.and(TOO_MANY);
             }
             runs = runs.and(self.skip((start, i + 1), function.code));
-            if runs == Runs::Never {
-                break;
-            }
         }
         runs
     }
@@ -525,7 +520,6 @@ impl<'a> Script<'a> {
         if scan.is_text(i) {
             let is_key = scan.before(i) == "[" && scan.code(i + 1) == "]";
             return is_key
-                && i > 1
                 && is_tester(i - 2)
                 && matches!(without_quotes(scan.text(i)), "skip" | "todo" | "fixme");
         }

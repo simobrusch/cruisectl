@@ -1,7 +1,7 @@
 //! From the files of a commit to a proof.
 
 use super::*;
-use crate::domain::weakened::Text;
+use crate::domain::weakened::{Budget, Text};
 
 const PAY: &str = "src/pay.rs";
 const PAY_TEXT: &str = "#[test]\nfn takes_visa() { assert!(pay()); }\n";
@@ -149,6 +149,30 @@ fn a_file_that_was_never_given_is_unread() {
 }
 
 /// Its files aren't in this repository, but its tests can run with ours.
+/// All files of a commit share one budget, in the order in which they are wanted.
+#[test]
+fn a_file_that_no_work_is_left_for_is_a_doubt() {
+    let proposal = proposal(PAY, "takes_visa");
+    let paths = [PAY.into(), "src/refund.rs".into()];
+    let proposals = std::slice::from_ref(&proposal);
+    let read = |left: usize| {
+        let budget = Budget::of(left, usize::MAX);
+        let mut wanted = WantedFiles::new(&head(), proposals, &paths).with_budget(budget);
+        for path in wanted.wanted() {
+            wanted.read(&path, &whole(PAY_TEXT));
+        }
+        wanted.done()
+    };
+    let mut seen: Vec<_> = (0..20)
+        .map(|power| read(1 << power))
+        .map(|tests| (tests.found.len(), tests.unread.len()))
+        .collect();
+    seen.dedup();
+    assert_eq!(seen, [(0, 2), (1, 1), (2, 0)]);
+    let state = prove(&proposal, read(1), &["takes_visa"]);
+    assert_eq!(state, ProofState::Missing(Why::NotRead));
+}
+
 #[test]
 fn a_submodule_may_have_every_test() {
     let proposals = [proposal(PAY, "takes_visa")];

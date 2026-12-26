@@ -169,7 +169,6 @@ impl<'a> Go<'a> {
         }
         let is_it = |i: &usize| {
             scan.code(*i) == "func"
-                && scan.outer(*i).is_none()
                 && scan.code(i + 1) == scan.code(from)
                 && scan.code(i + 2) == "("
         };
@@ -229,9 +228,6 @@ impl<'a> Go<'a> {
     /// The function of the package whose code starts here.
     fn function(&self, brace: usize) -> Option<usize> {
         let scan = self.scan;
-        if scan.outer(brace).is_some() {
-            return None;
-        }
         let before = (0..brace).rev();
         let mut before = before.take_while(|&i| scan.outer(i).is_some() || scan.code(i) != "}");
         let func = before.find(|&i| scan.code(i) == "func" && scan.outer(i).is_none())?;
@@ -270,9 +266,6 @@ impl<'a> Go<'a> {
                 return runs.and(GIVEN_AWAY);
             }
             runs = runs.and(self.skip(&callee, (from, to)));
-            if runs == Runs::Never {
-                break;
-            }
         }
         runs
     }

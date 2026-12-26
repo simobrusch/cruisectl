@@ -12,6 +12,9 @@ use super::statements::{Fixed, fixed, statements};
 /// How many options of a test are read.
 pub(super) const MAX_OPTIONS: usize = 50;
 
+/// How many tokens the types of a call can have.
+const MAX_TYPES: usize = 64;
+
 /// What a test function is called with, such as `it.skip.each([1])('pays', ...)`.
 pub(super) struct Call<'a> {
     at: usize,
@@ -115,6 +118,9 @@ impl<'a> Call<'a> {
         // How many words already have their arguments.
         let mut served = self.words.len();
         loop {
+            if let Some(end) = behind_types(scan, i) {
+                i = end;
+            }
             let last = self.words.last().map_or("", |(word, _)| word);
             match scan.code(i) {
                 "?" if scan.code(i + 1) == "." => i += 1,
@@ -325,6 +331,26 @@ impl<'a> Call<'a> {
                 .unwrap_or_else(|| ALL_RULES.into()),
         }
     }
+}
+
+/// The bracket behind the types of a call: `each<Card>(...)`.
+fn behind_types(scan: &Scan, start: usize) -> Option<usize> {
+    if scan.code(start) != "<" {
+        return None;
+    }
+    let mut depth = 0;
+    for i in start..start + MAX_TYPES {
+        match scan.code(i) {
+            "<" => depth += 1,
+            // `(card: Card) => void`
+            ">" if scan.before(i) != "=" => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(i + 1).filter(|&end| scan.code(end) == "(");
+        }
+    }
+    None
 }
 
 /// A template is one text, or several with code between them.

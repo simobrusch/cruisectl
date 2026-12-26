@@ -63,8 +63,12 @@ impl<'a> Callee<'a> {
                 continue;
             }
             let is_bracket = matches!(scan.code(i), "(" | "[");
-            if is_bracket && (scan.is_word(i.checked_sub(1)?) || ends_value(scan, i)) {
-                continue;
+            if is_bracket {
+                // `it.each<Card>([1])`
+                let end = behind_types(scan, i);
+                if scan.is_word(end.checked_sub(1)?) || ends_value(scan, i) {
+                    continue;
+                }
             }
             if !is_bracket && !scan.is_word(i) {
                 return None;

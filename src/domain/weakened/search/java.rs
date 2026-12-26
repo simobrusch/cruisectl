@@ -41,7 +41,7 @@ const OF_TESTS: [&str; 24] = [
     "Nested",
 ];
 /// The same for classes.
-const OF_CLASSES: [&str; 14] = [
+const OF_CLASSES: [&str; 23] = [
     "RunWith",
     "TestInstance",
     "TestMethodOrder",
@@ -56,6 +56,15 @@ const OF_CLASSES: [&str; 14] = [
     "Testcontainers",
     "SpringBootTest",
     "WebMvcTest",
+    "WebFluxTest",
+    "DataJpaTest",
+    "DataJdbcTest",
+    "DataMongoTest",
+    "DataRedisTest",
+    "JdbcTest",
+    "JsonTest",
+    "RestClientTest",
+    "QuarkusTest",
 ];
 /// Annotations of methods that are no tests.
 const NO_TESTS: [&str; 20] = [
@@ -211,10 +220,7 @@ impl<'a> Java<'a> {
         let is_known = OF_TESTS.contains(&it.name)
             || it.name.ends_with("Source")
             || is_class && OF_CLASSES.contains(&it.name)
-            || is_class
-                && ["Test", "Enable", "Mock"]
-                    .iter()
-                    .any(|end| it.name.ends_with(end));
+            || is_class && it.name.starts_with("Enable");
         match it.name {
             "Disabled" | "Ignore" => Runs::Never,
             "TestFactory" | "TestTemplate" => MAKES_TESTS,
@@ -388,9 +394,6 @@ impl<'a> Java<'a> {
                 _ => IN_OTHER,
             };
             runs = runs.and(skips.and(reached).not());
-            if runs == Runs::Never {
-                break;
-            }
         }
         runs
     }

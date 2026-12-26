@@ -54,6 +54,10 @@ fn a_return_before_the_check_is_a_doubt_in_rust() {
             Unsure,
             "loop { if a() { return; } assert!(b()); if c() { break; } }\nassert!(d());",
         ),
+        (
+            Unsure,
+            "loop { for x in a() { if x { return; } assert!(b()); } panic!(\"c\"); }\nassert!(d());",
+        ),
         (Unsure, "if !has_docker() { return; }\nassert_eq!(1, 2);"),
         (Unsure, "if !has_docker() { return }\nassert_eq!(1, 2);"),
         (
