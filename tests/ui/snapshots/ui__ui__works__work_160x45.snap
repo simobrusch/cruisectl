@@ -12,7 +12,7 @@ expression: ui.text()
 ▌claude   ? asks you   27m   shop/billing-api
 
  The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail,
- or take over.
+ or tell the agent what to try.
 
  Last tests  27m ago
  Command       just test

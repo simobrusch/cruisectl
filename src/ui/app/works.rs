@@ -18,6 +18,8 @@ use crate::ui::text::clean;
 const OVER: &str = "This work is over.";
 const WITH_USER: &str = "You have taken over. The agent waits until you hand it back.";
 const WEAKENED: &str = "This is about weakened checks. Answer with {answer} what to do instead.";
+const MAY_BE_HERE: &str = "Commits that were never pushed may be only here.";
+const NOBODY_TELLS: &str = "Nothing here tells you of it afterwards.";
 const CUT_SHORT: &str = "The step that runs is cut short. What it has changed so far stays in the \
     work folder.";
 const NO_QUESTION: &str = "The agent asks nothing here.";
@@ -65,6 +67,7 @@ impl App {
             Cmd::Approve => Some("Go on"),
             Cmd::Answer if work.hold.is_some() => Some("Answer"),
             Cmd::Answer => Some("Send back"),
+            Cmd::Stop if work.phase.is_over() => Some("Forget"),
             Cmd::Stop => Some("Drop"),
             _ => None,
         }
@@ -85,7 +88,7 @@ impl App {
             Cmd::Approve if work.hold == Some(Hold::Paused) => why_not_go(work),
             Cmd::Approve => why_not_go(work).or(is_list.then(|| OPEN_FIRST.into())),
             Cmd::Answer => why_not_told(work).or(is_list.then(|| OPEN_FIRST.into())),
-            _ => work.phase.is_over().then(|| OVER.into()),
+            _ => None,
         };
         if let Some(why) = refused {
             let offer = self.offer_in(&why);
@@ -113,11 +116,16 @@ impl App {
             }
             _ => {
                 let story = clean(&snapshot.story_of_work(work));
-                let mut lines = vec![format!("Drop {story} in {}?", clean(&work.repo))];
                 let detail = self.detail.as_ref();
                 let page = detail.and_then(|detail| detail.looks().work(work.id));
-                lines.extend(what_stays(work, page));
-                Question::new(lines, Answer::Tell(Box::new(tell(UserWish::Drop))))
+                let (lines, wish) = if work.phase.is_over() {
+                    (what_is_forgotten(work, &story, page), UserWish::Forget)
+                } else {
+                    let question = format!("Drop {story} in {}?", clean(&work.repo));
+                    let lines = [question].into_iter().chain(what_stays(work, page));
+                    (lines.collect(), UserWish::Drop)
+                };
+                Question::new(lines, Answer::Tell(Box::new(tell(wish))))
             }
         };
         self.dialogs.push_front(Dialog::Question(question));
@@ -279,13 +287,46 @@ fn what_stays(work: &WorkView, page: Option<&WorkPage>) -> Vec<String> {
     if work.step.is_some_and(Step::changes_files) {
         lines.push(CUT_SHORT.into());
     }
+    lines.extend(what_is_left(work));
+    lines.push(where_it_was(page));
+    lines
+}
+
+/// The question whether to forget a work. Without it, nobody tells the user what it has
+/// left behind.
+fn what_is_forgotten(work: &WorkView, story: &str, page: Option<&WorkPage>) -> Vec<String> {
+    let mut lines = vec![
+        format!("Forget the work on {story} in {}?", clean(&work.repo)),
+        "cruisectl deletes what it knows about it. Its branch and what is on GitHub stay.".into(),
+        format!("The branch is {}.", clean(&work.branch)),
+        where_it_was(page),
+    ];
     if let Some(left) = &work.left {
-        lines.push(clean(&left.to_string()));
-        let details = left.details().into_iter();
-        lines.extend(details.map(|text| format!("{POINT}{}", clean(&text))));
-        lines.extend(answer::marked(&left.unsaid()));
+        lines.extend(what_is_left(work));
+        if left.is_incomplete {
+            lines.push(MAY_BE_HERE.into());
+        }
+        lines.push(NOBODY_TELLS.into());
     }
-    lines.push(match page {
+    lines
+}
+
+/// What GitHub doesn't have.
+fn what_is_left(work: &WorkView) -> Vec<String> {
+    let Some(left) = &work.left else {
+        return Vec::new();
+    };
+    let details = left.details().into_iter();
+    let details = details.map(|text| format!("{POINT}{}", clean(&text)));
+    [clean(&left.to_string())]
+        .into_iter()
+        .chain(details)
+        .chain(answer::marked(&left.unsaid()))
+        .collect()
+}
+
+fn where_it_was(page: Option<&WorkPage>) -> String {
+    match page {
         Some(page) if page.folder.is_none() && !page.is_folder_unread => {
             "It has no work folder.".into()
         }
@@ -293,8 +334,7 @@ fn what_stays(work: &WorkView, page: Option<&WorkPage>) -> Vec<String> {
             Some(folder) => format!("The work folder stays: {}", clean(folder)),
             None => "The work folder stays.".into(),
         },
-    });
-    lines
+    }
 }
 
 /// Why it does nothing, if that is the reason for a refusal.

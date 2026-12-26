@@ -293,11 +293,83 @@ fn a_work_is_dropped_only_after_a_yes() {
     ui.keys("x");
     let (_, request) = asked_once(&ui.keys("y"));
     assert_eq!(request, told(1, 9, UserWish::Drop));
+}
 
-    let mut ui = opened(one(|x| x.phase = Phase::Merged));
+/// One that was dropped, with this left behind.
+fn over(left: Option<LeftOver>) -> Snapshot {
+    one(|x| {
+        x.phase = Phase::Dropped;
+        x.since = ago(9);
+        x.left = left;
+    })
+}
+
+#[test]
+fn a_work_that_is_over_is_forgotten_only_after_a_yes() {
+    let mut ui = opened(over(None));
+    assert!(hints(&ui).contains("x Forget"), "{}", hints(&ui));
+    assert_eq!(asked_for(&ui.click("x Forget")), []);
+    for text in ["Forget the work on PAY-155", "shop/billing-api?", "stay"] {
+        assert!(ui.shows(text), "{text}\n{}", ui.text());
+    }
+    assert!(!ui.shows("only here"), "{}", ui.text());
+    assert_eq!(asked_for(&ui.keys("n")), []);
     ui.keys("x");
-    assert!(!ui.shows("Please confirm"), "{}", ui.text());
-    assert!(ui.bottom().contains("over"), "{}", ui.text());
+    let (_, request) = asked_once(&ui.keys("y"));
+    assert_eq!(request, told(1, 9, UserWish::Forget));
+}
+
+/// Nobody tells the user of it afterwards.
+#[test]
+fn before_a_work_is_forgotten_all_that_it_left_behind_is_named() {
+    let left = LeftOver {
+        orders: Vec::new(),
+        done: vec![Open::Wish {
+            id: OrderId(1),
+            text: "rename the button".into(),
+        }],
+        commit: None,
+        change: Change::Yes,
+        is_incomplete: true,
+    };
+    let mut ui = opened(over(Some(left)));
+    ui.size = (100, 40);
+    ui.keys("x");
+    for text in [
+        "rename the button",
+        "uncommitted changes",
+        "can't be read",
+        "Commits that were never pushed may be only here.",
+        "/home/alex/work/feat-PAY-155",
+        "Nothing here tells you of it afterwards.",
+    ] {
+        // The page behind the question says some of it too.
+        let shown = ui.text();
+        let mut rows = shown.lines().filter(|row| row.contains('│'));
+        assert!(rows.any(|row| row.contains(text)), "{text}\n{shown}");
+    }
+    assert!(ui.shows(&one(|_| {}).works.expect("works")[0].branch));
+    ui.size = (80, 24);
+    let (_, request) = asked_once(&ui.keys("y"));
+    assert_eq!(request, told(1, 9, UserWish::Forget));
+}
+
+#[test]
+fn a_work_can_be_forgotten_from_the_list_too() {
+    let mut s = queue();
+    works_in(&mut s).retain(|work| work.phase == Phase::Merged);
+    let work = works_in(&mut s)[0].clone();
+    let mut ui = Ui::showing(s);
+    ui.command(":queue");
+    assert!(hints(&ui).contains("x Forget"), "{}", hints(&ui));
+    ui.keys("x");
+    let (_, request) = asked_once(&ui.keys("y"));
+    let wish = WorkRequest::Tell {
+        work: work.id,
+        seen: work.since,
+        what: UserWish::Forget,
+    };
+    assert_eq!(request, wish);
 }
 
 /// One that asks about its tests, and one below it in another repo that is paused.

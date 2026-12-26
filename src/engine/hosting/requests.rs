@@ -142,6 +142,7 @@ impl Host {
             UserWish::Undo => Wish::Undo,
             UserWish::SendBack(text) => Wish::SendBack(text),
             UserWish::Drop => Wish::Drop,
+            UserWish::Forget => return self.works.forget(work, seen).await,
         };
         self.works.wish(work, wish).await
     }

@@ -1,7 +1,7 @@
 //! What the user wants from works that are there.
 
 use super::*;
-use crate::domain::work::{Change, Need};
+use crate::domain::work::{Change, Need, Step};
 use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
@@ -271,4 +271,101 @@ async fn another_login_is_no_answer_to_another_question() {
     // It asks about nothing on GitHub.
     let paused = office.tell(id, UserWish::GoAs(ME.into())).await;
     assert_eq!(paused, failed(NOTHING_CHANGED));
+}
+
+fn saved_works(office: &Office) -> usize {
+    let store = open_store(&office.t.dir);
+    store.works().expect("load").items.len()
+}
+
+/// One whose uncommitted files are only here, so that it never leaves by itself.
+async fn dropped_with_changes() -> (Office, WorkId) {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Doing(Step::Test)).await;
+    assert_eq!(office.tell(id, UserWish::Drop).await, done(""));
+    let is_quiet = |work: &WorkView| work.phase == Phase::Dropped && work.step.is_none();
+    let work = office.until_work("quiet", is_quiet).await;
+    assert!(work.left.is_some());
+    (office, id)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_is_over_is_forgotten_at_the_word_of_the_user() {
+    let (mut office, id) = dropped_with_changes().await;
+    let folder = format!("{:?}", office.world.truth().folders);
+
+    assert_eq!(office.tell(id, UserWish::Forget).await, done(""));
+
+    assert_eq!(office.works(), []);
+    assert_eq!(saved_works(&office), 0);
+    // Nobody touches what it did.
+    assert_eq!(format!("{:?}", office.world.truth().folders), folder);
+    let again = office.tell(id, UserWish::Forget).await;
+    assert_eq!(again, failed("This work isn't there any more."));
+    office.stop().await;
+    office.next_engine().await;
+    office.run();
+    office.until("loaded", |now| now.works.is_some()).await;
+    assert_eq!(office.works(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_is_not_over_is_never_forgotten() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+
+    let outcome = office.tell(id, UserWish::Forget).await;
+
+    assert_eq!(outcome, failed("This work isn't over. Drop it first."));
+    assert_eq!(office.works().len(), 1);
+}
+
+/// Another window may show it as it was before, with less that is only here.
+#[tokio::test(start_paused = true)]
+async fn a_work_is_forgotten_only_as_the_user_saw_it() {
+    let (office, id) = dropped_with_changes().await;
+    let seen = office.works()[0].since - MINUTE;
+
+    let outcome = office.tell_about(id, seen, UserWish::Forget).await;
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    assert_eq!(outcome, failed(text));
+    assert_eq!(office.works().len(), 1);
+}
+
+/// Without the work, nobody would know of the program in its folder.
+#[tokio::test(start_paused = true)]
+async fn a_work_stays_until_its_last_step_has_ended() {
+    let mut office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Doing(Step::Plan)).await;
+    office.world.truth().plan.is_loud = true;
+    office.stop().await;
+    office.next_engine().await;
+    office.run();
+    let waits = |work: &WorkView| work.wait.is_some() && work.step.is_none();
+    office.until_work("waiting", waits).await;
+    assert_eq!(office.tell(id, UserWish::Drop).await, done(""));
+
+    let outcome = office.tell(id, UserWish::Forget).await;
+
+    let text = "Its last step may still run, so nothing was changed. Try again in a moment, or \
+        after the next start of the engine.";
+    assert_eq!(outcome, failed(text));
+    assert_eq!(office.works().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_can_not_be_deleted_stays_in_the_list() {
+    let (office, id) = dropped_with_changes().await;
+    let other = rusqlite::Connection::open(database(&office.t.dir)).expect("open");
+    let sql = "CREATE TRIGGER kept BEFORE DELETE ON works BEGIN SELECT RAISE(ABORT, 'no'); END";
+    other.execute_batch(sql).expect("damage");
+
+    let outcome = office.tell(id, UserWish::Forget).await;
+
+    assert!(matches!(outcome, Failed(_)), "{outcome:?}");
+    assert_eq!(office.works().len(), 1);
 }

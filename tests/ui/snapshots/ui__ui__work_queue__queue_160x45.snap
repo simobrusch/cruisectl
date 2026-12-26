@@ -45,4 +45,4 @@ expression: ui.text()
 
 
 
- The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or take over.
+ The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or tell the agent what to try.

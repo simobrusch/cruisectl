@@ -175,13 +175,20 @@ pub enum UserWish {
     Undo,
     SendBack(String),
     Drop,
+    /// Deletes all that is known about a work that is over.
+    Forget,
 }
 
 impl UserWish {
     /// Whether it says what to do about something that the user has read.
     pub fn is_answer(&self) -> bool {
         match self {
-            Self::Go | Self::GoAs(_) | Self::Accept { .. } | Self::Undo | Self::SendBack(_) => true,
+            Self::Go
+            | Self::GoAs(_)
+            | Self::Accept { .. }
+            | Self::Undo
+            | Self::SendBack(_)
+            | Self::Forget => true,
             Self::Pause | Self::TakeOver | Self::HandBack | Self::Drop => false,
         }
     }

@@ -192,3 +192,18 @@ async fn a_story_can_be_handed_over_again_after_its_work_is_forgotten() {
     stage.until_step(id, Step::Folder).await;
     assert_eq!(stage.works.states().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_user_forgets_a_work_only_as_they_saw_it() {
+    let (stage, id) = merged(Plan::default()).await;
+    let since = stage.work(id).since;
+    let early = since - SignedDuration::from_secs(1);
+
+    let old = stage.works.forget(id, early).await;
+
+    assert!(old.is_err());
+    assert!(is_there(&stage, id));
+    assert_eq!(stage.works.forget(id, since).await, Ok(()));
+    assert!(!is_there(&stage, id));
+    assert_eq!(saved_count(&stage), 0);
+}

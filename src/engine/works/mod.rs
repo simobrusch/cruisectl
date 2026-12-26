@@ -27,6 +27,7 @@ mod words;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -48,6 +49,9 @@ use crate::store::{Beside, Loaded, SavedWork, StoreError};
 const LOADING: &str = "cruisectl is still loading. Try again in a moment.";
 const GONE: &str = "This work isn't there any more.";
 const ENDING: &str = "cruisectl is ending, so nothing was changed. Try again after the next start.";
+const NOT_OVER: &str = "This work isn't over. Drop it first.";
+const STILL_ENDS: &str = "Its last step may still run, so nothing was changed. Try again in a \
+    moment, or after the next start of the engine.";
 const HAS_BEGUN: &str =
     "This work doesn't wait to begin any more, so it has no place in the queue.";
 const NO_REASON: &str = "Write why this is fine. Nothing was changed.";
@@ -254,6 +258,34 @@ impl Works {
             format!("Could not look at the work folder: {why}. Nothing was changed.")
         })?;
         self.wish(id, Wish::HandBack(tree)).await
+    }
+
+    /// Deletes all that is known about a work that is over, if it still is as the user saw
+    /// it at `seen`. It touches no folder, no branch and no pull request.
+    pub async fn forget(&self, id: WorkId, seen: Timestamp) -> Result<(), String> {
+        let _alone = self.hub.entrance.lock().await;
+        self.check_loaded()?;
+        if self.hub.closing.is_cancelled() {
+            return Err(ENDING.into());
+        }
+        let mut states = self.states().into_iter();
+        let state = states.find(|state| state.saved.work.id == id);
+        let state = state.ok_or(GONE)?;
+        let work = &state.saved.work;
+        if !work.phase.is_over() {
+            return Err(NOT_OVER.into());
+        }
+        if work.since != seen {
+            return Err(NOTHING_CHANGED.into());
+        }
+        // Without the work, nobody would know of the program in its folder.
+        if work.step.is_some() || state.is_busy {
+            return Err(STILL_ENDS.into());
+        }
+        let book = &self.hub.outside.book;
+        book.forget(id).await.map_err(|error| trouble(&error))?;
+        self.hub.remove(id);
+        Ok(())
     }
 
     async fn send(&self, id: WorkId, wish: Wish, reason: Option<String>) -> Result<(), String> {
