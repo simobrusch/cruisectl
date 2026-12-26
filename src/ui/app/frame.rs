@@ -354,6 +354,7 @@ impl App {
         };
         match detail.scene() {
             (ItemRef::Pr(_) | ItemRef::Run(_), _) => true,
+            (ItemRef::Work(_), _) => false,
             (ItemRef::Story(_), tab) => matches!(tab, Tab::Changes | Tab::Review | Tab::Checks),
         }
     }

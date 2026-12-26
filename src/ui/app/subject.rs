@@ -65,6 +65,7 @@ impl Subject {
                 ItemRef::Story(key) => Some(clean(&key.0)),
                 ItemRef::Pr(id) => Some(clean(&id.to_string())),
                 ItemRef::Run(_) => Some("This run".into()),
+                ItemRef::Work(_) => Some("This work".into()),
             },
         }
     }

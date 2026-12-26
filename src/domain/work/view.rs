@@ -59,6 +59,12 @@ impl WorkView {
         matches!(self.phase, Phase::Doing(_) | Phase::Checking) && self.hold.is_none()
     }
 
+    /// Whether nothing happens until the user acts.
+    pub fn needs_user(&self) -> bool {
+        let is_stuck = self.hold.is_some() || self.trouble.is_some();
+        (is_stuck || self.phase == Phase::Clean) && !self.phase.is_over()
+    }
+
     /// Whether it begins by itself as soon as there is a place for it.
     pub fn waits_to_begin(&self) -> bool {
         self.phase == Phase::Queued && self.hold.is_none()

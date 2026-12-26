@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::style::Style;
 
 use super::words::{LOADING, age};
+use crate::domain::work::{WorkId, WorkPage};
 use crate::domain::{
     Changes, Content, FailedJob, Failure, FilePlace, Log, NoJobs, NoLog, PrId, Run, Subject, Talk,
 };
@@ -198,6 +199,13 @@ impl Looks {
     pub fn log(&self, at: &Subject) -> Option<&Log> {
         match self.content(at)? {
             Content::Log(log) => Some(log),
+            _ => None,
+        }
+    }
+
+    pub fn work(&self, work: WorkId) -> Option<&WorkPage> {
+        match self.content(&Subject::Work(work))? {
+            Content::Work(page) => Some(page),
             _ => None,
         }
     }

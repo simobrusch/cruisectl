@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{Hold, Need, Open, Spent, Step};
+use crate::domain::quote::without_quotes;
 
 /// All of its texts are safe to show.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,47 +97,56 @@ pub enum TestsEnd {
 }
 
 impl Hold {
-    /// The texts from outside in this question. Its words show only the beginning of each.
-    pub fn texts(&self) -> Vec<&str> {
+    /// The texts from outside that are a part of this question and that its words lack, or
+    /// have only the beginning of. The user has to read them before they answer.
+    pub fn unsaid(&self) -> Vec<String> {
         let Self::Needs(need) = self else {
             return Vec::new();
         };
-        match need {
-            Need::StepFailed { why: text, .. }
-            | Need::Login(text)
-            | Need::GaveUp(text)
-            | Need::CheckNeedsYou(text) => vec![text],
-            Need::NotReadable(parts) => parts.iter().map(String::as_str).collect(),
-            Need::RoundsUsed(open)
-            | Need::NoProgress { open, .. }
-            | Need::NotCleanWithTeam(open) => orders(open).collect(),
-            Need::NotFinished { left, points } => {
-                let left = orders(&left.orders).chain(orders(&left.done));
-                left.chain(orders(points)).collect()
-            }
-            Need::Stalled(_)
-            | Need::StepLimit { .. }
-            | Need::UsageLimit
-            | Need::StepUnclear(_)
-            | Need::TestsRed
-            | Need::NoChange
-            | Need::WorkLimit(_)
-            | Need::RerunsUsed { .. }
-            | Need::MergesUsed
-            | Need::ReviewsUsed
-            | Need::ForeignCommit
-            | Need::PrClosed(_)
-            | Need::ConflictUnclear
-            | Need::Unproven(_)
-            | Need::WaitedTooLong(_) => Vec::new(),
+        let said = need.to_string();
+        let is_said = |text: &String| said.contains(&format!("\"{}\"", without_quotes(text)));
+        let mut texts = texts(need);
+        texts.retain(|text| !text.trim().is_empty() && !is_said(text));
+        texts
+    }
+}
+
+fn texts(need: &Need) -> Vec<String> {
+    match need {
+        Need::StepFailed { why: text, .. }
+        | Need::Login(text)
+        | Need::GaveUp(text)
+        | Need::CheckNeedsYou(text) => vec![text.clone()],
+        Need::NotReadable(parts) => vec![parts.join(", ")],
+        Need::RoundsUsed(open) | Need::NoProgress { open, .. } | Need::NotCleanWithTeam(open) => {
+            wishes(open).collect()
         }
+        Need::NotFinished { left, points } => {
+            let left = wishes(&left.orders).chain(wishes(&left.done));
+            left.chain(wishes(points)).collect()
+        }
+        Need::Stalled(_)
+        | Need::StepLimit { .. }
+        | Need::UsageLimit
+        | Need::StepUnclear(_)
+        | Need::TestsRed
+        | Need::NoChange
+        | Need::WorkLimit(_)
+        | Need::RerunsUsed { .. }
+        | Need::MergesUsed
+        | Need::ReviewsUsed
+        | Need::ForeignCommit
+        | Need::PrClosed(_)
+        | Need::ConflictUnclear
+        | Need::Unproven(_)
+        | Need::WaitedTooLong(_) => Vec::new(),
     }
 }
 
 /// What the user wants of these points, in their words.
-fn orders(points: &[Open]) -> impl Iterator<Item = &str> {
+fn wishes(points: &[Open]) -> impl Iterator<Item = String> {
     points.iter().filter_map(|point| match point {
-        Open::Wish { text, .. } => Some(text.as_str()),
+        Open::Wish { text, .. } => Some(text.clone()),
         _ => None,
     })
 }

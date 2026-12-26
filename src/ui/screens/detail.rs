@@ -29,6 +29,7 @@ mod table;
 mod talk;
 mod waiting;
 mod whole;
+mod work;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -38,6 +39,7 @@ use jiff::Timestamp;
 
 use super::looks::Looks;
 use super::{View, words};
+use crate::domain::work::WorkView;
 use crate::domain::{self, Closed, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
@@ -154,6 +156,13 @@ impl Detail {
             let before = (self.tab, self.pr.clone());
             let facts = Some(Facts::of(&subject));
             if self.facts != facts {
+                let known = self.facts.iter().flat_map(Facts::works);
+                let is_other = |work: &&WorkView| known.clone().all(|other| other != *work);
+                // What is here about them is from before.
+                let others: Vec<_> = subject.works.iter().copied().filter(is_other).collect();
+                for work in others {
+                    self.looks.read_again(&domain::Subject::Work(work.id));
+                }
                 self.facts = facts;
                 self.prepared = Prepared::default();
             }
@@ -181,6 +190,7 @@ impl Detail {
             ItemRef::Story(key) => clean(&key.0),
             ItemRef::Pr(id) => format!("#{}", id.number),
             ItemRef::Run(_) => "This run".into(),
+            ItemRef::Work(_) => "This work".into(),
         }
     }
 
@@ -470,9 +480,10 @@ impl Detail {
             Tab::Story => story::times(subject.story, self.details(), context.now),
             Tab::Agent => {
                 let sessions = subject.sessions.iter();
-                sessions
-                    .map(|session| words::age(context.now, session.since))
-                    .collect()
+                let sessions = sessions.map(|session| words::age(context.now, session.since));
+                let works = subject.works.iter();
+                let works = works.flat_map(|work| work::times(work, &self.looks, context));
+                sessions.chain(works).collect()
             }
             _ => vec![context.now.to_string()],
         };
@@ -500,7 +511,16 @@ impl Detail {
                     talk::draw(&mut doc, subject);
                 }
             }
-            (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
+            (Tab::Agent, _) if subject.works.is_empty() => {
+                agent::draw(&mut doc, subject, context);
+            }
+            (Tab::Agent, _) => {
+                for work in &subject.works {
+                    work::draw(&mut doc, work, &self.looks, context);
+                    doc.gap();
+                }
+                agent::draw_below(&mut doc, &subject.sessions, context);
+            }
             (Tab::Changes, Some(pr)) => {
                 let folded = self.picked.folded(&pr.id);
                 let mut drafts = subject.snapshot.reviews.iter();
