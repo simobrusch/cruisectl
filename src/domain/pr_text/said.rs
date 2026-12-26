@@ -8,7 +8,8 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use super::code::{fenced, span};
-use super::confidential::{without_secrets, without_tokens};
+use super::confidential::{without_homes, without_secrets, without_tokens};
+use super::part::without_marks;
 use super::quiet::quiet;
 use crate::clean::clean_lines;
 
@@ -17,17 +18,31 @@ const CUT: &str = "The rest is too long to show here.";
 const READ: usize = 4;
 /// Deeper lists look like this one.
 const DEEPEST: usize = 6;
+/// What programs look for at the start of a line in the message of a commit. Those for
+/// releases make a new major version of the first two.
+const FOOTERS: [&str; 5] = [
+    "BREAKING CHANGE",
+    "BREAKING-CHANGE",
+    "Release-As",
+    "skip-checks",
+    "request-checks",
+];
 
 /// `None` if it says nothing. At most `most` characters come back.
 pub(super) fn said(text: &str, most: usize) -> Option<String> {
-    let text = clean_lines(&without_secrets(text).replace('\t', "    "));
     let end = text.char_indices().nth(most.saturating_mul(READ));
     let mut writer = Writer {
         is_cut: end.is_some(),
         ..Writer::default()
     };
-    let text = end.map_or(text.as_str(), |(end, _)| &text[..end]);
-    for event in Parser::new_ext(text, Options::ENABLE_TASKLISTS) {
+    // Half of a secret couldn't be known by its looks, so the last word goes too.
+    let text = end.map_or(text, |(end, _)| {
+        let end = text[..end].rfind(char::is_whitespace);
+        &text[..end.unwrap_or_default()]
+    });
+    let text = clean_lines(&without_secrets(text).replace('\t', "    "));
+    let options = Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    for event in Parser::new_ext(&text, options) {
         writer.take(event);
     }
     writer.end_line();
@@ -58,7 +73,7 @@ impl Block {
         } else {
             parts.join(" ")
         };
-        let text = quiet(&without_tokens(&text));
+        let text = without_marks(&quiet(&without_homes(&without_tokens(&text))));
         let others = format!("\n{}", self.others);
         format!("{}{}", self.first, text.trim_end().replace('\n', &others))
     }
@@ -89,6 +104,12 @@ impl Piece {
             Self::Text(text) | Self::Code(text) => text,
         }
     }
+
+    fn into_text(self) -> String {
+        match self {
+            Self::Text(text) | Self::Code(text) => text,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -102,6 +123,9 @@ struct Writer {
     links: Vec<(String, usize)>,
     /// The block of code or HTML so far.
     code: Option<String>,
+    /// The table so far, and the cells of the row that isn't over.
+    rows: Vec<String>,
+    cells: Vec<String>,
     is_cut: bool,
 }
 
@@ -179,8 +203,23 @@ impl Writer {
             TagEnd::Emphasis | TagEnd::Strong => {}
             TagEnd::CodeBlock | TagEnd::HtmlBlock => {
                 let code = self.code.take().unwrap_or_default();
-                let lines = code.trim_end().split('\n').map(super::code::line);
+                let lines = code.trim_end().split('\n').map(code_line);
                 self.add(lines.collect(), true);
+            }
+            TagEnd::TableCell => {
+                let cell: String = self.line.drain(..).map(Piece::into_text).collect();
+                self.cells.push(cell);
+            }
+            TagEnd::TableHead => {
+                let columns = self.cells.len();
+                self.end_row();
+                self.rows.push(format!("|{}", "---|".repeat(columns)));
+            }
+            TagEnd::TableRow => self.end_row(),
+            // In a real table, names and numbers would still do something.
+            TagEnd::Table => {
+                let rows = std::mem::take(&mut self.rows);
+                self.add(rows, true);
             }
             TagEnd::List(_) => {
                 self.end_line();
@@ -192,6 +231,12 @@ impl Writer {
             }
             _ => self.end_line(),
         }
+    }
+
+    fn end_row(&mut self) {
+        let cells = std::mem::take(&mut self.cells);
+        self.rows
+            .push(code_line(&format!("| {} |", cells.join(" | "))));
     }
 
     /// The paragraph is over.
@@ -300,9 +345,51 @@ fn words(line: Vec<Piece>) -> Vec<String> {
             }
         }
     }
-    let words = words.into_iter().filter(|word| !word.is_empty());
-    let words = words.enumerate();
-    words.map(|(at, word)| written(&word, at == 0)).collect()
+    words.retain(|word| !word.is_empty());
+    let first = |count: usize| {
+        let words = words.iter().take(count);
+        let words = words.map(|word| word.iter().map(Piece::text).collect::<String>());
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let order = [1, 2].map(|count| (count, first(count)));
+    let order = order
+        .iter()
+        .find(|(_, start)| is_command(start) || footer(start).is_some());
+    let (done, order) = order.map_or((0, None), |(count, start)| (*count, Some(span(start))));
+    let rest = words.iter().enumerate().skip(done);
+    let rest = rest.map(|(at, word)| written(word, at == 0));
+    order.into_iter().chain(rest).collect()
+}
+
+/// A line of code that no program takes for an order.
+fn code_line(text: &str) -> String {
+    let mut line = super::code::line(text);
+    if is_command(&line) {
+        line.insert(0, ' ');
+    }
+    if let Some(at) = footer(&line) {
+        line.insert(at, ' ');
+    }
+    line
+}
+
+/// Whether bots read this start of a line as an order, such as `/cc anna`.
+fn is_command(line: &str) -> bool {
+    let name = line.strip_prefix('/');
+    name.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// Where one of the [`FOOTERS`] at the start of this line can be broken up.
+fn footer(line: &str) -> Option<usize> {
+    // Some programs look behind these signs too.
+    let rest = line.trim_start_matches([' ', '|', '*']);
+    let found = FOOTERS.iter().find(|footer| {
+        let start = rest.get(..footer.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(footer))
+            && !rest[footer.len()..].starts_with(char::is_alphanumeric)
+    })?;
+    let gap = found.find([' ', '-'])? + 1;
+    Some(line.len() - rest.len() + gap)
 }
 
 fn written(word: &[Piece], is_first: bool) -> String {

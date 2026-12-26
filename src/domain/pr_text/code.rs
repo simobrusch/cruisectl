@@ -22,7 +22,10 @@ pub(super) fn line(text: &str) -> String {
 
 /// The text within a sentence. If it is long, it ends with `…`.
 pub(super) fn span(text: &str) -> String {
-    let line = line(text.trim());
+    let text = text.trim();
+    // More of a long word isn't even looked at.
+    let end = text.char_indices().nth(MAX_SHOWN + 1);
+    let line = line(end.map_or(text, |(end, _)| &text[..end]));
     let text = match line.char_indices().nth(MAX_SHOWN) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,

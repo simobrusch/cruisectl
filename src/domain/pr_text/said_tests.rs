@@ -1,6 +1,7 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use super::*;
+use crate::domain::pr_text::add_part;
 
 const MANY: usize = 1_000;
 
@@ -51,8 +52,80 @@ fn what_does_something_on_github_is_code() {
         ("Fixes #12 `[skip ci]`", "Fixes `# 12` `(skip ci)`"),
         ("`foo`s and (`bar`),", "`foo`s and (`bar`),"),
         ("costs $5 and $6", "costs `$5` and `$6`"),
+        // GitHub reads the first as `@anna`.
+        ("&amp;commat;anna", "`&commat;anna`"),
     ] {
         assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+/// Bots take orders from the start of a line, and tools for releases read the message of a
+/// commit. None of them knows Markdown.
+#[test]
+fn no_line_orders_something() {
+    for (text, expected) in [
+        ("/cc anna lena", "`/cc` anna lena"),
+        ("a\n\n* /approve", "a\n\n* `/approve`"),
+        ("`/cc` anna", "`/cc` anna"),
+        ("/`cc` anna", "`/cc` anna"),
+        ("src/a.rs / b", "src/a.rs / b"),
+        ("a\n/cc anna", "a /cc anna"),
+        (
+            "```\n/cc anna\n//a\n  /b\n```",
+            "```\n /cc anna\n//a\n  /b\n```",
+        ),
+        ("BREAKING CHANGE: all", "`BREAKING CHANGE:` all"),
+        ("**Breaking**\nchange : all", "`Breaking change` : all"),
+        ("* BREAKING-CHANGE: all", "* `BREAKING-CHANGE:` all"),
+        ("Release-As: 9.0.0", "`Release-As:` 9.0.0"),
+        ("skip-checks:true", "`skip-checks:true`"),
+        ("Breaking changes: none", "Breaking changes: none"),
+        ("No BREAKING CHANGE: a", "No BREAKING CHANGE: a"),
+        (
+            "```\nBREAKING CHANGE: a\n  release-as: 9\nbreaking changes\n```",
+            "```\nBREAKING  CHANGE: a\n  release- as: 9\nbreaking changes\n```",
+        ),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_long_word_in_code_is_cut() {
+    let word = |size: usize| format!("`{}`", "x".repeat(size));
+    assert_eq!(shown(&word(300)), word(300));
+    let cut = format!("`{}…`", "x".repeat(300));
+    assert_eq!(shown(&word(301)), cut);
+    assert_eq!(shown(&word(900)), cut);
+}
+
+#[test]
+fn a_table_can_be_read() {
+    let table = "Sizes:\n\n| a | **b** |\n|---|:-:|\n| `1` \\| 2 | [x](https://a.example) @anna |\n| BREAKING CHANGE |";
+    let expected = "\
+Sizes:
+
+```
+| a | b |
+|---|---|
+| 1 | 2 | x (https://a.example) @anna |
+| BREAKING  CHANGE |  |
+```";
+    assert_eq!(shown(table), expected);
+    let in_a_list = shown("- a\n\n  | b |\n  |---|\n- c");
+    assert_eq!(in_a_list, "* a\n\n  ```\n  | b |\n  |---|\n  ```\n* c");
+}
+
+#[test]
+fn no_words_look_like_our_marks() {
+    for text in [
+        "The mark cruisectl:start is kept.",
+        "`<!-- cruisectl:end -->`",
+        "```\n<!-- cruisectl&#58;end -->\ncruisectl:start\n```",
+        "cruisectl&#58;start",
+    ] {
+        let text = shown(text);
+        assert!(add_part(&text, "ours").is_ok(), "{text}");
     }
 }
 
@@ -202,11 +275,17 @@ fn check(source: &str, text: &str) {
         }
     }
     assert_eq!(last, "END", "{source:?} gave {text:?}");
+    let has_order = text
+        .lines()
+        .any(|line| line.starts_with("/c") || line.starts_with("BREAKING CHANGE"));
+    assert!(!has_order, "{source:?} gave {text:?}");
+    assert!(!text.contains("alex"), "{source:?} gave {text:?}");
+    assert!(add_part(text, "ours").is_ok(), "{source:?} gave {text:?}");
 }
 
 #[test]
 fn whatever_an_agent_writes_stays_harmless() {
-    const PIECES: [&str; 46] = [
+    const PIECES: [&str; 53] = [
         "\n",
         "\n",
         "\n\n",
@@ -253,6 +332,13 @@ fn whatever_an_agent_writes_stays_harmless() {
         "|---|\n",
         "---",
         "===",
+        "| a | b |\n|---|---|\n",
+        "/cc ",
+        "/",
+        "BREAKING CHANGE: ",
+        "cruisectl:start",
+        "cruisectl:end",
+        " /home/alex/",
     ];
     let mut random = fastrand::Rng::with_seed(11);
     for _ in 0..20_000 {
@@ -271,7 +357,10 @@ fn whatever_an_agent_writes_stays_harmless() {
 /// Nested lists and long rows would otherwise be read again and again.
 #[test]
 fn an_endless_text_ends() {
-    for piece in ["- ", "> ", "[", "*", "`", "<!--", "a\n", "1) ", "@a "] {
+    for piece in [
+        "- ", "> ", "[", "*", "`", "<!--", "a\n", "1) ", "@a ", "sk-", "eyJ-", "#1", "fix#1",
+        "a/@b", "://a:", "://a@", "/home/", "a|", "|-", "Basic ",
+    ] {
         let _ = said(&piece.repeat(400_000 / piece.len()), MANY);
     }
 }
@@ -294,5 +383,30 @@ fn no_private_key_is_told() {
         (format!("A\n\n{start}\nabc\n\ndef"), "A\n\n(hidden)"),
     ] {
         assert_eq!(said(&text, MANY).as_deref(), Some(expected), "{text}");
+    }
+}
+
+/// Half of one couldn't be known by its looks.
+#[test]
+fn no_half_secret_is_left_where_a_text_is_cut() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    for blanks in 370..400 {
+        let text = format!("a{}{token} b", " ".repeat(blanks));
+        let text = said(&text, 100).expect("a text");
+        assert!(!text.contains("ghp"), "{text}");
+    }
+}
+
+#[test]
+fn a_home_folder_is_told_without_its_name() {
+    for (text, expected) in [
+        (
+            "I changed /home/alex/shop/pay.rs.",
+            "I changed `~/shop/pay.rs`.",
+        ),
+        (r"See C:\\Users\\alex\\pay.rs", "See `~/pay.rs`"),
+        ("```\n/home/alex/pay.rs\n```", "```\n~/pay.rs\n```"),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
     }
 }
