@@ -1,5 +1,7 @@
 //! Failed checks and their logs.
 
+use std::ops::Range;
+
 use super::*;
 use crate::domain::{NoJobs, NoLog};
 
@@ -259,18 +261,32 @@ fn the_whole_log_of_an_unread_job_is_told() {
         finding: None,
         ..job(9, Log::default())
     };
-    let known = PointFacts {
-        head: &head(),
-        failures: &[(7, failure(vec![few]))],
-        logs: &[(9, log(300))],
-        talk: None,
-        review: None,
-        criteria: &[],
-        hide: &ToOwned::to_owned,
+    let told = |log: Log| {
+        let known = PointFacts {
+            head: &head(),
+            failures: &[(7, failure(vec![few.clone()]))],
+            logs: &[(9, log)],
+            talk: None,
+            review: None,
+            criteria: &[],
+            hide: &ToOwned::to_owned,
+        };
+        fix_order(&[check()], &known).data["failed_checks"][0]["jobs"][0].clone()
     };
-    let told = fix_order(&[check()], &known).data["failed_checks"][0]["jobs"][0].clone();
-    assert_eq!(lines(&told).len(), 200);
-    assert_eq!(told.get("missing"), None);
+    let whole = told(log(300));
+    assert_eq!(lines(&whole).len(), 200);
+    assert_eq!(whole.get("missing"), None);
+
+    // Now somebody has read it.
+    let blank = log_of(vec![" ".into()]);
+    let missing = |log| told(log)["missing"].clone();
+    assert_eq!(missing(blank.clone()), json!(["The log says nothing"]));
+    let end = Log {
+        before: None,
+        ..blank
+    };
+    let text = "The lines that were read say nothing";
+    assert_eq!(missing(end), json!([text]));
 }
 
 #[test]
@@ -287,6 +303,19 @@ fn of_very_many_failed_jobs_the_rest_is_counted() {
     assert_eq!(run["more_jobs"], 949);
     assert_eq!(data["failed_checks"][1]["jobs"][0]["job"], "tests 9");
     assert_eq!(data["failed_checks"][1].get("more_jobs"), None);
+
+    // Several runs share the names.
+    let other = Open::Check {
+        name: "Nightly".into(),
+        run: Some(8),
+        job: None,
+    };
+    let mut case = Case::with_told(vec![whole_run(), other]);
+    let jobs = |ids: Range<u64>| failure(ids.map(|id| job(id, log(3))).collect());
+    case.failures = vec![(7, jobs(0..30)), (8, jobs(30..60))];
+    let run = case.data()["failed_checks"][1].clone();
+    assert_eq!(run["jobs"].as_array().map(Vec::len), Some(20));
+    assert_eq!(run["more_jobs"], 10);
 }
 
 #[test]

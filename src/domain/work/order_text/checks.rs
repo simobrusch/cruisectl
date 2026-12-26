@@ -200,9 +200,7 @@ fn whole_log<'a>(job: &FailedJob, logs: &'a [(u64, Log)]) -> Option<(&'a Log, us
         }
         lines.windows(few.len()).position(|some| some == few)
     };
-    let logs = logs
-        .iter()
-        .filter(|(id, log)| *id == job.id && !log.is_blank());
+    let logs = logs.iter().filter(|(id, _)| *id == job.id);
     let mut found = logs.filter_map(|(_, log)| Some((log, start(&log.lines)?)));
     found.next()
 }
