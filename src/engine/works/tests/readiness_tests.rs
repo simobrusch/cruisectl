@@ -3,7 +3,9 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::{Block, JiraAccount, Missing, ReadyBy, RichComment, Span, samples};
+use crate::domain::{
+    Block, Fingerprint, JiraAccount, Missing, ReadyBy, RichComment, Span, samples,
+};
 use crate::engine::works::words::LOOK;
 
 const WHY: &str = "Nobody says who pays.";
@@ -412,6 +414,61 @@ async fn comments_that_can_not_be_read_are_said_and_not_left_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn comments_that_come_back_soon_cost_no_question() {
+    let (stage, id) = office([], 1).await;
+    team(&stage).change_story(|story| story.comments_problem = Some("Busy.".into()));
+    stage.until_step(id, Step::Readiness).await;
+    sleep(Duration::from_secs(5)).await;
+
+    team(&stage).change_story(|story| story.comments_problem = None);
+
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(asked(&stage), (1, 1));
+}
+
+fn keep(stage: &Stage, record: impl FnOnce(Fingerprint) -> ReadyRecord) {
+    let ready = SavedReady {
+        site: samples::account().site,
+        story: fixtures::key("PAY-1"),
+        record: record(Fingerprint::of_details(&story())),
+    };
+    let mut store = stage.store.lock().expect("the store");
+    store.save_ready(&ready).expect("save");
+}
+
+/// They may know better in a new version.
+#[tokio::test(start_paused = true)]
+async fn our_rules_are_asked_anew_each_time() {
+    let (stage, id) = office([], 1).await;
+    keep(&stage, |story| {
+        let old = Readiness::Unclear("An old rule.".into());
+        ReadyRecord::by_rules(story, old, fixtures::at(1))
+    });
+
+    assert_eq!(stage.until_held(id).await, planned());
+
+    assert_eq!(asked(&stage), (1, 1));
+}
+
+/// The user has not seen it.
+#[tokio::test(start_paused = true)]
+async fn go_on_anyway_says_nothing_about_a_newer_check() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_held(id).await;
+    let newer = Readiness::TooBig("It is two stories.".into());
+    keep(&stage, |story| {
+        let name = "Claude Code".into();
+        let answer = newer.clone().into();
+        ReadyRecord::by_agent(story, name, answer, Vec::new(), fixtures::at(1))
+    });
+
+    stage.wish(id, Wish::Go).await;
+
+    assert_eq!(stage.until_held(id).await, planned());
+    assert_eq!(records(&stage)[0].answer, newer.into());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_story_that_changes_during_the_check_is_looked_at_again() {
     let (stage, id) = office([Turn::judges("ready", "", &[]), unclear()], 0).await;
     stage.until_step(id, Step::Readiness).await;
@@ -425,6 +482,33 @@ async fn a_story_that_changes_during_the_check_is_looked_at_again() {
     let told = team(&stage).check_jobs();
     let told: Vec<_> = told.iter().map(|job| &job.data["description"]).collect();
     assert_eq!(told, ["Buyers can pay by card.", "Somebody pays."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn comments_that_got_lost_during_the_check_are_no_change() {
+    let (stage, id) = office([unclear()], 0).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+    team(&stage).change_story(|story| {
+        story.comments = Vec::new();
+        story.comments_problem = Some("You're offline.".into());
+    });
+
+    assert_eq!(stage.until_held(id).await, not_ready());
+
+    assert_eq!(asked(&stage), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_comment_during_the_check_is_a_change() {
+    let (stage, id) = office([unclear()], 1).await;
+    stage.until_step(id, Step::Readiness).await;
+    sleep(SHORT).await;
+    team(&stage).change_story(|story| story.comments.push(comment("The buyer")));
+
+    assert_eq!(stage.until_held(id).await, planned());
+
+    assert_eq!(asked(&stage), (2, 1));
 }
 
 /// Jira gives no answer any more. The plan reads the story anyway.

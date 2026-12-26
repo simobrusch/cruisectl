@@ -4,8 +4,10 @@
 //! our own rules, nor an agent. It can't change anything, and only an answer without any
 //! doubt lets the work go on without the user.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::carry_out::{Task, failed, run_notes};
@@ -30,6 +32,9 @@ need it to decide. You can only read.
 The agent that builds the story gets all that you find in `data`, but not `comments`. If it needs \
 something that only a comment says, choose `unclear` and say in `reason` what has to be put into \
 the description.";
+
+/// Between two tries to read the comments. A short outage is no reason to ask the user.
+const PAUSES: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
 /// Who can tell whether a story is ready.
 pub enum FirstLook {
@@ -128,27 +133,21 @@ impl Judge for Words {
         // Without a yes of the settings, nothing else is even read.
         let means = self.sources.means(saved).await?;
         let limits = limits_of(&means, saved)?;
-        let story = self.sources.story(saved).await?;
-        let print = Fingerprint::of_details(&story);
-        let kept = kept(&*self.book, saved).await?;
-        let kept = kept.filter(|kept| kept.readiness(&print) != Readiness::Unknown);
-        let is_mine = |kept: &ReadyRecord| kept.by == ReadyBy::Me;
-        if let Some(mine) = kept.clone().filter(is_mine) {
-            return Ok(FirstLook::Known(mine.answer));
-        }
-        match rules(&story) {
-            // An answer may be among them.
-            Some(Readiness::Unknown) => return Err(without_comments(&story)),
-            Some(readiness) => {
-                let found = ReadyRecord::by_rules(print, readiness, self.clock.now());
-                return Ok(FirstLook::Known(self.remember(saved, found).await));
+        let mut pauses = PAUSES.into_iter();
+        let (story, print) = loop {
+            let story = self.sources.story(saved).await?;
+            let print = Fingerprint::of_details(&story);
+            match self.known(saved, &story, &print).await? {
+                Some(answer) if answer.readiness != Readiness::Unknown => {
+                    return Ok(FirstLook::Known(answer));
+                }
+                Some(_) => match pauses.next() {
+                    Some(pause) => sleep(pause).await,
+                    None => return Err(without_comments(&story)),
+                },
+                None => break (story, print),
             }
-            None => {}
-        }
-        // A new version of our rules may see it in another way.
-        if let Some(kept) = kept.filter(|kept| kept.by != ReadyBy::Rules) {
-            return Ok(FirstLook::Known(kept.answer));
-        }
+        };
 
         let guide = self.folders.guide(&saved.work.place()).await?;
         let text = text_of(&guide);
@@ -197,7 +196,7 @@ impl Judge for Words {
             story = timeout(LOOK, self.sources.story(saved)) => story.ok().and_then(Result::ok),
         };
         // If nobody can look now, whoever plans it reads the story anyway.
-        if now.is_some_and(|story| Fingerprint::of_details(&story) != print) {
+        if now.is_some_and(|story| has_changed(&story, &print)) {
             return Err(again("the story has changed while it was checked"));
         }
         Ok(answer)
@@ -205,6 +204,33 @@ impl Judge for Words {
 }
 
 impl Words {
+    /// What can be told without an agent. `Unknown` if the comments can't be read, since an
+    /// answer may be among them.
+    async fn known(
+        &self,
+        saved: &SavedWork,
+        story: &StoryDetails,
+        print: &Fingerprint,
+    ) -> Result<Option<ReadyAnswer>, Failure> {
+        let kept = kept(&*self.book, saved).await?;
+        let kept = kept.filter(|kept| kept.readiness(print) != Readiness::Unknown);
+        let is_mine = |kept: &ReadyRecord| kept.by == ReadyBy::Me;
+        if let Some(mine) = kept.clone().filter(is_mine) {
+            return Ok(Some(mine.answer));
+        }
+        Ok(match rules(story) {
+            Some(Readiness::Unknown) => Some(ReadyAnswer::default()),
+            Some(readiness) => {
+                let found = ReadyRecord::by_rules(print.clone(), readiness, self.clock.now());
+                Some(self.remember(saved, found).await)
+            }
+            // A new version of our rules may see it in another way.
+            None => kept
+                .filter(|kept| kept.by != ReadyBy::Rules)
+                .map(|kept| kept.answer),
+        })
+    }
+
     /// Saves it, so that nobody pays for the same answer twice. Returns the answer that
     /// counts: the user can have said something else meanwhile.
     async fn remember(&self, saved: &SavedWork, found: ReadyRecord) -> ReadyAnswer {
@@ -275,6 +301,17 @@ async fn save(book: &dyn Book, saved: &SavedWork, record: ReadyRecord) {
     };
     if book.save_ready(ready).await.is_err() {
         tracing::warn!("whether a story is ready could not be saved");
+    }
+}
+
+/// Whether somebody has changed the story since this state of it. Without its comments, only
+/// the rest of it can tell.
+fn has_changed(story: &StoryDetails, since: &Fingerprint) -> bool {
+    let now = Fingerprint::of_details(story);
+    if story.comments_problem.is_some() {
+        !now.has_same_text(since)
+    } else {
+        now != *since
     }
 }
 
