@@ -3,10 +3,9 @@
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use cruisectl::domain::weakened::WeakId;
 use cruisectl::domain::work::{
-    Change, FindingId, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage,
-    WorkRequest, WorkView,
+    Change, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage, WorkRequest,
+    WorkView,
 };
 use cruisectl::domain::{Person, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
@@ -135,14 +134,9 @@ fn a_no_changes_nothing() {
 
 #[test]
 fn where_nothing_can_go_on_the_key_says_why() {
-    let weakened = Hold::Weakened(vec![WeakId("w1".into())]);
-    let finding = Open::Finding(FindingId("f1".into()));
-    let disputed = Hold::Needs(Need::Disputed(vec![finding]));
     let cases = [
         (one(|_| {}), "asks nothing"),
         (asking(Hold::TakenOver), "You have taken over."),
-        (asking(weakened), "weakened checks"),
-        (asking(disputed), "findings"),
         (one(|x| x.phase = Phase::Merged), "over"),
     ];
     for (s, why) in cases {

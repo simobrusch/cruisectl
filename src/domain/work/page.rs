@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Spent, Step};
+use super::{Spent, Step, ToSettle};
 
 /// All of its texts are safe to show.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +20,8 @@ pub struct WorkPage {
     pub steps: Vec<PastStep>,
     /// How many steps came before these.
     pub earlier: usize,
+    /// If it asks for more than a yes to go on.
+    pub to_settle: Option<ToSettle>,
     pub plan: Option<SeenPlan>,
     pub tests: Option<SeenTests>,
     /// Its work folder, if it is there.

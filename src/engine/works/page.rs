@@ -6,11 +6,14 @@ use std::time::Duration;
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::findings::Findings;
 use super::outside::Failure;
+use super::settle::to_settle;
 use super::{GONE, Works, plan, test_run};
 use crate::clean::{clean, clean_lines};
 use crate::domain::work::{
-    HowEnded, LimitKind, Merged, PastEnd, PastStep, SeenPlan, StepEnd, WorkId, WorkPage, Yield,
+    HowEnded, LimitKind, Merged, PastEnd, PastStep, SeenPlan, StepEnd, Unsettled, WorkId, WorkPage,
+    Yield,
 };
 use crate::store::{Beside, Loaded, Note, NoteKind, StepLine, StepPart, StepResult};
 
@@ -24,6 +27,7 @@ const MOST_PLAN: usize = 64 * 1024;
 /// Somebody waits for the page.
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
 
+const NO_FINDINGS: &str = "Some of what the review has found can't be read any more.";
 const NO_TESTS: &str = "What the last run of the tests said can't be read any more.";
 
 impl Works {
@@ -40,7 +44,15 @@ impl Works {
         let steps = book.steps(work).await.map_err(|error| error.to_string())?;
         let notes = book.notes(NoteKind::Proof, work).await;
         let notes = notes.map_err(|error| error.to_string())?;
+        let findings = book.notes(NoteKind::Finding, work).await;
+        let findings = findings.map_err(|error| error.to_string())?;
         let mut page = page(&saved.beside, steps, &notes);
+        page.to_settle = to_settle(&saved, &findings);
+        let asked = page.to_settle.as_ref().map(|asked| &asked.what);
+        let is_dispute = matches!(asked, Some(Unsettled::Disputed(_)));
+        if is_dispute && !Findings::of(&findings, &saved.work).is_complete {
+            page.unread.push(NO_FINDINGS.into());
+        }
         match folder {
             Ok(path) => page.folder = path.map(|path| clean(&path.to_string_lossy())),
             Err(failure) => {
@@ -84,6 +96,7 @@ fn page(beside: &Beside, steps: Loaded<StepLine>, notes: &Loaded<Note>) -> WorkP
         story_changed,
         steps,
         earlier,
+        to_settle: None,
         plan,
         tests,
         folder: None,

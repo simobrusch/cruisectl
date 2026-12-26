@@ -5,13 +5,11 @@ use super::questions::{Answer, Question};
 use super::shown::Shown;
 use super::start_agent::unclear_work;
 use super::{App, Effect, Engine, Note};
-use crate::domain::work::{
-    HandOver, Hold, Need, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView,
-};
+use crate::domain::work::{HandOver, Hold, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView};
 use crate::domain::{Person, Snapshot};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::command::{Cmd, ScreenId};
-use crate::ui::forms::answer;
+use crate::ui::forms::{Form, answer, settle};
 use crate::ui::screens::queue::UNKNOWN;
 use crate::ui::screens::start_agent::WayToWork;
 use crate::ui::screens::words::POINT;
@@ -19,8 +17,6 @@ use crate::ui::text::clean;
 
 const OVER: &str = "This work is over.";
 const WITH_USER: &str = "You have taken over. The agent waits until you hand it back.";
-const WEAKENED: &str = "This is about weakened checks. Answer with {answer} what to do instead.";
-const DISPUTED: &str = "The agents can't settle these findings. Answer with {answer} what to do.";
 const CUT_SHORT: &str = "The step that runs is cut short. What it has changed so far stays in the \
     work folder.";
 const NO_QUESTION: &str = "The agent asks nothing here.";
@@ -65,6 +61,7 @@ impl App {
     pub(super) fn name_on_work(&self, cmd: Cmd) -> Option<&'static str> {
         let (work, _) = self.work_at_cursor()?;
         match cmd {
+            Cmd::Approve if work.asks_to_settle() => Some("Decide"),
             Cmd::Approve => Some("Go on"),
             Cmd::Answer if work.hold.is_some() => Some("Answer"),
             Cmd::Answer => Some("Send back"),
@@ -86,6 +83,7 @@ impl App {
         let (work, snapshot) = self.work_at_cursor()?;
         let refused = match cmd {
             Cmd::Approve if work.hold == Some(Hold::Paused) => why_not_go(work),
+            Cmd::Approve if work.asks_to_settle() => is_list.then(|| OPEN_FIRST.into()),
             Cmd::Approve => why_not_go(work).or(is_list.then(|| OPEN_FIRST.into())),
             Cmd::Answer => why_not_told(work).or(is_list.then(|| OPEN_FIRST.into())),
             _ => work.phase.is_over().then(|| OVER.into()),
@@ -95,6 +93,11 @@ impl App {
             let why = self.with_keys(why);
             self.messages.inform_with(&why, offer);
             return Some(Vec::new());
+        }
+        if cmd == Cmd::Approve
+            && let Some(form) = page_to_settle(work, snapshot)
+        {
+            return Some(self.show_form(form, None));
         }
         let tell = |what| WorkRequest::Tell {
             work: work.id,
@@ -238,6 +241,10 @@ impl App {
         for form in self.all_forms() {
             if form.form.on_works(&works) {
                 form.shown = Shown::default();
+                // What it has read was about something else.
+                if let Some(at) = &form.wanted {
+                    form.looks.read_again(at);
+                }
             }
         }
     }
@@ -250,6 +257,16 @@ impl App {
             }
         }
     }
+}
+
+/// `None` if a yes to go on is enough for it.
+fn page_to_settle(work: &WorkView, snapshot: &Snapshot) -> Option<Box<dyn Form>> {
+    // Another site can have a story with the same key.
+    let is_here = snapshot.is_same_site(work.account.as_ref());
+    let mut stories = snapshot.stories.iter().filter(|_| is_here);
+    let story = stories.find(|story| story.key == work.story);
+    let criteria = story.map_or(&[][..], |story| &story.criteria);
+    settle::open(work, &clean(&snapshot.story_of_work(work)), criteria)
 }
 
 /// What the user reads before the work goes on, and what their yes means. A work acts for
@@ -313,8 +330,6 @@ fn why_not_go(work: &WorkView) -> Option<String> {
     let why = match &work.hold {
         _ if work.phase.is_over() => OVER,
         Some(Hold::TakenOver) => WITH_USER,
-        Some(Hold::Weakened(_)) => WEAKENED,
-        Some(Hold::Needs(Need::Disputed(_))) => DISPUTED,
         _ => NO_QUESTION,
     };
     Some(or_trouble(work, why))

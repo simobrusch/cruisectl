@@ -13,6 +13,7 @@ mod old_tests;
 mod page_tests;
 mod review_tests;
 mod saving_tests;
+mod settle_tests;
 pub(in crate::engine) mod stage;
 mod start_tests;
 mod story_tests;

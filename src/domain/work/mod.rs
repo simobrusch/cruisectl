@@ -71,6 +71,7 @@ mod queue;
 mod recover;
 mod rules;
 mod saved;
+mod settle;
 mod state;
 mod step;
 #[cfg(test)]
@@ -107,6 +108,7 @@ pub use recover::{after_restart, inspect_anew};
 pub use rules::{
     FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS, TRIES,
 };
+pub use settle::{AskedChange, AskedPoint, Dispute, ToSettle, Unsettled};
 pub use state::{Counts, Phase, Reruns, RoundMark, Work};
 pub use step::{
     Before, Conversation, LimitKind, Merged, Spent, Step, StepEnd, StepRecord, Tree, Yield,

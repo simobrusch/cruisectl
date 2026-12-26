@@ -19,6 +19,7 @@ mod outside;
 mod page;
 mod plan;
 mod review;
+mod settle;
 mod shelf;
 mod test_run;
 #[cfg(test)]

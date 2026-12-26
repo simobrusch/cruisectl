@@ -80,6 +80,14 @@ impl WorkView {
         !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
     }
 
+    /// Whether the user has to judge something before it can go on: weakened checks, or what
+    /// the agents can't settle.
+    pub fn asks_to_settle(&self) -> bool {
+        use Hold::{Needs, Weakened};
+        let is_asking = matches!(self.hold, Some(Weakened(_) | Needs(Need::Disputed(_))));
+        is_asking && !self.phase.is_over()
+    }
+
     /// Whether it asks about something that another login on GitHub can help with.
     pub fn takes_other_login(&self) -> bool {
         !self.phase.is_over() && self.hold.as_ref().is_some_and(Hold::takes_other_login)

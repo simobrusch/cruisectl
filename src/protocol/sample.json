@@ -1,5 +1,5 @@
 {
-  "protocol": 33,
+  "protocol": 37,
   "to_engine": [
     [
       {
@@ -9473,6 +9473,7 @@
                   "output": "1 failed"
                 },
                 "title": "Pay by card",
+                "to_settle": null,
                 "unread": [
                   "Something is missing."
                 ]
@@ -9510,6 +9511,7 @@
                   "output": "1 failed"
                 },
                 "title": null,
+                "to_settle": null,
                 "unread": []
               }
             }
@@ -9545,6 +9547,7 @@
                   "output": "1 failed"
                 },
                 "title": null,
+                "to_settle": null,
                 "unread": []
               }
             }
@@ -9580,6 +9583,7 @@
                   "output": "1 failed"
                 },
                 "title": null,
+                "to_settle": null,
                 "unread": []
               }
             }
@@ -9615,6 +9619,960 @@
                   "output": "1 failed"
                 },
                 "title": null,
+                "to_settle": null,
+                "unread": []
+              }
+            }
+          },
+          "ask": 1,
+          "at": {
+            "Talk": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Look": {
+          "answer": {
+            "Ok": {
+              "Work": {
+                "earlier": 0,
+                "folder": null,
+                "is_folder_unread": false,
+                "plan": null,
+                "steps": [],
+                "story_changed": null,
+                "tests": null,
+                "title": null,
+                "to_settle": {
+                  "since": "1970-01-01T00:00:03Z",
+                  "what": {
+                    "Weakened": [
+                      {
+                        "change": {
+                          "Check": {
+                            "id": "w1",
+                            "kind": "TestGone",
+                            "line": 3,
+                            "now": "fn pays()",
+                            "path": "tests/pay.rs",
+                            "was": "fn it_pays()",
+                            "words": "The test \"it_pays\" is gone."
+                          }
+                        },
+                        "id": "w1"
+                      },
+                      {
+                        "change": {
+                          "Controls": {
+                            "files": [
+                              {
+                                "hidden_new": 2,
+                                "hidden_old": 1,
+                                "lines": [
+                                  {
+                                    "below": [
+                                      {
+                                        "skipped": 0,
+                                        "text": "run: just test"
+                                      }
+                                    ],
+                                    "is_new": true,
+                                    "number": 7,
+                                    "parts": [
+                                      {
+                                        "skipped": 2,
+                                        "text": "run: just test"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "old_path": ".github/workflows/test.yml",
+                                "path": ".github/workflows/ci.yml",
+                                "words": [
+                                  "This file is new."
+                                ]
+                              }
+                            ],
+                            "id": "w2",
+                            "more": 1
+                          }
+                        },
+                        "id": "w2"
+                      },
+                      {
+                        "change": null,
+                        "id": "w3"
+                      }
+                    ]
+                  }
+                },
+                "unread": []
+              }
+            }
+          },
+          "ask": 1,
+          "at": {
+            "Talk": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Look": {
+          "answer": {
+            "Ok": {
+              "Work": {
+                "earlier": 0,
+                "folder": null,
+                "is_folder_unread": false,
+                "plan": null,
+                "steps": [],
+                "story_changed": null,
+                "tests": null,
+                "title": null,
+                "to_settle": {
+                  "since": "1970-01-01T00:00:03Z",
+                  "what": {
+                    "Disputed": {
+                      "by": "opencode",
+                      "checked": [
+                        "The form"
+                      ],
+                      "description": null,
+                      "left_out": {
+                        "checked": 3,
+                        "high": 1,
+                        "low": 2
+                      },
+                      "points": [
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f1",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": "Open",
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f1"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f2",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Fixed": "a1b2c3"
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f2"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f3",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Unread",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "NotYet"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f3"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f4",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Yes",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "No"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f4"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f5",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "Agrees"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f5"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f6",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Gone": {
+                                "fixed": "a1b2c3"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f6"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": null,
+                          "is_answer_lost": true,
+                          "point": {
+                            "Remark": "IC_1"
+                          },
+                          "reason": null
+                        }
+                      ]
+                    }
+                  }
+                },
+                "unread": []
+              }
+            }
+          },
+          "ask": 1,
+          "at": {
+            "Talk": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Look": {
+          "answer": {
+            "Ok": {
+              "Work": {
+                "earlier": 0,
+                "folder": null,
+                "is_folder_unread": false,
+                "plan": null,
+                "steps": [],
+                "story_changed": null,
+                "tests": null,
+                "title": null,
+                "to_settle": {
+                  "since": "1970-01-01T00:00:03Z",
+                  "what": {
+                    "Disputed": {
+                      "by": "opencode",
+                      "checked": [
+                        "The form"
+                      ],
+                      "description": "fits",
+                      "left_out": {
+                        "checked": 3,
+                        "high": 1,
+                        "low": 2
+                      },
+                      "points": [
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f1",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": "Open",
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f1"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f2",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Fixed": "a1b2c3"
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f2"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f3",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Unread",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "NotYet"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f3"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f4",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Yes",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "No"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f4"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f5",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "Agrees"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f5"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f6",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Gone": {
+                                "fixed": "a1b2c3"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f6"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": null,
+                          "is_answer_lost": true,
+                          "point": {
+                            "Remark": "IC_1"
+                          },
+                          "reason": null
+                        }
+                      ]
+                    }
+                  }
+                },
+                "unread": []
+              }
+            }
+          },
+          "ask": 1,
+          "at": {
+            "Talk": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Look": {
+          "answer": {
+            "Ok": {
+              "Work": {
+                "earlier": 0,
+                "folder": null,
+                "is_folder_unread": false,
+                "plan": null,
+                "steps": [],
+                "story_changed": null,
+                "tests": null,
+                "title": null,
+                "to_settle": {
+                  "since": "1970-01-01T00:00:03Z",
+                  "what": {
+                    "Disputed": {
+                      "by": "opencode",
+                      "checked": [
+                        "The form"
+                      ],
+                      "description": "differs",
+                      "left_out": {
+                        "checked": 3,
+                        "high": 1,
+                        "low": 2
+                      },
+                      "points": [
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f1",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": "Open",
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f1"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f2",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Fixed": "a1b2c3"
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f2"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f3",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Unread",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "NotYet"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f3"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f4",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Yes",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "No"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f4"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f5",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "Agrees"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f5"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f6",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Gone": {
+                                "fixed": "a1b2c3"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f6"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": null,
+                          "is_answer_lost": true,
+                          "point": {
+                            "Remark": "IC_1"
+                          },
+                          "reason": null
+                        }
+                      ]
+                    }
+                  }
+                },
+                "unread": []
+              }
+            }
+          },
+          "ask": 1,
+          "at": {
+            "Talk": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Look": {
+          "answer": {
+            "Ok": {
+              "Work": {
+                "earlier": 0,
+                "folder": null,
+                "is_folder_unread": false,
+                "plan": null,
+                "steps": [],
+                "story_changed": null,
+                "tests": null,
+                "title": null,
+                "to_settle": {
+                  "since": "1970-01-01T00:00:03Z",
+                  "what": {
+                    "Disputed": {
+                      "by": "opencode",
+                      "checked": [
+                        "The form"
+                      ],
+                      "description": "unsure",
+                      "left_out": {
+                        "checked": 3,
+                        "high": 1,
+                        "low": 2
+                      },
+                      "points": [
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f1",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": "Open",
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f1"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f2",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Fixed": "a1b2c3"
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f2"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f3",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Unread",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "NotYet"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f3"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_done",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": "Wants",
+                            "id": "f4",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "Yes",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "No"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f4"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "not_described",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": {
+                              "Rejects": "Nobody pays in yen"
+                            },
+                            "id": "f5",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoFile",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Rejected": {
+                                "reason": "Nobody pays in yen",
+                                "reply": "Agrees"
+                              }
+                            },
+                            "weight": "low",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f5"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": {
+                            "about": "code",
+                            "criterion": "ad0c1dc1d02fed566c6bf51422175c420f2e533305edb7d45bc67c1098315b74",
+                            "decision": null,
+                            "id": "f6",
+                            "more": "Yen are in the story",
+                            "place": {
+                              "found": "NoLine",
+                              "line": 12,
+                              "path": "src/pay.rs"
+                            },
+                            "seen": "a1b2c3",
+                            "state": {
+                              "Gone": {
+                                "fixed": "a1b2c3"
+                              }
+                            },
+                            "weight": "high",
+                            "words": "It forgets yen"
+                          },
+                          "is_answer_lost": false,
+                          "point": {
+                            "Finding": "f6"
+                          },
+                          "reason": "Nobody pays in yen"
+                        },
+                        {
+                          "finding": null,
+                          "is_answer_lost": true,
+                          "point": {
+                            "Remark": "IC_1"
+                          },
+                          "reason": null
+                        }
+                      ]
+                    }
+                  }
+                },
                 "unread": []
               }
             }

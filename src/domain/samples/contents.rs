@@ -1,8 +1,8 @@
 //! What is only read while somebody looks at it, with every variant.
 
-use super::{alex, at, place, pr_id, sha, spent};
+use super::{alex, at, place, pr_id, settling, sha, spent};
 use crate::domain::work::{
-    HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, Step, TestsEnd, WorkId, WorkPage,
+    HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, Step, TestsEnd, ToSettle, WorkId, WorkPage,
 };
 use crate::domain::*;
 use uuid::Uuid;
@@ -226,6 +226,7 @@ fn work_pages() -> Vec<WorkPage> {
         story_changed: Some(at(3)),
         steps: steps.collect(),
         earlier: 2,
+        to_settle: None,
         plan: Some(SeenPlan {
             text: "1. Add a form".into(),
             at: at(1),
@@ -246,7 +247,11 @@ fn work_pages() -> Vec<WorkPage> {
         tests: Some(tests(how)),
         ..WorkPage::default()
     });
-    [first].into_iter().chain(others).collect()
+    let asking = settling::to_settle().into_iter().map(|what| WorkPage {
+        to_settle: Some(ToSettle { since: at(3), what }),
+        ..WorkPage::default()
+    });
+    [first].into_iter().chain(others).chain(asking).collect()
 }
 
 fn rows() -> Vec<Row> {

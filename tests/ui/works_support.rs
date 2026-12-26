@@ -80,6 +80,7 @@ pub fn red_page() -> WorkPage {
             past(3, Step::Test, failed()),
         ],
         earlier: 0,
+        to_settle: None,
         plan: Some(SeenPlan {
             text: "1. Add the amount.\n2. Test it.".into(),
             at: ago(47),
