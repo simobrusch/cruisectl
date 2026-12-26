@@ -61,6 +61,7 @@ mod hold;
 mod judge;
 mod learn;
 mod next;
+mod page;
 mod points;
 mod progress;
 mod queue;
@@ -91,6 +92,7 @@ pub use hold::{
 };
 pub use judge::{Verdict, judge};
 pub use next::next;
+pub use page::{HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, TestsEnd, WorkPage};
 pub use progress::Fingerprint;
 pub use queue::may_start;
 pub use recover::{after_restart, inspect_anew};

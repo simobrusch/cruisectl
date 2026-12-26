@@ -1,10 +1,11 @@
-//! What is only read from GitHub while somebody looks at it, since it can be
-//! long. It is never part of a snapshot and never saved.
+//! What is only read while somebody looks at it, since it can be long. It is never
+//! part of a snapshot and never saved.
 //!
 //! All texts are safe to show, unless a field says otherwise.
 
 use serde::{Deserialize, Serialize};
 
+use super::work::{WorkId, WorkPage};
 use super::{Input, PrId};
 
 mod changes;
@@ -53,6 +54,8 @@ pub enum Subject {
         repo: String,
         run: u64,
     },
+    /// The only one that isn't on GitHub: the engine itself has it.
+    Work(WorkId),
 }
 
 /// The answer to the [`Subject`] of the same name.
@@ -67,6 +70,7 @@ pub enum Content {
     Workflows(Workflows),
     Inputs(Inputs),
     Deployments(Deployments),
+    Work(Box<WorkPage>),
 }
 
 /// The workflows that can be started by hand, as far as that is known.

@@ -1,6 +1,7 @@
 //! What the user wants from works that are there.
 
 use super::*;
+use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
 const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. Look at \
@@ -19,6 +20,50 @@ async fn a_wish_is_seen_as_soon_as_it_is_answered() {
     let nobody = WorkId(Uuid::nil());
     let gone = office.tell(nobody, UserWish::Pause).await;
     assert_eq!(gone, failed("This work isn't there any more."));
+}
+
+/// Its data is here, so it doesn't need a login on GitHub.
+#[tokio::test(start_paused = true)]
+async fn a_work_can_be_opened_without_github() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+
+    let page = office.t.engine.look_at(Subject::Work(id)).await;
+
+    let Ok(Content::Work(page)) = page.map(|page| *page) else {
+        panic!("no page");
+    };
+    assert!(!page.steps.is_empty());
+    let nobody = office
+        .t
+        .engine
+        .look_at(Subject::Work(WorkId(Uuid::nil())))
+        .await;
+    assert_eq!(nobody, Err("This work isn't there any more.".into()));
+}
+
+/// Two windows can be open, and the question can be another one by the time of the key.
+#[tokio::test(start_paused = true)]
+async fn an_answer_counts_only_for_the_question_that_the_user_saw() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    let before = office.works()[0].since;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+    let now = office.works()[0].since;
+    assert_ne!(before, now);
+
+    let old = office.tell_about(id, before, UserWish::Go).await;
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    assert_eq!(old, failed(text));
+    assert_eq!(office.works()[0].hold, Some(Hold::Paused));
+    let new = office.tell_about(id, now, UserWish::Go).await;
+    assert_eq!(new, done(""));
+    // Nobody has to read anything to end a work.
+    let drop = office.tell_about(id, before, UserWish::Drop).await;
+    assert_eq!(drop, done(""));
 }
 
 /// Only the engine can see which files there are.

@@ -7,6 +7,7 @@ mod folders;
 mod github;
 mod login_tests;
 mod look_tests;
+mod page_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
 mod start_tests;

@@ -1,5 +1,7 @@
 //! What the user wants from the works.
 
+use jiff::Timestamp;
+
 use super::Host;
 use crate::ai::Program;
 use crate::clean::clean;
@@ -16,6 +18,8 @@ use crate::store::Beside;
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Look at the story again first.";
+const OTHER_QUESTION: &str =
+    "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
 
 impl Engine {
@@ -30,7 +34,14 @@ impl Engine {
             WorkRequest::Move { work, place } => {
                 host.works.move_to(work, place).await.map(nothing_to_say)
             }
-            WorkRequest::Tell { work, what } => host.pass_on(work, what).await.map(nothing_to_say),
+            WorkRequest::Tell { work, seen, what } => {
+                let is_new = what.is_answer() && host.since(work).is_some_and(|now| now != seen);
+                if is_new {
+                    Err(OTHER_QUESTION.into())
+                } else {
+                    host.pass_on(work, what).await.map(nothing_to_say)
+                }
+            }
         };
         self.show_works(&host);
         result.map_or_else(ActionOutcome::Failed, ActionOutcome::Done)
@@ -77,6 +88,12 @@ impl Engine {
 }
 
 impl Host {
+    fn since(&self, work: WorkId) -> Option<Timestamp> {
+        let mut states = self.works.states().into_iter();
+        let state = states.find(|state| state.saved.work.id == work);
+        state.map(|state| state.saved.work.since)
+    }
+
     async fn pass_on(&self, work: WorkId, wish: UserWish) -> Result<(), String> {
         let wish = match wish {
             UserWish::Pause => Wish::Pause,

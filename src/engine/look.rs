@@ -1,4 +1,4 @@
-//! What somebody looks at on GitHub, for as long as they do.
+//! What somebody looks at, for as long as they do.
 
 use super::Engine;
 use super::sync::{Feed, fetch};
@@ -9,10 +9,14 @@ use crate::ports::{LOOK_LIMIT, PortError};
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
 impl Engine {
-    /// Asks GitHub, but not as long as for a sync: somebody waits for it. Nothing
+    /// A work is here. For the rest it asks GitHub, but not as long as for a sync: somebody waits for it. Nothing
     /// of it is kept but a plan for a merge, whose question needs it, and that nobody may
     /// ask now: an open view asks again and again. The error is for the user.
     pub async fn look_at(&self, at: Subject) -> Result<Box<Content>, String> {
+        if let Subject::Work(work) = at {
+            let page = self.work_page(work).await?;
+            return Ok(Box::new(Content::Work(Box::new(page))));
+        }
         let turns = self.sources().turns(Feed::GitHub);
         if let Some(why) = turns.closed() {
             return Err(why.to_string());

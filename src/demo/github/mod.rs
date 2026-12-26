@@ -97,6 +97,7 @@ pub(super) fn look(at: &Subject, site: &Site) -> Result<Content, PortError> {
             let run = find_run(data, repo, *run);
             run.map(|run| Content::Deployments(deployments::of(run)))
         }
+        Subject::Work(_) => None,
     };
     content.ok_or_else(|| PortError::Refused("The demo doesn't have this.".into()))
 }
