@@ -11,7 +11,7 @@ fn why(path: &str, source: &str, name: &str, budget: &mut Budget) -> Vec<&'stati
     named.unsure.iter().map(|doubt| doubt.why).collect()
 }
 
-const PLAIN: &str = "it('a', t => { if (old) t.skip(); b(); });\n";
+const PLAIN: &str = "it('a', t => { if (old) t.skip(); expect(b()).toBe(1); });\n";
 
 #[test]
 fn a_file_that_takes_too_much_work_is_a_doubt() {
@@ -22,7 +22,7 @@ fn a_file_that_takes_too_much_work_is_a_doubt() {
         ("p.test.js", source.as_str(), "b"),
         (
             "test_p.py",
-            "def test_a():\n  if old:\n    pytest.skip()\n",
+            "def test_a():\n  if old:\n    pytest.skip()\n  assert b()\n",
             "test_a",
         ),
         ("p.rs", "#[test]\nfn a() { assert!(b()); }", "a"),
@@ -33,7 +33,7 @@ fn a_file_that_takes_too_much_work_is_a_doubt() {
         ),
         (
             "src/test/PTest.java",
-            "class PTest { @Test void a() { b(); } }",
+            "import static org.junit.Assert.*; class PTest { @Test void a() { assertTrue(b()); } }",
             "a",
         ),
     ] {
@@ -60,6 +60,19 @@ fn a_file_that_takes_too_much_work_is_a_doubt() {
 fn the_same_work_always_has_the_same_answer() {
     let source = PLAIN.repeat(20);
     let most = 10_000_000;
+    // Which made name fits first must not depend on chance.
+    let made: String = (0..40)
+        .map(|i| format!("it(`takes ${{a{i}}} {i}${{b}}`, () => {{}});\n"))
+        .collect();
+    let steps = |name: &str| {
+        work::take();
+        why("p.test.js", &made, name, &mut Budget::of(most, most));
+        work::take()
+    };
+    let first = steps("takes visa 35");
+    for _ in 0..20 {
+        assert_eq!(steps("takes visa 35"), first);
+    }
     work::take();
     assert_eq!(
         why("p.test.js", &source, "a", &mut Budget::of(most, most)),
@@ -100,6 +113,32 @@ fn nothing_is_read_for_nothing() {
     };
     let all = steps(1_000_000_000);
     assert!(steps(all / 2) < all * 3 / 4);
+}
+
+/// Fifty names of one large group could take fifty times the budget.
+#[test]
+fn nothing_new_begins_once_the_budget_is_spent() {
+    let own: String = (0..50)
+        .map(|i| format!("it('a{i}', () => {{}});\n"))
+        .collect();
+    let rest = "it(b, t => { t.skip(); });\n".repeat(300);
+    let source = format!("describe('c', () => {{\n{own}{rest}}});");
+    let names: Vec<String> = (0..50).map(|i| format!("a{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let text = Text::Whole(source);
+    let steps = |names: &[&str], limit| {
+        work::take();
+        let mut budget = Budget::of(limit, limit);
+        let named = tests_named("p.test.js", &text, names, true, &mut budget);
+        assert_eq!(named.found.len() + named.unsure.len(), names.len());
+        work::take()
+    };
+    let most = 1_000_000_000;
+    let one = steps(&names[..1], most);
+    let each = (steps(&names, most) - one) / 49;
+    // The limit is met in the middle, and at most one more name is read.
+    let limit = one + 5 * each;
+    assert!(steps(&names, limit) <= limit + 2 * each);
 }
 
 /// Without a budget, only a file that a runner looks into can have other names.

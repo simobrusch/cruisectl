@@ -310,6 +310,11 @@ impl<'a> Search<'a> {
         let mut found = Vec::new();
         let mut unsure = Vec::new();
         for &name in names {
+            if self.scan.is_spent() {
+                let why = TOO_LARGE;
+                unsure.push(Unsure { name, why });
+                continue;
+            }
             let mut doubt = self.doubt(name);
             let mut same = 0;
             let places = self.names.get(name).into_iter().flatten();

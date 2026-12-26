@@ -1,6 +1,11 @@
 //! How much work the files of a commit may take. An agent writes them, so they could be
 //! made to keep the engine busy. It is counted in steps and not in time, so that the
 //! same files always have the same answer.
+//!
+//! Once it is spent, nothing new begins: no other name, no other place of one and no
+//! other file. What has begun comes to its end, so a file can take a little more. A file
+//! whose brackets don't fit is only split into words. That isn't counted, and takes less
+//! than a tenth of a second for the largest one.
 
 /// For one file. The largest file of cruisectl itself takes about a hundredth.
 const OF_FILE: usize = 100_000_000;

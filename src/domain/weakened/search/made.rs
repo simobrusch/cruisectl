@@ -8,7 +8,7 @@ use super::super::scan::{Scan, Tongue};
 use super::runs::Range;
 
 /// What a title says for sure, and where anything can stand.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Pattern {
     /// The title as it is written, if it is one text.
     title: Option<String>,
@@ -29,15 +29,14 @@ impl Made {
     /// `titles` are the tokens of the names that a run fills. `plain` are those of the
     /// names that stand there.
     pub(super) fn new(scan: &Scan, titles: &[Range], plain: &HashSet<usize>) -> Self {
+        // A file can have the same title a thousand times. They stay in their order, so
+        // that a search takes the same steps each time.
+        let mut seen = HashSet::new();
+        let patterns = titles.iter().map(|title| Pattern::of(scan, *title));
+        let patterns = patterns.filter(|pattern| seen.insert(pattern.clone()));
         let mut made = Self {
             tongue: scan.tongue(),
-            // A file can have the same title a thousand times.
-            patterns: titles
-                .iter()
-                .map(|title| Pattern::of(scan, *title))
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect(),
+            patterns: patterns.collect(),
             texts: String::new(),
             words: HashSet::new(),
         };
