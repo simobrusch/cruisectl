@@ -19,9 +19,12 @@ impl GitHub for World {
         let known = known.filter(|_| !truth.plan.hides_prs);
         Ok(known.map(|known| {
             let mut pr = as_pr(&known);
-            pr.head = truth.remote[&known.branch].sha.clone();
-            let checks = truth.plan.checks.clone();
-            pr.checks = checks.unwrap_or_else(|| truth.checks(&known.branch));
+            // Of a branch that is gone, GitHub still shows the last commit.
+            if let Some(remote) = truth.remote.get(&known.branch) {
+                pr.head = remote.sha.clone();
+                let checks = truth.plan.checks.clone();
+                pr.checks = checks.unwrap_or_else(|| truth.checks(&known.branch));
+            }
             if truth.plan.hides_reviewers {
                 pr.reviewers.clear();
             }

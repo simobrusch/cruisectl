@@ -99,6 +99,7 @@ impl Words {
             return Err(again(OTHER_COMMIT).into());
         }
         let checks = newest(shown.checks);
+        let mut asked = Vec::new();
         for point in told {
             let Open::Check { name, run, job } = point else {
                 continue;
@@ -109,8 +110,17 @@ impl Words {
             } else {
                 failed_now(&checks, name, *run, *job)
             };
-            for one in &now {
-                self.add_failure(found, work, &checks, one).await?;
+            let runs = now.iter().filter_map(|one| match one {
+                Open::Check { run, .. } => *run,
+                _ => None,
+            });
+            for run in runs {
+                // Of one that nobody may read, once is enough too.
+                if !asked.contains(&run) {
+                    asked.push(run);
+                    let attempt = newest_attempt(work, &checks, run);
+                    self.add_failure(found, work, run, attempt).await?;
+                }
             }
             // Only its jobs say how the run is.
             let has_passed = is_whole_run
@@ -128,26 +138,13 @@ impl Words {
         &self,
         found: &mut OnGitHub,
         work: &Work,
-        checks: &[Check],
-        point: &Open,
+        run: u64,
+        attempt: u32,
     ) -> Result<(), NoJob> {
-        let Open::Check { run: Some(run), .. } = *point else {
-            return Ok(());
-        };
-        if found.failures.iter().any(|(id, _)| *id == run) {
-            return Ok(());
-        }
-        let its = checks.iter().filter(|check| check.run == Some(run));
-        let shown = its.filter_map(|check| check.attempt).max();
-        let ours = || {
-            let mut reruns = work.reruns.iter();
-            let ours = reruns.find(|reruns| reruns.run == run)?;
-            Some(ours.attempt.saturating_add(1))
-        };
         let subject = Subject::Failure {
             repo: work.repo.clone(),
             run,
-            attempt: shown.or_else(ours).unwrap_or(1),
+            attempt,
         };
         match self.github.look(&subject).await {
             Ok(Content::Failure(why)) => found.failures.push((run, why)),
@@ -183,6 +180,17 @@ impl Words {
 
 fn something_else() -> PortError {
     PortError::Other("GitHub answered something else than it was asked".into())
+}
+
+fn newest_attempt(work: &Work, checks: &[Check], run: u64) -> u32 {
+    let its = checks.iter().filter(|check| check.run == Some(run));
+    let shown = its.filter_map(|check| check.attempt).max();
+    let ours = || {
+        let ours = work.reruns.iter().find(|reruns| reruns.run == run)?;
+        // It was the one that we replaced.
+        Some(ours.attempt.saturating_add(1))
+    };
+    shown.or_else(ours).unwrap_or(1)
 }
 
 /// Whether the point is a run whose file or jobs failed without a check of their own.

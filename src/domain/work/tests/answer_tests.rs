@@ -162,7 +162,11 @@ fn points_that_an_agent_was_never_told_about_do_not_end_forever() {
 #[test]
 fn what_an_agent_was_not_told_stays_open_beside_a_fix() {
     let [told, other] = points();
-    let work = left_out(&commented(), Tree("fixed".into()), &[other.clone()]);
+    let work = left_out(
+        &commented(),
+        Tree("fixed".into()),
+        std::slice::from_ref(&other),
+    );
     assert_eq!((work.hold, work.open), (None, vec![other]));
 
     let work = commented();
