@@ -171,11 +171,11 @@ agents = ["claude"] # or "claude: opus" for a model
 
 First you see the repo, the branch and everything that the agent is told. Change the instructions as you like, also in your editor with `Ctrl+e`. The text of the story comes from Jira and can't be changed there. `Ctrl+s` starts the agent. If the story, the branch or your settings changed meanwhile, nothing starts and you see the form again. `Esc` closes it and keeps your words until you close cruisectl.
 
-If the story isn't where the work is on your board, it moves there once the agent has started. The form says so and lets you turn that off, and `u` undoes it. After you move a story there yourself, cruisectl reminds you of `s`. It never starts an agent by itself.
+If the story isn't where the work is on your board, it moves there once the agent has started. The form says so and lets you turn that off, and `u` undoes it. After you move a story there yourself, the message offers **Start an agent**. It never starts an agent by itself.
 
-The agent works in a sandbox, in a folder and on a branch of its own. A new branch begins with the newest commit of the main branch; if there already is one for the story, the agent goes on with it. It asks you in its terminal before it changes files or runs commands. What it can reach is [in the reference](reference.md#what-agents-and-tests-can-reach).
+The agent works in a sandbox, in a folder and on a branch of its own. A new branch begins with the newest commit of the main branch; if there already is one for the story, the agent goes on with it. It asks you in its terminal before it changes files or runs commands. It doesn't ask for commands that only read, or for what the settings of Claude Code in the repo allow, so look at its `.claude/settings.json` if others can change it. What it can reach is [in the reference](reference.md#what-agents-and-tests-can-reach).
 
-The first time, the agent needs a login of its own. cruisectl then shows you the command for that.
+The first time, the agent needs a login of its own. cruisectl then shows you the command for that, and `Ctrl+y` copies it.
 
 While it works:
 
@@ -183,7 +183,7 @@ While it works:
 - Only one agent works on a branch. A second one has to wait until the first one has ended.
 - `:agents` lists it, also after you closed cruisectl.
 
-After its end, its commits get onto the branch in that folder. Files that it didn't commit stay there too, and the next agent for the story goes on with them. If you both made commits, nothing is merged; the entry in `:agents` tells you the command for it. cruisectl pushes nothing.
+After its end, its commits get onto the branch in that folder. Files that it didn't commit stay there too, and the next agent for the story goes on with them. If you both made commits, nothing is merged; the entry in `:agents` tells you the command for it. An entry with **note** has something to say: select it, or open it. cruisectl pushes nothing.
 
 ## Panes and tabs
 
