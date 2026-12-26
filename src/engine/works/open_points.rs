@@ -243,7 +243,11 @@ fn with_log(found: &OnGitHub) -> Vec<(u64, u64, Option<u32>)> {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
+    use crate::domain::fixtures::{at, key};
+    use crate::domain::work::{Reruns, WorkId};
     use crate::domain::{FailedJob, FailedStep, Need};
 
     fn point(run: u64, job: Option<u64>) -> Open {
@@ -283,6 +287,43 @@ mod tests {
         // A new run has taken its place.
         assert_eq!(now(9, 9).len(), 4);
         assert_eq!(failed_now(&all, "other", Some(1), Some(11)), []);
+    }
+
+    /// A rerun of the failed jobs leaves the others at their old attempt.
+    #[test]
+    fn the_newest_attempt_of_a_run_is_read() {
+        let mut work = work();
+        let at = |attempt| Check {
+            attempt: Some(attempt),
+            ..failed(1, u64::from(attempt))
+        };
+        assert_eq!(newest_attempt(&work, &[at(1), at(3), at(2)], 1), 3);
+        assert_eq!(newest_attempt(&work, &[at(3)], 2), 1);
+        // None of its jobs has a check, but we have started it again.
+        work.reruns = vec![Reruns {
+            run: 2,
+            times: 1,
+            attempt: 1,
+        }];
+        assert_eq!(newest_attempt(&work, &[at(3)], 2), 2);
+    }
+
+    #[test]
+    fn only_a_point_without_a_job_or_a_check_is_a_whole_run() {
+        let all = [failed(1, 11)];
+        let is_whole = |run, job| is_whole_run(&all, "ci", run, job);
+        assert!(is_whole(Some(2), None));
+        // The job was replaced.
+        assert!(!is_whole(Some(2), Some(21)));
+        assert!(!is_whole(Some(1), None));
+        // The check of another service.
+        assert!(!is_whole(None, None));
+    }
+
+    fn work() -> Work {
+        let id = WorkId(Uuid::nil());
+        let branch = "feat/pay-1".into();
+        Work::new(id, key("PAY-1"), "shop/pay".into(), branch, at(1))
     }
 
     #[test]

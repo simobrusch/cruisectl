@@ -797,18 +797,23 @@ async fn a_whole_run_without_a_failed_job_is_not_told() {
         is_workflow_broken: true,
         ..failure(vec![])
     };
+    let unread = WhyFailed {
+        missing: Some(crate::domain::NoJobs::Failed),
+        ..failure(vec![])
+    };
     stage.world.truth().plan.failures = BTreeMap::from([
         (20, failure(vec![])),
         (21, broken),
         (22, failure(vec![job(5)])),
+        (24, unread),
     ]);
-    let points = [run(20), run(21), run(22), run(23)];
+    let points = [run(20), run(21), run(22), run(23), run(24)];
     let known = words.on_github(&work, &points).await.expect("GitHub");
     let is_told: Vec<bool> = known
         .checks
         .iter()
         .map(|(_, now)| !now.is_empty())
         .collect();
-    // Nobody could look at the last one, so nobody may call it fine.
-    assert_eq!(is_told, [false, true, true, true]);
+    // Nobody could look at the last two, so nobody may call them fine.
+    assert_eq!(is_told, [false, true, true, true, true]);
 }

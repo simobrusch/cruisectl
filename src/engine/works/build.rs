@@ -135,3 +135,48 @@ pub(super) fn read(answer: &Value) -> Reading {
         None => Reading::Built(Built::default()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::fixtures::at;
+    use crate::domain::work::{Before, StepRecord};
+
+    fn began(number: u128, step: Step) -> StepLine {
+        let id = Uuid::from_u128(number);
+        let record = StepRecord {
+            id,
+            step,
+            attempt: 1,
+            before: Before::default(),
+            began: at(1),
+            is_left: false,
+            is_stopped: false,
+            is_counted: false,
+            is_gone: false,
+            why: None,
+        };
+        StepLine {
+            step: id,
+            part: StepPart::Began(Box::new(record)),
+        }
+    }
+
+    /// What was pushed or merged since is no half of anything.
+    #[test]
+    fn only_what_began_since_the_last_push_is_an_earlier_try() {
+        for (steps, expected) in [
+            (vec![Step::Plan, Step::Build], false),
+            (vec![Step::Build, Step::Build], true),
+            (vec![Step::Build, Step::Test, Step::Fix], true),
+            (vec![Step::Build, Step::Push, Step::Fix], false),
+            (vec![Step::Build, Step::MergeMain, Step::Fix], false),
+            (vec![Step::Push, Step::Fix, Step::Test, Step::Fix], true),
+        ] {
+            let lines = steps.iter().zip(1..).map(|(step, nth)| began(nth, *step));
+            let now = Uuid::from_u128(steps.len() as u128);
+            let has = has_begun(&lines.collect::<Vec<_>>(), now);
+            assert_eq!(has, expected, "{steps:?}");
+        }
+    }
+}
