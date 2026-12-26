@@ -75,7 +75,7 @@ async fn an_agent_in_a_terminal_gets_the_programs_that_the_settings_name() {
     site.write_settings(settings(&site.world, &more));
 
     let refused = LiveFolders::open(&site.folders, &place()).await;
-    let why = refused.err().expect("the folder is missing").why;
+    let why = refused.expect_err("the folder is missing").why;
     assert!(why.contains("tools is missing"), "{why}");
 
     fs::create_dir_all(&tools).expect("folder");

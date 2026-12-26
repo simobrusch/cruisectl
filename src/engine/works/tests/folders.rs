@@ -11,7 +11,7 @@ fn missing() -> Failure {
     }
 }
 
-fn newest(folder: &Folder) -> &Commit {
+fn newest(folder: &world::Folder) -> &Commit {
     folder.commits.last().expect("a commit")
 }
 
@@ -51,7 +51,7 @@ fn test_run(is_fine: bool, blocked: &str) -> TestRun {
 }
 
 impl Truth {
-    fn folder(&mut self, work: &WorkPlace) -> &mut Folder {
+    fn folder(&mut self, work: &WorkPlace) -> &mut world::Folder {
         self.folders.get_mut(&work.branch).expect("a folder")
     }
 }
@@ -89,7 +89,8 @@ impl Folders for World {
         }
         // Others can work in it meanwhile.
         let is_there = !self.truth().folder(work).commits.is_empty();
-        Ok(is_there.then(|| PathBuf::from("work").join(&work.branch)))
+        // The name of a folder can hold anything.
+        Ok(is_there.then(|| PathBuf::from("wo\u{202e}rk").join(&work.branch)))
     }
 
     async fn is_quiet(&self, _: &WorkPlace) -> Result<bool, Failure> {

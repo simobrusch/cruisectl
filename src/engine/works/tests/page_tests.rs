@@ -244,7 +244,7 @@ async fn a_page_names_the_work_folder() {
 async fn a_folder_that_nobody_can_look_for_is_not_called_gone() {
     for (time, why) in [
         (Duration::ZERO, "Nobody could look for its work folder: "),
-        (Duration::from_mins(9), "the disk takes too long."),
+        (Duration::from_secs(9 * 60), "the disk takes too long."),
     ] {
         let plan = Plan {
             hides_folder_for: Some(time),
