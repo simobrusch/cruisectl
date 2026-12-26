@@ -293,14 +293,14 @@ impl App {
                 ..Message::new(shown.text.into(), style)
             });
         }
+        let first = if self.is_typing() {
+            "Esc and then "
+        } else {
+            ""
+        };
         let engine = match self.engine {
             Engine::Stopped => {
                 let key = self.restart_key();
-                let first = if self.is_typing() {
-                    "Esc and then "
-                } else {
-                    ""
-                };
                 let text = format!("The engine stopped. Press {first}{key} to restart it.");
                 Some(Message::new(text, self.theme.danger()))
             }
@@ -308,6 +308,7 @@ impl App {
                 let text = "Waiting for the engine...".into();
                 Some(Message::new(text, self.theme.active()))
             }
+            Engine::Late => Some(Message::new(self.late(first), self.theme.danger())),
             // The question about it says the same.
             Engine::OtherVersion if self.dialogs.is_empty() => {
                 Some(Message::new(self.other_version(), self.theme.danger()))

@@ -57,6 +57,7 @@ impl Sender {
             Input::Disconnected
             | Input::NewEngine
             | Input::StartedEngine
+            | Input::LateEngine
             | Input::NotRestarted(_) => {
                 waiting.engine.push_back(input);
             }

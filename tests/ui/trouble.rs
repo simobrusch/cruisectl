@@ -54,6 +54,32 @@ fn a_restart_that_fails_can_be_tried_again() {
     assert_eq!(ui.keys("r"), [Effect::RestartEngine]);
 }
 
+/// It goes on, so it hasn't stopped, and by now it may be ready.
+#[test]
+fn an_engine_that_was_not_ready_in_time_can_be_tried_again() {
+    let late = "The engine wasn't ready in time. Press r to try again.";
+    let mut ui = Ui::probes();
+    ui.app.on_disconnect();
+    ui.keys("r");
+    ui.app.on_late_engine();
+
+    assert_eq!(ui.bottom().trim(), late);
+    ui.keys("j");
+    assert_eq!(ui.bottom().trim(), late);
+    assert!(ui.shows("r Try again"), "{}", ui.text());
+    assert!(!ui.shows("Restart the engine"), "{}", ui.text());
+    assert_eq!(ui.command(":sync"), []);
+    assert_eq!(ui.bottom().trim(), late, "it may well be running");
+
+    ui.keys("j");
+    assert_eq!(ui.click("wasn't ready"), [Effect::RestartEngine]);
+    ui.app.on_late_engine();
+    assert_eq!(ui.keys("r"), [Effect::RestartEngine]);
+    assert_eq!(ui.bottom().trim(), "Waiting for the engine...");
+    ui.app.on_message(same_version());
+    assert_eq!(ui.bottom(), "");
+}
+
 #[test]
 fn the_end_of_the_old_engine_does_not_end_the_restart() {
     let mut ui = Ui::demo();

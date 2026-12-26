@@ -213,10 +213,7 @@ impl Worker {
                 Some(client)
             }
             Err(error) => {
-                self.tell(Input::NotRestarted(match error {
-                    LinkError::Client(ClientError::DidNotStart(_)) => SEE_WHY.into(),
-                    other => other.to_string(),
-                }));
+                self.tell(not_restarted(&error));
                 None
             }
         }
@@ -229,6 +226,15 @@ impl Worker {
             old.shut_down(&self.paths).await?;
         }
         self.connect().await
+    }
+}
+
+/// The window has only one line for the reason.
+fn not_restarted(error: &LinkError) -> Input {
+    match error {
+        LinkError::Client(ClientError::StillStarting(_)) => Input::LateEngine,
+        LinkError::Client(ClientError::DidNotStart(_)) => Input::NotRestarted(SEE_WHY.into()),
+        other => Input::NotRestarted(other.to_string()),
     }
 }
 

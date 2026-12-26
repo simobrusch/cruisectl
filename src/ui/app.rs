@@ -98,7 +98,8 @@ pub enum Effect {
     Quit,
     /// Start the engine, after stopping it if it still runs, and connect again.
     /// The end of the old connection is not worth an [`App::on_disconnect`],
-    /// but tell [`App::on_failed_restart`] if it does not work.
+    /// but tell [`App::on_failed_restart`] if it does not work, or
+    /// [`App::on_late_engine`] if it isn't ready yet.
     RestartEngine,
     /// Open this address in the browser. It is safe to do so. Tell
     /// [`App::on_no_browser`] if there is none.
@@ -517,6 +518,7 @@ impl App {
             (Note::HowToQuit, _) => HOW_TO_QUIT.into(),
             (Note::QuitAgain, _) => "Type :q again to quit: a text is on its way.".into(),
             (Note::NoEngine, Engine::Starting) => "The engine isn't ready yet.".into(),
+            (Note::NoEngine, Engine::Late) => self.late(""),
             (Note::NoEngine, Engine::OtherVersion) => self.other_version(),
             (Note::NoEngine, _) => {
                 let key = self.restart_key();
