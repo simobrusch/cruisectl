@@ -1,7 +1,7 @@
 //! What becomes of a deed after it was sent.
 
 use super::*;
-use crate::domain::MadeItem;
+use crate::domain::{MadeItem, PartHash};
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_answer_is_looked_up_not_repeated() {
@@ -214,4 +214,31 @@ async fn whatever_github_has_taken_gets_its_turn_to_be_looked_for() {
     asked.sort();
     asked.dedup();
     assert_eq!(asked, names);
+}
+
+/// Nobody can take it back, so it must not read like a plain success.
+#[tokio::test(start_paused = true)]
+async fn who_wrote_over_somebody_else_hears_of_it() {
+    let w = World::new().await;
+    let deed = Deed::Describe {
+        pr: w.pr().id,
+        part: "Written by an agent.".into(),
+        was: PartHash(None),
+    };
+    w.hands.answer(Ok(Made::DoneOver));
+
+    let outcome = w.agree(1, &deed).await;
+
+    let text = format!(
+        "Changed the description of {}. Somebody may have changed it just then too, and that \
+         would be gone. Look at \"edited\" above it on GitHub.",
+        w.pr().id
+    );
+    let expected = ActionOutcome::Made {
+        text: text.clone(),
+        item: None,
+        is_whole: false,
+    };
+    assert_eq!(outcome, expected);
+    assert_eq!(w.last_line().result, text);
 }

@@ -61,6 +61,7 @@ mod hold;
 mod judge;
 mod learn;
 mod next;
+mod order_text;
 mod page;
 mod points;
 mod progress;
@@ -93,6 +94,10 @@ pub use hold::{
 };
 pub use judge::{Verdict, judge};
 pub use next::next;
+pub use order_text::{
+    FixAnswers, FixOrder, NoAnswers, NotTold, PointFacts, answers_shape, fix_order, needs_code,
+    read_answers, settle_findings,
+};
 pub use page::{HowEnded, PastEnd, PastStep, SeenPlan, SeenTests, TestsEnd, WorkPage};
 pub use progress::Fingerprint;
 pub use queue::may_start;
