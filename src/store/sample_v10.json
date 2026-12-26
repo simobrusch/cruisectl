@@ -8065,6 +8065,109 @@
         "wait": null,
         "waited": []
       }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-101",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": {
+          "Needs": {
+            "Disputed": [
+              {
+                "Wish": {
+                  "id": 1,
+                  "text": "Also for Visa"
+                }
+              },
+              {
+                "Undo": {
+                  "check": "w1",
+                  "id": 2
+                }
+              },
+              {
+                "Check": {
+                  "job": null,
+                  "name": "build",
+                  "run": 5
+                }
+              },
+              {
+                "Remark": "IC_1"
+              },
+              {
+                "Finding": "f1"
+              },
+              {
+                "Conflict": [
+                  "a.rs"
+                ]
+              },
+              {
+                "Weakened": "w2"
+              }
+            ]
+          }
+        },
+        "id": "00000000-0000-0000-0000-000000000065",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Checking",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
     }
   ],
   "work_note": [

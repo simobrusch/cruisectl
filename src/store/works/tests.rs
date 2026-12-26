@@ -201,9 +201,10 @@ pub fn saved_works() -> Vec<SavedWork> {
         Phase::Merged,
         Phase::Dropped,
     ];
-    let held = holds()
-        .into_iter()
-        .map(|hold| (Phase::Checking, Some(hold)));
+    // It came later, and the rows of a sample never change.
+    let is_new = |hold: &Hold| matches!(hold, Hold::Needs(Need::Disputed(_)));
+    let (new, old): (Vec<Hold>, Vec<Hold>) = holds().into_iter().partition(is_new);
+    let held = old.into_iter().map(|hold| (Phase::Checking, Some(hold)));
     let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
     let rest = rest.zip(3..).map(|((phase, hold), number)| Work {
         phase,
@@ -227,15 +228,23 @@ pub fn saved_works() -> Vec<SavedWork> {
                 is_red: true,
                 ..Counts::default()
             },
-            ..queued(101)
+            ..queued(37)
         },
         beside: Beside {
             told: Some(told()),
             ..beside()
         },
     };
+    let new = new.into_iter().zip(101..).map(|(hold, number)| SavedWork {
+        work: Work {
+            phase: Phase::Checking,
+            hold: Some(hold),
+            ..queued(number)
+        },
+        beside: Beside::default(),
+    });
     let works = std::iter::once(first).chain(rest);
-    works.chain([with_checks, read]).collect()
+    works.chain([with_checks, read]).chain(new).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -435,7 +444,9 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let mut saved = saved_works().pop().expect("a work");
+    let mut works = saved_works().into_iter();
+    let has_all = |saved: &SavedWork| saved.beside.told.is_some() && saved.beside.me.is_some();
+    let mut saved = works.rfind(has_all).expect("a work");
     saved.beside.weakened = Some(weakened());
     let default = Beside::default();
     let cases: [(&str, &str, Beside); 8] = [
