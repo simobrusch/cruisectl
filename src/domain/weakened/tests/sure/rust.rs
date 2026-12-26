@@ -227,3 +227,18 @@ fn a_name_from_an_attribute_is_a_doubt() {
     let source = "#[deprecated = \"takes visa\"]\nfn b() {}\n#[test]\nfn a() { c(); }";
     check("p.rs", "takes_visa", &[(Nothing, source)]);
 }
+
+#[test]
+fn a_case_that_is_left_out_is_a_doubt() {
+    let cases = [
+        (Unsure, "#[test_case(1 => ignore 2)]"),
+        (Unsure, "#[test_case(1 => ignore[\"later\"] 2)]"),
+        (Unsure, "#[test_case(1 => inconclusive 2; \"b\")]"),
+        (Runs, "#[test_case(1 => 2)]"),
+        (Runs, "#[test_case(\"ignore\" => 2)]"),
+    ];
+    for (said, attribute) in cases {
+        let source = format!("{attribute}\nfn a(x: u8) -> u8 {{ b(x) }}");
+        check("tests/p.rs", "a", &[(said, &source)]);
+    }
+}

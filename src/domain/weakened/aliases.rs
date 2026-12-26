@@ -193,7 +193,7 @@ impl<'a> Aliases<'a> {
     }
 }
 
-fn is_library(source: &str) -> bool {
+pub(super) fn is_library(source: &str) -> bool {
     LIBRARIES.iter().any(|it| source.contains(it))
 }
 

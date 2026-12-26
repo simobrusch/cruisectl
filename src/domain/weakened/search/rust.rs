@@ -65,6 +65,7 @@ const MACROS: [&str; 1] = ["proptest"];
 
 const OTHER_ATTRIBUTE: Runs = Runs::Unknown("it has an attribute that isn't known here");
 const OTHER_CONDITION: Runs = Runs::Unknown("it has a condition that isn't known here");
+const LEFT_OUT: Runs = Runs::Unknown("one of its cases is left out");
 const IN_MACRO: Runs = Runs::Unknown("it is in a macro that isn't known here");
 const IN_OTHER: Runs = Runs::Unknown("it is in code that isn't known here");
 
@@ -187,6 +188,11 @@ impl<'a> Rust<'a> {
             "should_panic" if when == Runs::Always => all.has_to_panic = true,
             "ignore" => all.runs = all.runs.and(says(Runs::Never)),
             _ if TESTS.contains(&name) => {
+                let mut words = (args.0..args.1).map(|i| scan.code(i));
+                // `#[test_case(1 => ignore 2)]`
+                if words.any(|word| matches!(word, "ignore" | "inconclusive")) {
+                    all.runs = all.runs.and(LEFT_OUT);
+                }
                 all.is_test = true;
                 all.runs = all.runs.and(when);
             }

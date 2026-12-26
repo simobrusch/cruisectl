@@ -414,7 +414,7 @@ fn a_file_of_python_that_no_runner_looks_into_is_a_doubt() {
     for path in ["pay.py", "src/pay.py", "tests/pay.py", "tests/conftest.py"] {
         check(path, A, &[(Unsure, source), (Nothing, "test_a = 1")]);
     }
-    for path in ["test_p.py", "src/pay_test.py", "pay/tests.py"] {
+    for path in ["test_p.py", "src/pay_test.py"] {
         check(path, A, &[(Runs, source)]);
     }
 }
@@ -428,5 +428,53 @@ fn a_head_without_its_colon_is_read_without_a_crash() {
         "async def test_a()",
     ] {
         check(FILE, A, &[(Unsure, source)]);
+    }
+}
+
+/// Only the last class of a name is taken, as it is at the end of the file.
+#[test]
+fn a_class_that_changes_later_is_a_doubt() {
+    let class = "class TestC:\n  def test_a(self):\n    assert b()";
+    let cases = [
+        (Unsure, "class TestC:\n  def test_b(self):\n    assert c()"),
+        (Unsure, "TestC.__test__ = False"),
+        (Unsure, "TestC.pytestmark = pytest.mark.skip"),
+        (Unsure, "TestC.test_a = None"),
+        (Unsure, "setattr(TestC, '__test__', False)"),
+        (Unsure, "del TestC"),
+        (Unsure, "TestC = None"),
+        (Unsure, "from c import TestC"),
+        (Runs, "class TestD:\n  def test_b(self):\n    assert c()"),
+        (Runs, "class TestD:\n  class TestC:\n    pass"),
+        (Runs, "x = TestC()"),
+    ];
+    for (said, behind) in cases {
+        check(
+            "test_p.py",
+            "test_a",
+            &[(said, &format!("{class}\n{behind}\n"))],
+        );
+    }
+}
+
+/// Pytest leaves `testing.py` out, and `unittest` only takes its own classes.
+#[test]
+fn a_file_that_only_unittest_reads_needs_its_classes() {
+    let plain = "def test_a():\n  assert b()";
+    let own = "class PayTest(unittest.TestCase):\n  def test_a(self):\n    self.assertTrue(b())";
+    let of_django = "class PayTest(APITestCase):\n  def test_a(self):\n    self.assertTrue(b())";
+    let other = "class TestPay:\n  def test_a(self):\n    assert b()";
+    for path in ["testing.py", "pay/tests.py"] {
+        let cases = [
+            (Unsure, plain),
+            (Runs, own),
+            (Runs, of_django),
+            (Unsure, other),
+        ];
+        check(path, "test_a", &cases);
+    }
+    for path in ["test_p.py", "p_test.py"] {
+        let cases = [(Runs, plain), (Runs, own), (Runs, of_django), (Runs, other)];
+        check(path, "test_a", &cases);
     }
 }

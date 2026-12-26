@@ -77,8 +77,12 @@ impl Made {
         };
         let mut is_one = |pattern: &Pattern| {
             let filled = pattern.filled(name, self.tongue);
+            // Where a part of the title stands there, the table can be in another file.
+            // Without one it could be any name, so the words have to be in this one.
             pattern.title.as_deref() != Some(name)
-                && filled.is_some_and(|filled| super::words(&filled).all(&mut known))
+                && filled.is_some_and(|filled| {
+                    pattern.says_something() || super::words(&filled).all(&mut known)
+                })
         };
         self.patterns.iter().any(&mut is_one)
     }
@@ -125,6 +129,11 @@ impl Pattern {
             title: is_whole.then(|| said(scan.text(first), tongue)),
             texts,
         }
+    }
+
+    fn says_something(&self) -> bool {
+        let mut texts = self.texts.iter();
+        texts.any(|text| text.contains(char::is_alphanumeric))
     }
 
     /// What stands in the holes, if the name fits.

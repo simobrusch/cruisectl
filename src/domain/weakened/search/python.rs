@@ -15,6 +15,7 @@ use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, on_level};
 const NO_COLON: Runs = Runs::Unknown("the first line of its function can't be read");
 const LEFT_OUT: Runs = Runs::Unknown("it is in a class that a runner may leave out");
 const OTHER_MEANING: Runs = Runs::Unknown("its name gets another meaning later in the file");
+const OF_UNITTEST: Runs = Runs::Unknown("only classes of `unittest` run in a file with this name");
 const IMPORTED: Runs = Runs::Unknown("it comes from somewhere else");
 const IN_OTHER: Runs = Runs::Unknown("it is in a block that isn't known here");
 const IN_FUNCTION: Runs = Runs::Unknown("a function in it has a skip");
@@ -33,6 +34,8 @@ pub(super) struct Python<'a> {
     /// The names of Pytest itself, as in `import pytest as p`.
     pytests: HashSet<&'a str>,
     early: Early<'a>,
+    /// Whether Pytest reads this file by itself. If not, only `unittest` does.
+    is_of_pytest: bool,
     /// What the file says about all of its tests.
     file: Runs,
 }
@@ -41,11 +44,16 @@ pub(super) struct Python<'a> {
 /// `unittest` reads `test*.py`.
 pub(super) fn is_place(path: &str) -> bool {
     let name = file_name(path);
-    name.starts_with("test") || name.ends_with("_test.py")
+    name.starts_with("test") || is_of_pytest(path)
+}
+
+fn is_of_pytest(path: &str) -> bool {
+    let name = file_name(path);
+    name.starts_with("test_") || name.ends_with("_test.py")
 }
 
 impl<'a> Python<'a> {
-    pub(super) fn new(scan: &'a Scan<'a>, reading: &'a Reading) -> Self {
+    pub(super) fn new(scan: &'a Scan<'a>, reading: &'a Reading, path: &str) -> Self {
         let lines = lines(scan);
         let mut open: Vec<usize> = Vec::new();
         let around = lines.iter().enumerate().map(|(at, line)| {
@@ -69,6 +77,7 @@ impl<'a> Python<'a> {
             skips: names(scan),
             file: Runs::Always,
             early: Early::new(scan),
+            is_of_pytest: is_of_pytest(path) || !is_place(path),
         };
         python.file = python.whole(None);
         python
@@ -194,13 +203,28 @@ impl<'a> Python<'a> {
             return LEFT_OUT;
         }
         let classes = self.above(line).take(MAX_DEPTH);
-        let classes = classes.filter(|line| self.first(*line) == "class");
-        Runs::all(classes.map(|class| {
+        let classes: Vec<usize> = classes
+            .filter(|line| self.first(*line) == "class")
+            .collect();
+        if !self.is_of_pytest && !classes.iter().any(|class| self.is_of_unittest(*class)) {
+            return OF_UNITTEST;
+        }
+        Runs::all(classes.into_iter().map(|class| {
             let marks = self.marks();
             let decorators = self.decorators(class);
             let own = decorators.into_iter().map(|it| marks.runs(it, 0));
-            Runs::all(own).and(self.whole(Some(class)))
+            Runs::all(own)
+                .and(self.whole(Some(class)))
+                .and(self.meaning(self.lines[class].from + 1, self.end(class)))
         }))
+    }
+
+    /// `class PayTest(unittest.TestCase):`
+    fn is_of_unittest(&self, class: usize) -> bool {
+        let Line { from, to, .. } = self.lines[class];
+        let head = from..colon(self.scan, from, to);
+        head.skip(2)
+            .any(|i| self.scan.code(i).ends_with("TestCase"))
     }
 
     /// What the lines of a class or a file say about all tests in it: `pytestmark`,
@@ -300,6 +324,7 @@ impl<'a> Python<'a> {
                 self.is_bound(i)
                     || scan.is_first(i) && scan.code(i + 1) != "("
                     || scan.before(i) == "del"
+                    || scan.before(i) == "(" && i > 1 && scan.code(i - 2) == "setattr"
                     || scan.before(i) == "def" && self.is_fixture(i)
             };
             scan.code(i) == scan.code(name) && is_new() && self.scope(self.line_of(i)) == scope

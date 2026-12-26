@@ -399,7 +399,7 @@ fn a_name_that_is_made_while_it_runs_is_unsure() {
     ];
     for source in script {
         unsure("p.test.js", &source, "takes visa");
-        nothing("p.test.js", &source, "takes amex");
+        nothing("p.test.js", &source, "gives amex");
     }
     let go = [
         "for _, c := range []struct{ name string }{{\"takes visa\"}} { t.Run(c.name, run) }",
@@ -409,7 +409,7 @@ fn a_name_that_is_made_while_it_runs_is_unsure() {
     for body in go {
         let source = format!("func TestPay(t *testing.T) {{\n {body}\n}}");
         unsure("p_test.go", &source, "takes visa");
-        nothing("p_test.go", &source, "takes amex");
+        nothing("p_test.go", &source, "gives amex");
         // Its own name stands there.
         assert_eq!(one("p_test.go", &source, "TestPay"), (1, false));
     }
@@ -419,6 +419,42 @@ fn a_name_that_is_made_while_it_runs_is_unsure() {
     nothing("p.rs", rust, "takes_amex");
     let java = "class PTest { @TestFactory Object b() { return dynamicTest(\"takes visa\", c); } }";
     unsure("src/test/PTest.java", java, "takes visa");
+}
+
+/// The table can stand in another file, so no word of it is here.
+#[test]
+fn a_name_that_fits_a_made_one_is_unsure_without_its_words() {
+    let script = [
+        "import cards from './cards.json';\nit.each(cards)('takes $name', () => {});",
+        "for (const c of cards) { it(`takes ${c.name}`, () => {}); }",
+        "for (const c of cards) { it('takes ' + c.name, () => {}); }",
+        "it.each(cards)('$name', () => { takes(); });\nit.each(cards)('%s visa', () => {});",
+        "it.each(cards)('takes%s', () => {});",
+    ];
+    for source in script {
+        unsure("p.test.js", source, "takes visa");
+        nothing("p.test.js", source, "gives amex");
+    }
+    let go = [
+        "t.Run(\"takes \"+c.name, run)",
+        "t.Run(fmt.Sprintf(\"takes %s\", c.name), run)",
+    ];
+    for body in go {
+        let source = format!("func TestPay(t *testing.T) {{\n {body}\n}}");
+        unsure("p_test.go", &source, "takes visa");
+        unsure("p_test.go", &source, "takes_visa");
+        nothing("p_test.go", &source, "gives amex");
+    }
+    let java = "class PTest { @ParameterizedTest(name = \"takes {0}\") @MethodSource(\"cards\") \
+        void a(Card c) {} }";
+    unsure("src/test/PTest.java", java, "takes visa");
+    nothing("src/test/PTest.java", java, "gives amex");
+    // Without any fixed part it could be every name, so only the words of the file count.
+    for title in ["name", "`${name}`", "`(${name})`"] {
+        let source = format!("for (const name of all) it({title}, () => {{}});");
+        nothing("p.test.js", &source, "(visa)");
+        nothing("p.test.js", &source, "visa");
+    }
 }
 
 #[test]
@@ -468,9 +504,9 @@ fn the_word_for_a_made_name_is_no_name() {
 fn a_name_that_stands_there_is_sure_beside_made_ones() {
     let source = "for (const name of all) it(name, () => {});\n\
         it('takes visa', () => {});\n\
-        it.each([1, 2])('takes %i', () => {});";
+        it.each([1, 2])('gives %i', () => {});";
     assert_eq!(one("p.test.js", source, "takes visa"), (2, false));
-    assert_eq!(one("p.test.js", source, "takes %i"), (3, false));
+    assert_eq!(one("p.test.js", source, "gives %i"), (3, false));
 
     let rust = "#[test]\nfn takes_visa() {}\nproptest! {\n    #[test]\n    fn takes_amex(a in b()) \
         { c(a); }\n}";

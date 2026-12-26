@@ -45,7 +45,7 @@ fn the_plain_tests_of_javascript_are_sure() {
             ),
             (
                 Runs,
-                "import { test } from './fixtures';\ntest('a', async ({ page }) => { d(page); });",
+                "import { test } from '@playwright/test';\ntest('a', async ({ page }) => { d(page); });",
             ),
             (
                 Runs,
@@ -636,4 +636,33 @@ fn a_file_that_no_runner_looks_into_by_itself_is_a_doubt() {
     for path in ["src/pay.test.ts", "test/pay.js", "src/__tests__/pay.js"] {
         check(path, "takes visa", &[(Runs, source)]);
     }
+}
+
+/// What a file of the project gives can be anything.
+#[test]
+fn a_function_of_another_file_is_a_doubt() {
+    let it = "it('a', () => { b(); });";
+    let cases = [
+        (Unsure, "import { it } from './fake';"),
+        (Unsure, "import { it } from '../fake.js'"),
+        (Unsure, "import { b, it } from '@/fake';"),
+        (Unsure, "import { check as it } from './fake';"),
+        (Unsure, "import it from './fake';"),
+        (Unsure, "import it, { b } from './fake';"),
+        (Unsure, "import b, { it } from './fake';"),
+        (Unsure, "import { it } from 'some-package';"),
+        (Unsure, "const { it } = require('./fake');"),
+        (Runs, "import { it } from 'vitest';"),
+        (Runs, "import { it, expect } from '@jest/globals';"),
+        (Runs, "import { it as other } from './fake';"),
+        (Runs, "import { b } from './fake';"),
+        (Runs, "import './fake';"),
+        (Runs, "import * as b from './fake';"),
+        (Runs, "const c = await import('./fake');"),
+    ];
+    for (said, head) in cases {
+        check(FILE, A, &[(said, &format!("{head}\n{it}"))]);
+    }
+    let of_playwright = "import { test } from './fixtures';\ntest('a', () => { b(); });";
+    check(FILE, A, &[(Unsure, of_playwright)]);
 }

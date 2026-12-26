@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::super::aliases::Aliases;
+use super::super::aliases::{Aliases, is_library};
 use super::super::scan::Scan;
 
 /// How many brackets around a name can belong to what a function is given.
@@ -13,7 +13,30 @@ const MAX_BRACKETS: usize = 4;
 pub(super) fn redefined<'a>(scan: &Scan<'a>, aliases: &Aliases<'a>) -> HashSet<&'a str> {
     let names = (0..scan.tokens.len()).filter(|&i| scan.is_word(i) && scan.before(i) != ".");
     let names = names.filter(|&i| !aliases.is_defined_at(i) && is_redefined(scan, i));
-    names.map(|i| scan.code(i)).collect()
+    let names = names.map(|i| scan.code(i));
+    names.chain(of_other_files(scan)).collect()
+}
+
+/// The names that the file imports from something else than a library for tests.
+fn of_other_files<'a>(scan: &Scan<'a>) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < scan.tokens.len() {
+        let start = i;
+        i += 1;
+        if scan.code(start) != "import" || matches!(scan.code(i), "(" | ".") {
+            continue;
+        }
+        // `import it, { check as test } from './fake'`
+        while scan.is_word(i) || matches!(scan.code(i), "{" | "}" | "," | "*") {
+            i += 1;
+        }
+        if scan.before(i) == "from" && !is_library(scan.text(i)) {
+            let is_new = |i: &usize| matches!(scan.code(i + 1), "," | "}" | "from");
+            names.extend((start + 1..i - 1).filter(is_new).map(|i| scan.code(i)));
+        }
+    }
+    names
 }
 
 fn is_redefined(scan: &Scan, i: usize) -> bool {

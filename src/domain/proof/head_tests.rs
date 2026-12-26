@@ -195,6 +195,8 @@ fn a_second_test_in_any_form_is_a_doubt() {
     let one = "it.skipIf(process.env.OLD)('takes visa', () => { expect(pay()).toBe(1); });";
     let others = [
         "for (const c of Object.keys({ visa: 1 })) it(`takes ${c}`, () => {});",
+        "it.each(cards)('takes $name', () => {});",
+        "it('takes visa', () => { if (!docker) return; expect(pay()).toBe(1); });",
         "test('b', async t => { await t.test('takes visa', () => {}); });",
         "Deno.test('takes visa', () => {});",
         "check('takes visa', () => {});",

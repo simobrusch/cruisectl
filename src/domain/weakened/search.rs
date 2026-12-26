@@ -151,9 +151,15 @@ pub(crate) fn tests_named<'n>(
         _ => return Named::default(),
     };
     let words = Words::of(source);
+    let all = names;
     let names = names.iter().copied();
     let names: Vec<&str> = names.filter(|name| words.may_have(name)).collect();
-    if names.is_empty() {
+    // The words of a made name can all stand in another file.
+    let makes_names = language.is_some_and(|it| {
+        let tongue = it.tongue();
+        matches!(tongue, Tongue::Script | Tongue::Go | Tongue::Java)
+    });
+    if names.is_empty() && !makes_names {
         return Named::default();
     }
     let Some(language) = language.filter(|_| source.len() <= MAX_BYTES) else {
@@ -172,12 +178,13 @@ pub(crate) fn tests_named<'n>(
         // Go never looks into another file.
         return Named::default();
     }
+    let asked = if makes_names { all } else { &names };
     let scan = Scan::new(source, language.tongue());
     let read = scan.and_then(|scan| {
         let reading = language.read(&scan, path)?;
         match scan.unbalanced {
             Some(lost) => Err(lost),
-            None => Ok(Search::new(&scan, &reading, is_known_place).run(&names)),
+            None => Ok(Search::new(&scan, &reading, path, is_known_place).run(asked)),
         }
     });
     read.unwrap_or_else(|lost| unsure(names, lost.why))
@@ -235,11 +242,11 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(scan: &'a Scan<'a>, reading: &'a Reading, is_place: bool) -> Self {
+    fn new(scan: &'a Scan<'a>, reading: &'a Reading, path: &str, is_place: bool) -> Self {
         let finder = match scan.tongue() {
             Tongue::Rust => Finder::Rust(Rust::new(scan)),
             Tongue::Script => Finder::Script(Script::new(scan)),
-            Tongue::Python => Finder::Python(Python::new(scan, reading)),
+            Tongue::Python => Finder::Python(Python::new(scan, reading, path)),
             Tongue::Go => Finder::Go(Go::new(scan, reading)),
             Tongue::Java => Finder::Java(Java::new(scan)),
         };

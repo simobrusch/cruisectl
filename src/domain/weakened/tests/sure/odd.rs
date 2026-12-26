@@ -275,11 +275,11 @@ fn odd_code_of_javascript() {
             ),
             (
                 Nothing,
-                "it('visa', () => { b(); });\nit(`takes ${c}`, () => { b(); });",
+                "it('visa takes', () => { b(); });\nit(`${c}`, () => { b(); });",
             ),
             (
                 Nothing,
-                "scenario('visa', () => { b(); });\nit(`takes ${c}`, () => { b(); });",
+                "scenario('visa takes', () => { b(); });\nit(`${c}`, () => { b(); });",
             ),
             (Nothing, "test('b', () => { pay('takes visa', 1); });"),
         ],
