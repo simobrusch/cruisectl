@@ -270,9 +270,9 @@ impl App {
     }
 
     pub(super) fn on_signal(&mut self, session: Uuid, signal: Signal) {
-        let named = self.session_name(session);
         // A new shell isn't in the snapshot yet.
-        let name = named.map_or("the program".to_string(), |(name, _)| name);
+        let or_new = |name: Option<String>| name.unwrap_or_else(|| "the program".into());
+        let name = or_new(self.name_in_message(session));
         match signal {
             // The user sees the program already.
             Signal::Bell => {}
@@ -293,7 +293,10 @@ impl App {
                     let text = format!("Copied nothing, as you didn't allow it to {name}.");
                     self.tell_of_program(&text);
                 }
-                None => self.ask_to_copy(session, &name, text),
+                None => {
+                    let named = self.session_name(session).map(|(name, _)| name);
+                    self.ask_to_copy(session, &or_new(named), text);
+                }
             },
         }
     }

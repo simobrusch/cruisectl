@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 
 use super::rows::{List, groups, label, list_of, lists, section_of, shares_list};
 use super::{Backlog, HAS_NO_BACKLOG, HAS_NO_COLUMN, IS_FINISHED, IS_UNCLEAR, denied_plan};
-use crate::domain::sprint_name::called;
+use crate::domain::sprint_name::called_in_a_row;
 use crate::domain::{Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, StoryKey, is_done};
 use crate::ui::hits::{Hits, Spot, Target};
 use crate::ui::screens::dragging::{Drags, Held, Landing, mark_end};
@@ -284,7 +284,7 @@ fn name_of(list: List, s: &Snapshot) -> String {
         List::Sprint(id) => {
             let sprint = s.sprints.iter().find(|sprint| sprint.id == id);
             sprint.map_or("the sprint".into(), |sprint| {
-                called(&s.sprints, id, &clean(&sprint.name))
+                called_in_a_row(&s.sprints, id, &sprint.name)
             })
         }
         List::Backlog => "the backlog".into(),

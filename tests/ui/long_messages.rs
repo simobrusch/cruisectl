@@ -2,7 +2,9 @@
 
 use crossterm::event::MouseEventKind;
 use cruisectl::domain::Snapshot;
-use cruisectl::protocol::{ActionOutcome, Signal, ToEngine};
+use cruisectl::protocol::{ActionOutcome, Signal, ToEngine, ToUi};
+use ratatui::Terminal;
+use ratatui::backend::{Backend, TestBackend};
 
 use super::lists::*;
 use super::split_support::{DRAG, LARGE, SMALL, Split, UP, with_shells};
@@ -82,6 +84,79 @@ fn a_long_message_hides_neither_the_cursor_nor_a_question() {
     assert_eq!(ui.lines()[23], end);
     ui.app.on_message(failed(1, REFUSAL));
     assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
+}
+
+/// Every story of a big move can have a reason of its own.
+fn many_reasons() -> String {
+    let one = |n| format!("PAY-{n}: Field number {n} is required before it can move there.");
+    (100..125).map(one).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn what_is_cut_says_so_beside_a_long_offer_too() {
+    let mut ui = waiting((80, 24));
+    let what = format!("PAY-160, PAY-161 to {}", "Sprint ".repeat(20));
+    ui.app.on_message(can_undo(1, &what));
+    ui.app.on_message(failed(1, &many_reasons()));
+    let [text, offer] = [22, 23].map(|row| ui.lines()[row].trim_end().to_string());
+    assert!(text.ends_with('…'), "{}", ui.text());
+    assert!(offer.starts_with(" u Undo: PAY-160"), "{}", ui.text());
+
+    ui.app.on_message(failed(2, "Try again."));
+    let [text, offer] = [22, 23].map(|row| ui.lines()[row].trim_end().to_string());
+    assert!(text.ends_with("… (1 more)"), "{}", ui.text());
+    assert!(offer.starts_with(" u Undo: PAY-160"), "{}", ui.text());
+    assert!(offer.ends_with('…'), "{}", ui.text());
+}
+
+/// Wherever a row ends.
+#[test]
+fn nothing_of_a_long_message_is_lost_at_any_width() {
+    let words = [
+        "漢字の説明",
+        "a",
+        "👩‍👩‍👧‍👦",
+        "🇨🇭",
+        "e\u{301}",
+        "wörter",
+        "👍🏽",
+        "ab\u{202e}c",
+        "x\ny",
+        "\u{1b}[2J",
+    ];
+    let squeeze = |text: &str| text.split_whitespace().collect::<String>();
+    for seed in 0..12_usize {
+        let word = |i: usize| words[(i * 7 + seed * 3 + i * i) % words.len()];
+        let text: Vec<&str> = (0..5 + seed * 5).map(word).collect();
+        let text = text.join(if seed % 3 == 0 { "" } else { " " });
+        for columns in [80, 81, 111] {
+            let mut ui = waiting((columns, 24));
+            ui.app.on_message(failed(1, &text));
+            let wanted = squeeze(&cruisectl::ui::text::clean(&text));
+            assert!(squeeze(&ui.text()).ends_with(&wanted), "{}", ui.text());
+        }
+    }
+}
+
+/// As if one could type there.
+#[test]
+fn the_cursor_of_a_terminal_is_not_within_a_message() {
+    let mut split = Split::of(waiting_with(with_shells(1), (80, 24)));
+    split.open("alpha");
+    split.keys("i");
+    split.write("alpha", &"line\r\n".repeat(40));
+    let cursor = |split: &Split| {
+        let window = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(window).expect("a terminal");
+        let drawn = terminal.draw(|frame| split.ui.app.draw(frame, now()));
+        drawn.expect("drawn");
+        // Without one, it stays in the corner.
+        let place = terminal.backend_mut().get_cursor_position();
+        place.expect("a place").y
+    };
+    assert_eq!(cursor(&split), 22);
+    split.ui.app.on_message(failed(1, REFUSAL));
+    assert_eq!(cursor(&split), 0, "{}", split.ui.text());
 }
 
 /// It isn't shown while something is typed there, so nothing makes room for it.
@@ -221,6 +296,33 @@ fn a_program_gets_only_one_row_for_its_words() {
     assert!(open.ui.bottom().starts_with(' '), "{}", open.ui.text());
     assert!(open.ui.bottom().contains("GitHub doesn't"));
     assert!(open.ui.bottom().ends_with('…'), "{}", open.ui.text());
+}
+
+#[test]
+fn what_a_program_did_can_be_read_behind_a_long_name() {
+    let mut data = with_shells(2);
+    for shell in &mut data.shells {
+        shell.folder = format!("/work/{}", "payment-service-".repeat(5)).into();
+    }
+    let session = data.shells[1].id;
+    let long = "x".repeat(200);
+    for (signal, start, end) in [
+        (
+            Signal::CopyTooLong,
+            " A text of shell in ",
+            "… 2 is too long to copy.",
+        ),
+        (Signal::Attention(long), " shell in ", "x…"),
+    ] {
+        let mut ui = Ui::showing(data.clone());
+        ui.size = (80, 24);
+        ui.command(":agents");
+        ui.app.on_message(ToUi::Signal { session, signal });
+        ui.app.on_tick(now());
+        let bottom = ui.bottom();
+        assert!(bottom.starts_with(start), "{bottom}");
+        assert!(bottom.trim_end().ends_with(end), "{bottom}");
+    }
 }
 
 /// Else the rows would move away under the pointer.

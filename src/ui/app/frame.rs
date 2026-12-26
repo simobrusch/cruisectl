@@ -64,21 +64,32 @@ impl Message {
     }
 }
 
+/// These rows with the padding beside them.
+fn across(rows: Rect) -> Rect {
+    rows.outer(Margin::new(1, 0))
+}
+
 /// The text in rows of `columns`, with `more` at its end. The last row has only
-/// `room` for it. If it takes more than `most` rows, it is cut.
+/// `room` for it. If it takes more than `most` rows, it is cut, and the last one
+/// stays free if it has too little room to say so.
 fn in_rows(text: &str, more: &str, columns: usize, room: usize, most: usize) -> Vec<String> {
-    let cut = |text: &str| fit(text, room.saturating_sub(width(more))) + more;
+    let cut = |text: &str, room: usize| fit(text, room.saturating_sub(width(more))) + more;
     if most <= 1 || width(text) + width(more) <= room {
-        return vec![cut(text)];
+        return vec![cut(text, room)];
     }
     let mut rows = wrap(&format!("{text}{more}"), columns);
     if rows.last().is_none_or(|last| width(last) > room) {
         rows.push(String::new());
     }
     if rows.len() > most {
-        rows.truncate(most);
+        let is_free = room < columns / 2;
+        rows.truncate(most - usize::from(is_free));
         let last = rows.pop().unwrap_or_default();
-        rows.push(cut(&format!("{last} …")));
+        rows.push(cut(
+            &format!("{last} …"),
+            if is_free { columns } else { room },
+        ));
+        rows.extend(is_free.then(String::new));
     }
     rows
 }
@@ -135,6 +146,9 @@ impl App {
             height: bottom.height + extra,
             ..bottom
         };
+        if extra > 0 {
+            self.covered.set(across(bottom));
+        }
         let wide = Rect {
             height: rule.height + body.height,
             ..rule
@@ -264,10 +278,9 @@ impl App {
         } = bottom;
         if rows.len() > 1 {
             // Panes don't make room for it.
-            let whole = area.outer(Margin::new(1, 0));
+            let whole = across(area);
             frame.render_widget(Clear, whole);
             self.hits.add(whole, Target::Nothing);
-            self.covered.set(whole);
         }
         for (text, row) in rows.iter().zip(area.rows()) {
             let offer = offer.clone().filter(|_| undo.is_empty());

@@ -22,6 +22,8 @@ use crate::ui::{Cmd, ScreenId};
 
 /// The columns for a name with a number in a title.
 const OWN_NAME: usize = 20;
+/// The same in a message, which has one row.
+const IN_MESSAGE: usize = 28;
 /// It has no name before it is in a snapshot.
 pub(super) const NEW_SHELL: &str = "the new shell";
 
@@ -257,8 +259,14 @@ impl App {
         let Some(number) = self.names.number(id).map(|number| format!(" {number}")) else {
             return name;
         };
-        let own = name.strip_suffix(&number).unwrap_or(&name);
-        format!("{}{number}", fit(own, OWN_NAME))
+        cut_before(&name, &number, OWN_NAME)
+    }
+
+    /// For a message, where what happened stands behind the name.
+    pub(super) fn name_in_message(&self, id: Uuid) -> Option<String> {
+        let (name, _) = self.session_name(id)?;
+        let number = self.names.number(id).map(|number| format!(" {number}"));
+        Some(cut_before(&name, &number.unwrap_or_default(), IN_MESSAGE))
     }
 
     /// The same, also for a new shell that the snapshot doesn't have yet.
@@ -284,4 +292,10 @@ impl App {
         let shell = snapshot.shells.iter().find(|shell| shell.id == id);
         shell.map_or(&[], |shell| &shell.notes)
     }
+}
+
+/// The name with its number, which is never cut.
+fn cut_before(name: &str, number: &str, limit: usize) -> String {
+    let own = name.strip_suffix(number).unwrap_or(name);
+    format!("{}{number}", fit(own, limit))
 }

@@ -11,7 +11,7 @@ use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
 use super::waiting::{Wait, waits};
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
-use crate::domain::sprint_name::called;
+use crate::domain::sprint_name::called_in_a_row;
 use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
@@ -98,7 +98,7 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     let sprint = match (sprint, story.sprint) {
         (Some(sprint), _) => {
             let sprints = &subject.snapshot.sprints;
-            called(sprints, sprint.id, &clean(&sprint.name))
+            called_in_a_row(sprints, sprint.id, &sprint.name)
         }
         (None, Some(_)) => "Another sprint".into(),
         (None, None) => "None, in the backlog".into(),

@@ -32,7 +32,7 @@ impl App {
     pub(super) fn draw_pane(&self, frame: &mut Frame, body: Rect, pane: &Pane, is_focused: bool) {
         // The question lies in front.
         let is_active = is_focused && self.dialog().is_none() && self.prompt.is_none();
-        pane.draw(frame, body, self.theme, is_active);
+        pane.draw(frame, body, self.theme, is_active, self.covered.get());
         if let Some(session) = pane.session() {
             self.hits.add(body, Target::Pane(Area::Session(session)));
         }

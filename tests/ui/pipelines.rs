@@ -416,11 +416,25 @@ fn two_rows_with_one_name_say_what_started_them() {
             let row = row_of(&ui, &format!("  {text}"));
             assert!(row.contains("Nightly") && row.contains("  main  "), "{row}");
         }
+        // Nor do they take the room of the stories.
+        assert_shows(&ui, &["#90 PAY-148", "#85 PAY-139", "#88 PAY-142"]);
         // The others are unique without it.
         for text in ["Deploy staging", "trunk"] {
             let row = row_of(&ui, text);
             assert!(!row.contains("push") && !row.contains("by "), "{row}");
         }
+    }
+    // A long branch is cut before that.
+    let mut long = data.clone();
+    for run in &mut long.runs {
+        if run.branch == "main" {
+            run.branch = "release/with-a-name-that-is-longer-than-the-window-is-wide".into();
+        }
+    }
+    for size in [(80, 24), (100, 24)] {
+        let mut ui = open(":pipelines", long.clone());
+        ui.size = size;
+        assert_shows(&ui, &["  by schedule  re", "  by hand  re"]);
     }
     // What is on the screen can be found.
     let mut ui = open(":pipelines", data);

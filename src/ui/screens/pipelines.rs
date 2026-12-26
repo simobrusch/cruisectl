@@ -30,8 +30,7 @@ use crate::ui::text::{clean, fit};
 /// From this window width on, the details are beside the list.
 const WIDE: u16 = 100;
 const LIST_AT_MOST: u16 = 64;
-const COLUMNS: [Column; 7] = [
-    Column::Left,
+const COLUMNS: [Column; 6] = [
     Column::Title,
     Column::Left,
     Column::Left,
@@ -116,8 +115,8 @@ impl Screen for Pipelines {
                 // The names of the repos need some room too, and so do the events.
                 let mut rows = groups.iter().flat_map(|g| &g.entries);
                 let has_events = rows.any(|row| row.event.is_some());
-                let extra = u16::from(!row.repo.is_empty()) + u16::from(has_events);
-                let percent = 45 + 7 * extra;
+                let repo = if row.repo.is_empty() { 0 } else { 7 };
+                let percent = 45 + repo + if has_events { 10 } else { 0 };
                 let share = area.width.saturating_mul(percent) / 100;
                 let list = Constraint::Length(LIST_AT_MOST.min(share));
                 let [left, right] = Layout::horizontal([list, Constraint::Fill(1)])
@@ -253,8 +252,11 @@ impl Pipelines {
                 Span::styled(mark.symbol, mark.style),
                 Span::raw(clean(&run.workflow)),
                 Span::raw(row.repo.clone()),
-                Span::raw(row.place.clone()),
-                Span::raw(row.event.clone().unwrap_or_default()),
+                Span::raw(match &row.event {
+                    // Behind a long branch, what tells the rows apart would be cut off.
+                    Some(event) => format!("{event}  {}", row.place),
+                    None => row.place.clone(),
+                }),
                 Span::styled(jobs, view.theme.dim()),
                 Span::styled(age(view.now, run.at), view.theme.dim()),
             ]

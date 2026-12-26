@@ -778,4 +778,13 @@ fn a_drop_says_which_of_two_sprints_with_one_name_it_is() {
     carry(&mut ui, "PAY-155", "Same  ID 43");
     let text = ui.bottom();
     assert!(text.contains("PAY-155 goes to Same (ID 43)."), "{text:?}");
+
+    let mut data = snapshot();
+    for sprint in &mut data.sprints {
+        sprint.name = "決済".repeat(15);
+    }
+    let mut ui = open(":backlog", data);
+    ui.size = (80, 24);
+    carry(&mut ui, "PAY-155", "ID 43");
+    assert!(ui.bottom().contains("… (ID 43)."), "{}", ui.text());
 }

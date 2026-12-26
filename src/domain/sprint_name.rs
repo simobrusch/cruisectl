@@ -46,6 +46,14 @@ pub fn called(sprints: &[Sprint], id: u64, name: &str) -> String {
     in_text(name, id_if_needed(sprints, id, name).as_deref())
 }
 
+/// The same where there is only one row for it, so that the ID isn't cut off.
+pub fn called_in_a_row(sprints: &[Sprint], id: u64, name: &str) -> String {
+    match id_if_needed(sprints, id, name) {
+        Some(id) => in_text(&short(name), Some(&id)),
+        None => clean(name),
+    }
+}
+
 /// The same with the IDs and names of all sprints.
 pub fn called_among<'a>(
     all: impl IntoIterator<Item = (u64, &'a str)>,
@@ -108,6 +116,20 @@ mod tests {
             names(&["Same", "One", " Same\u{200b}"]),
             ["Same (ID 1)", "One", " Same\u{200b} (ID 3)"]
         );
+    }
+
+    #[test]
+    fn in_a_single_row_a_long_name_is_cut_and_never_the_id() {
+        let name = "A name that is longer than any list is wide";
+        let sprint = |id| Sprint {
+            id,
+            name: name.into(),
+            ..samples::sprint()
+        };
+        let two = [sprint(1), sprint(2)];
+        let short = "A name that is longer than an… (ID 2)";
+        assert_eq!(called_in_a_row(&two, 2, name), short);
+        assert_eq!(called_in_a_row(&two[1..], 2, name), name);
     }
 
     #[test]

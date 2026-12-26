@@ -55,7 +55,8 @@ pub(super) struct Shown<'a> {
     /// How many failures wait behind it.
     pub more: usize,
     pub offer: Option<&'a Target>,
-    /// Whether these are our own words, and not those of a program.
+    /// Whether this is about what the user did, and not about a program. One of
+    /// those could cover the others with its messages.
     pub is_ours: bool,
 }
 
