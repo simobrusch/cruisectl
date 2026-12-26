@@ -136,6 +136,32 @@ async fn an_answer_to_one_of_two_disputes_is_not_replaced() {
     stage.until_phase(id, Phase::Clean).await;
 }
 
+/// It is in no question, but the user can see it.
+#[tokio::test(start_paused = true)]
+async fn a_small_finding_can_be_left_while_another_one_is_asked_about() {
+    let two = json!([
+        finding("It forgets yen", "high"),
+        finding("An odd name", "low")
+    ]);
+    let answers = json!([
+        { "number": 1, "now": "still_there", "line": null, "words": "Look" },
+        { "number": 2, "now": "still_there", "line": null, "words": "Look" },
+    ]);
+    let turns = [
+        review("met", &two, &json!([])),
+        rejects(WHY),
+        review("met", &json!([]), &answers),
+    ];
+    let (stage, id) = office(turns).await;
+    let asked = stage.until_held(id).await;
+    let small = Open::Finding(kept(&stage, id).findings[1].id.clone());
+
+    let left = stage.works.decide(id, small, leaves("It is a joke")).await;
+
+    assert_eq!(left, Ok(()));
+    assert_eq!(stage.work(id).hold, Some(asked));
+}
+
 /// The word of the user counts, whatever the reviewer says at that moment.
 #[tokio::test(start_paused = true)]
 async fn a_decision_during_a_review_counts() {

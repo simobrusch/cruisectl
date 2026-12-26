@@ -90,7 +90,7 @@ pub fn notes(stage: &Stage, id: WorkId) -> Vec<Note> {
     store.notes(NoteKind::Finding, id).expect("load").items
 }
 
-fn kept(stage: &Stage, id: WorkId) -> ReviewAnswer {
+pub fn kept(stage: &Stage, id: WorkId) -> ReviewAnswer {
     let notes = notes(stage, id);
     let note = notes.iter().find(|note| note.id == "review");
     serde_json::from_value(note.expect("a review").json.clone()).expect("a review")
@@ -433,12 +433,12 @@ async fn what_the_user_wants_fixed_can_not_be_rejected_in_silence() {
     let (stage, id) = office(turns).await;
     until_disputed(&stage, id).await;
     let point = point(&stage, id);
-    stage
-        .works
-        .decide(id, point, Decision::Wants)
-        .await
-        .expect("saved");
+    let decide = |decision| stage.works.decide(id, point.clone(), decision);
+    assert_eq!(decide(Decision::Wants).await, Ok(()));
     until_disputed(&stage, id).await;
+    // It is asked about anew, so the answer from before doesn't stand in the way.
+    assert_eq!(decide(leaves("Later")).await, Ok(()));
+    stage.until_phase(id, Phase::Clean).await;
 }
 
 #[tokio::test(start_paused = true)]
