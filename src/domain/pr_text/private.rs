@@ -7,13 +7,14 @@
 //! again on GitHub. So the words are taken out of what a reader would see, and at the end the
 //! whole text is looked through once more in all ways to read it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
+use super::parts::{Which, is_phrase, parts};
 use crate::clean::clean_lines;
 
 /// Stands for the folder itself.
@@ -168,8 +169,11 @@ impl Private<'_> {
         let Some(story) = &self.story else {
             return false;
         };
-        let texts = story.texts.iter().filter(|text| is_telling(text));
-        let names: Vec<Name> = story.titles.iter().chain(texts).map(Name::of).collect();
+        let titles = story.titles.iter().map(String::as_str);
+        let names: Vec<Name> = titles
+            .chain(story.names(Which::ForTitles))
+            .map(Name::of)
+            .collect();
         ways_to_read(title).iter().any(|text| {
             let words = words(text);
             let mut names = names.iter().filter(|name| !name.letters.is_empty());
@@ -180,27 +184,30 @@ impl Private<'_> {
     /// How often one can read something private in this Markdown.
     pub fn count_in(&self, markdown: &str) -> usize {
         let rows = self.story.map(Rows::of).unwrap_or_default();
+        let names = self.story.iter().flat_map(|story| {
+            let names = story.names(Which::Telling).into_iter().chain(story.site);
+            names.map(Name::of).collect::<Vec<Name>>()
+        });
+        let names: Vec<Name> = names.collect();
         let texts = ways_to_read(markdown);
-        let counts = texts.iter().map(|text| self.count_as_it_is(text, &rows));
+        let counts = texts
+            .iter()
+            .map(|text| self.count_as_it_is(text, &rows, &names));
         counts.sum()
     }
 
-    fn count_as_it_is(&self, text: &str, rows: &Rows) -> usize {
+    fn count_as_it_is(&self, text: &str, rows: &Rows, names: &[Name]) -> usize {
         let is_changed = [
             without_places(text, self.places),
             (self.without_logins)(text),
         ];
         let mut count = is_changed.iter().filter(|other| *other != text).count();
-        let Some(story) = &self.story else {
-            return count;
-        };
         let words = words(text);
         let all: String = words.iter().map(|word| &*word.letters).collect();
         count += rows.count_in(&all);
-        let site = story.site.into_iter().map(Name::of);
-        for private in story.names().map(Name::of).chain(site) {
+        for private in names.iter().filter(|name| name.is_in(&all)) {
             let mut from = 0;
-            while let Some(found) = find(&words, &private, from) {
+            while let Some(found) = find(&words, private, from) {
                 count += 1;
                 from = found.end;
             }
@@ -209,11 +216,13 @@ impl Private<'_> {
     }
 }
 
-impl StoryNames<'_> {
-    /// All texts that are taken out as a whole.
-    fn names(&self) -> impl Iterator<Item = &String> {
-        let all = self.titles.iter().chain(self.texts);
-        all.filter(|text| is_telling(text))
+impl<'a> StoryNames<'a> {
+    /// All texts that are taken out as a whole, each once.
+    fn names(&self, which: Which) -> HashSet<&'a str> {
+        let all = self.titles.iter().chain(self.texts).map(String::as_str);
+        let all = all.filter(|text| is_telling(text));
+        all.flat_map(|text| parts(text, which).into_iter().chain([text]))
+            .collect()
     }
 }
 
@@ -317,12 +326,12 @@ fn without_percents(text: &str) -> String {
 
 /// Letters and digits that belong together, each with its place in the text. Other ways to
 /// write the same letters don't count, such as large ones.
-struct Word {
-    at: Range<usize>,
+pub(super) struct Word {
+    pub at: Range<usize>,
     letters: String,
 }
 
-fn words(text: &str) -> Vec<Word> {
+pub(super) fn words(text: &str) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
     let mut start = None;
     let ends = text.char_indices().chain([(text.len(), ' ')]);
@@ -350,7 +359,7 @@ fn letters(word: &str) -> String {
 }
 
 /// All words of a text without what is between them.
-fn joined(text: &str) -> String {
+pub(super) fn joined(text: &str) -> String {
     words(text).into_iter().map(|word| word.letters).collect()
 }
 
@@ -374,6 +383,12 @@ impl Name {
             is_usual_together: is_two_short_words(text),
             letters: joined(text),
         }
+    }
+
+    /// Whether it can be in a text with these letters. A story has many names, and most
+    /// aren't there.
+    fn is_in(&self, letters: &str) -> bool {
+        !self.letters.is_empty() && letters.contains(&self.letters)
     }
 }
 
@@ -399,7 +414,7 @@ fn find(words: &[Word], name: &Name, from: usize) -> Option<Range<usize>> {
 
 /// A single word is too common to tell about the story.
 fn is_telling(title: &str) -> bool {
-    words(title).len() > 1
+    words(title).len() > 1 || is_phrase(title)
 }
 
 /// The text without the titles and whole lines of the story and without addresses of Jira.
@@ -408,18 +423,20 @@ fn without_story(text: &str, story: &StoryNames<'_>) -> String {
         Some(site) => without_site(text, site),
         None => text.into(),
     };
-    let mut titles: Vec<&String> = story.names().collect();
-    // One can be the start of another.
-    titles.sort_by_key(|title| std::cmp::Reverse(title.len()));
-    for title in titles {
-        text = without_title(&text, title);
+    let names = story.names(Which::Telling).into_iter();
+    let mut names: Vec<(&str, Name)> = names.map(|name| (name, Name::of(name))).collect();
+    let letters = joined(&text);
+    names.retain(|(_, name)| name.is_in(&letters));
+    // One can be a part of another.
+    names.sort_by_key(|(title, _)| (std::cmp::Reverse(title.len()), *title));
+    for (title, name) in names {
+        text = without_title(&text, title, &name);
     }
     text
 }
 
-fn without_title(text: &str, title: &str) -> String {
+fn without_title(text: &str, title: &str, name: &Name) -> String {
     let words = words(text);
-    let name = Name::of(title);
     let title = title.trim();
     // Signs around the words of a title belong to it, such as a bracket at its end.
     let is_letter = |c: char| c.is_alphanumeric();
@@ -428,7 +445,7 @@ fn without_title(text: &str, title: &str) -> String {
     let end = &title[end.len()..];
     let mut safe = String::with_capacity(text.len());
     let (mut done, mut from) = (0, 0);
-    while let Some(found) = find(&words, &name, from) {
+    while let Some(found) = find(&words, name, from) {
         let before = &text[done..words[found.start].at.start];
         safe += before.strip_suffix(start).unwrap_or(before);
         safe += "the story";

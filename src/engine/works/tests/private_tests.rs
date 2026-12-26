@@ -257,6 +257,36 @@ async fn no_text_of_the_story_gets_into_a_public_repo() {
     }
 }
 
+/// Nobody who quotes a criterion quotes its label.
+#[tokio::test(start_paused = true)]
+async fn a_criterion_without_its_label_does_not_get_into_a_public_repo() {
+    for (criterion, quote) in [
+        (
+            "AC1: Refunds arrive in two days",
+            "Refunds arrive in two days",
+        ),
+        ("Then Contoso gets a refund", "Contoso gets a refund"),
+        ("The user can pay back", "Pay back"),
+    ] {
+        let said = json!({
+            "title": quote,
+            "summary": format!("It has a form. Now {quote}."),
+            "sections": [],
+        });
+        let plan = Plan {
+            is_public: true,
+            ..with_message(NAMELESS)
+        };
+        let pr = opened(plan, says(&said), |team| {
+            team.change_story(|now| now.criteria = vec![criterion.into()]);
+        })
+        .await;
+        assert_eq!(pr.title, NAMELESS, "{criterion}");
+        assert!(!pr.body.contains(quote), "{criterion}: {}", pr.body);
+        assert!(pr.body.contains("It has a form."), "{}", pr.body);
+    }
+}
+
 /// The story can change after the agent has read it.
 #[tokio::test(start_paused = true)]
 async fn texts_from_before_a_change_stay_private_too() {

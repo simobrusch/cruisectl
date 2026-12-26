@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::LiveError;
 use crate::agent::words::readable;
 use crate::ai::with_texts;
-use crate::domain::pr_text::is_two_short_words;
+use crate::domain::pr_text::{has_parts, is_two_short_words};
 use crate::domain::{Linked, StoryDetails, is_cut, plain};
 
 /// What the user finds in the field for the instructions, and can change.
@@ -92,7 +92,8 @@ const TELLING: usize = 4;
 pub fn story_texts(story: &StoryDetails) -> Vec<String> {
     let description = plain(&story.description);
     let sentences = description.lines().flat_map(sentences);
-    let sentences = sentences.filter(|text| text.split_whitespace().count() >= TELLING);
+    let is_telling = |text: &&str| text.split_whitespace().count() >= TELLING || has_parts(text);
+    let sentences = sentences.filter(is_telling);
     let criteria = story.criteria.iter().flat_map(|text| text.lines());
     let beside = story.subtasks.iter().chain(&story.links);
     let beside = beside.map(|other| other.title.as_str());
@@ -334,7 +335,9 @@ mod tests {
     #[test]
     fn the_texts_are_what_the_agent_reads() {
         let mut story = details();
-        story.description = paragraph("Goal of it all\nContoso pays per card and month\nLater");
+        story.description = paragraph(
+            "Goal of it all\nContoso pays per card and month\nLater\nSteps to reproduce\nAC1: Amex works",
+        );
         story.criteria = vec!["Visa works".into(), "A line\nand one more".into()];
 
         let texts = story_texts(&story);
@@ -342,6 +345,7 @@ mod tests {
         let expected = [
             "Goal of it all",
             "Contoso pays per card and month",
+            "AC1: Amex works",
             "Visa works",
             "A line",
             "and one more",
