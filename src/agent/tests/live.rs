@@ -195,7 +195,8 @@ async fn a_company_that_can_allow_more_stops_the_start() {
         matches!(&why, NotOpened::Failed(why) if why.contains(&name)),
         "{why:?}"
     );
-    assert_eq!((stage.works(), stage.copies()), (0, 0));
+    assert!(!stage.data.join("agent-homes/claude/steps").exists());
+    assert_eq!(stage.works(), 0);
 }
 
 /// Nobody has made sure of what it needs yet.

@@ -228,6 +228,18 @@ async fn what_nobody_knows_or_can_read_stops_an_agent() {
         let name = format!("and {} can allow more", file.display());
         assert!(why.contains(&name), "{why}");
     }
+    // The target of a link often isn't there for the agent.
+    let stage = Stage::new();
+    let file = stage.of_company(Program::OpenCode, "opencode.json", "{}");
+    let other = stage.fake.root.join("other.json");
+    fs::rename(&file, &other).expect("rename");
+    symlink(&other, &file).expect("link");
+    let why = stage.why(Program::OpenCode).await.expect("a reason");
+    assert!(why.contains("can't read"), "{why}");
+    fs::remove_file(&file).expect("remove");
+    fs::write(&file, b"{\"\xff\": 1}").expect("write");
+    let why = stage.why(Program::OpenCode).await.expect("a reason");
+    assert!(why.contains("can't read"), "{why}");
     // Files in the place of folders.
     let mut stage = Stage::new();
     stage.of_company(Program::Claude, "managed-settings.d", "");
