@@ -92,10 +92,11 @@ pub enum Part {
 
 /// Words that say that somebody looks at the work of others. Revising it, as in
 /// `Needs revision`, is something else.
-const REVIEW: [&str; 9] = [
+const REVIEW: [&str; 10] = [
     "review",
     "reviewing",
     "codereview",
+    "inreview",
     "überprüfung",
     "revue",
     "revisión",
@@ -115,12 +116,11 @@ const PERHAPS: [&str; 7] = [
 ];
 /// What can stand beside such a word without making it another review. The letters
 /// `pr` are also short for a pull request.
-const BESIDE: [&str; 51] = [
+const BESIDE: [&str; 45] = [
+    "aguardando",
     "attente",
     "auf",
     "awaiting",
-    "aguardando",
-    "bereit",
     "by",
     "code",
     "codice",
@@ -137,39 +137,40 @@ const BESIDE: [&str; 51] = [
     "für",
     "im",
     "in",
-    "klaar",
-    "lista",
-    "listo",
     "need",
     "needed",
     "needs",
     "op",
     "para",
     "peer",
-    "pending",
     "pendente",
     "pendiente",
+    "pending",
+    "per",
     "por",
     "pour",
     "pr",
-    "pronto",
-    "prêt",
-    "ready",
     "team",
     "the",
     "to",
     "under",
     "voor",
-    "waiting",
     "wacht",
+    "waiting",
     "wartet",
     "zum",
     "zur",
     "код",
     "на",
 ];
-/// Signs that put two things into one name, such as `Review / Testing`.
-const BOTH: [char; 5] = ['/', '&', '+', ',', '|'];
+/// The same, but only before it: `Ready for review` waits for one, and `Review ready`
+/// can be over.
+const BEFORE: [&str; 7] = [
+    "bereit", "klaar", "lista", "listo", "pronto", "prêt", "ready",
+];
+/// Signs within one name. Any other can put two things into it, as in
+/// `Review / Testing`, or say how the review ended, as a tick does.
+const WITHIN: [char; 8] = ['-', '_', '.', ':', '(', ')', '[', ']'];
 
 /// Finds where the story goes. It never picks one of several places, also not if the
 /// workflow allows only that one right now, and never one that only might be right.
@@ -380,23 +381,31 @@ enum Meaning {
 
 /// Looks at whole words, since `Preview` and `Reviewed` are something else.
 fn meaning(name: &str) -> Meaning {
-    let name = plain(name).replace("pull request", "pr");
+    let name = plain(name);
     let words = name.split(|c: char| !c.is_alphanumeric());
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-    let is_review = |word: &&str| REVIEW.contains(word);
-    let is_known = |word: &&str| is_review(word) || BESIDE.contains(word);
-    let is_one = !name.contains(BOTH) && words.iter().all(is_known);
-    if words.iter().any(is_review) {
-        return if is_one {
-            Meaning::Review
-        } else {
+    let words = words.join(" ").replace("pull request", "pr");
+    let words: Vec<&str> = words.split(' ').collect();
+    let Some(at) = words.iter().position(|word| REVIEW.contains(word)) else {
+        let perhaps = words.iter().any(|word| PERHAPS.contains(word));
+        return if perhaps {
             Meaning::Perhaps
+        } else {
+            Meaning::Other
         };
+    };
+    let is_usual = |c: char| c.is_alphanumeric() || c == ' ' || WITHIN.contains(&c);
+    let is_beside = |word: &&str| REVIEW.contains(word) || BESIDE.contains(word);
+    let (before, after) = words.split_at(at);
+    let mut before = before.iter();
+    let is_one = before.all(|word| is_beside(word) || BEFORE.contains(word))
+        && after.iter().all(is_beside)
+        && name.chars().all(is_usual);
+    if is_one {
+        Meaning::Review
+    } else {
+        Meaning::Perhaps
     }
-    if words.iter().any(|word| PERHAPS.contains(word)) {
-        return Meaning::Perhaps;
-    }
-    Meaning::Other
 }
 
 /// The name as people read it: without the signs that nobody sees, and the same in
