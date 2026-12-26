@@ -260,18 +260,25 @@ fn an_answer_is_lost_if_one_of_the_same_lines_goes() {
 /// Without its lines, only the same file has the same line.
 #[test]
 fn an_answer_about_a_file_that_nobody_could_read_ends_with_its_change() {
-    let too_large = |hash: &str| vec![file(PAY, Some(Text::TooLarge(hash.into())))];
-    let mut case = Case {
-        changes: too_large("1a2b"),
-        ..Case::new()
-    };
-    let answer = found(vec![finding(2, LEAK)]);
-    case.earlier = case.review(&answer).findings;
-    assert_eq!(case.review(&answer).findings.len(), 1);
+    let kinds = [Text::TooLarge, Text::NotText, Text::Link, Text::Submodule];
+    for (kind, line) in kinds
+        .iter()
+        .flat_map(|kind| [(kind, Some(1)), (kind, None)])
+    {
+        let changes = |content: &str| vec![file(PAY, Some(kind(content.into())))];
+        let mut case = Case {
+            changes: changes("1a2b"),
+            ..Case::new()
+        };
+        let answer = found(vec![finding(line, LEAK)]);
+        case.earlier = case.review(&answer).findings;
+        assert_eq!(case.review(&answer).findings.len(), 1);
 
-    case.changes = too_large("3c4d");
+        case.changes = changes("3c4d");
 
-    assert_eq!(case.review(&answer).findings.len(), 2);
+        let next = case.review(&answer);
+        assert_eq!(next.findings.len(), 2, "{:?}, {line:?}", case.changes);
+    }
 }
 
 #[test]
