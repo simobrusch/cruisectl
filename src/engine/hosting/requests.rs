@@ -18,9 +18,8 @@ use crate::store::Beside;
 
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
-    "The account changed, so no agent has begun. Look at the story again first.";
-const OTHER_OFFER: &str =
-    "The branch or the model changed, so no agent has begun. Look at the story again first.";
+    "The account changed, so no agent has begun. Close the form and press s to see it again.";
+const OTHER_OFFER: &str = "The branch or the model changed, so no agent has begun. Close the form and press s to see it again.";
 const OTHER_QUESTION: &str =
     "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";

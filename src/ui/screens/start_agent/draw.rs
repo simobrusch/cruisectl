@@ -83,7 +83,14 @@ impl AgentSheet {
         let values = self.values(columns);
         let values_height = values.iter().map(|value| value.rows.len()).sum();
         let reasons = self.reasons(columns);
-        let about = self.about(columns);
+        let fixed = 1 + values_height + self.branch(columns).len();
+        let has_room =
+            |about: &Vec<String>| fixed + about.len() + reasons.len() <= usize::from(inside.height);
+        let about = self.about(columns, true);
+        // The user has read how it works before there was a reason.
+        let about = Some(about)
+            .filter(|about| reasons.is_empty() || has_room(about))
+            .unwrap_or_else(|| self.about(columns, false));
         // Of the two texts, only the keys are left when there is something else to read.
         let least = if self.is_alone {
             1 + about.len()
@@ -244,7 +251,7 @@ impl AgentSheet {
     }
 
     /// What the user agrees to if the agent works by itself.
-    fn about(&self, columns: usize) -> Vec<String> {
+    fn about(&self, columns: usize, with_how: bool) -> Vec<String> {
         let Some(limits) = self.offer.by_itself.filter(|_| self.is_alone) else {
             return Vec::new();
         };
@@ -253,12 +260,13 @@ impl AgentSheet {
             1 => "1 hour".into(),
             hours => format!("{hours} hours"),
         };
-        let mut texts = vec![format!(
+        let how = format!(
             "It plans, builds, tests and commits the story, one step after the other. It asks \
              you before it goes on after {hours} or ${dollars} of work, as your settings say \
              under [loop]. If others are at work, it waits for its turn. :queue shows how far \
              it is."
-        )];
+        );
+        let mut texts: Vec<String> = with_how.then_some(how).into_iter().collect();
         if let Some(me) = &self.me {
             texts.push(format!("On GitHub, it acts as {}.", clean(me)));
         }

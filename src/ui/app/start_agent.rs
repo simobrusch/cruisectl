@@ -501,7 +501,8 @@ impl App {
         self.agents.to_move.extend(way.map(|way| way.action));
     }
 
-    /// The form says where its story goes, and somebody else can move it meanwhile.
+    /// The form says where its story goes and for whom its agent acts on GitHub. Both can
+    /// change meanwhile.
     pub(super) fn follow_agent_story(&mut self) {
         let Some(snapshot) = self.snapshot.take() else {
             return;
@@ -514,6 +515,16 @@ impl App {
             let column = column.map(|at| &*snapshot.columns[at].name);
             if let Some(sheet) = &mut starting.sheet {
                 sheet.follow(way_to_work(&key, &snapshot), column);
+                if starting.me != snapshot.github_me {
+                    let before = std::mem::replace(&mut starting.me, snapshot.github_me.clone());
+                    let both = before.as_ref().zip(starting.me.as_ref());
+                    let is_other = both.is_some_and(|(before, me)| before.id != me.id);
+                    sheet.follow_login(starting.me.as_ref().map(|me| me.name.clone()), is_other);
+                    if sheet.is_by_itself() {
+                        // A key on its way was meant for the other login.
+                        starting.shown = Shown::default();
+                    }
+                }
             }
         }
         self.snapshot = Some(snapshot);
