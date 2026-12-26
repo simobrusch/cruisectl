@@ -7,9 +7,9 @@ use tokio::time::sleep;
 
 use super::ReadSettings;
 use super::folders::repo_in;
-use super::requests::{agent_of, model_of};
+use super::requests::{agent_of, model_of, program_of};
 use super::settings::Reader;
-use crate::ai::{Choice, Program};
+use crate::ai::Choice;
 use crate::clean::clean;
 use crate::domain::StoryDetails;
 use crate::engine::Engine;
@@ -99,13 +99,13 @@ impl Sources for Now {
             ));
         };
         let agent = agent_of(&config, repo, Some(agent)).map_err(|why| question(&why))?;
+        let program = program_of(&agent).map_err(|why| question(&why))?;
         let model = model_of(&config, repo, &agent).map_err(|why| question(&why))?;
         Ok(Means {
             choice: Choice {
-                // `agent_of` lets no other one through.
-                program: Program::Claude,
+                program,
                 model,
-                allowed: vec![Program::Claude],
+                allowed: vec![program],
                 services: Vec::new(),
                 variables: Vec::new(),
             },

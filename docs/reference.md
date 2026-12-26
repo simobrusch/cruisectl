@@ -140,7 +140,14 @@ If the tests fail, the agent gets their output and tries to repair the code. If 
 
 Once a pull request is merged, or you drop a story, cruisectl forgets the agent's work on it after 30 days. The story in Jira, the branch, the pull request and the work folder stay as they are. The work stays on the list if something was only on your computer when it ended, such as files that nobody had committed, if you asked for something that no agent has done, or if cruisectl can't read all that it has saved about it. What you change in the folder by hand after the end doesn't count.
 
-Only Claude Code can work by itself so far. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one.
+Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
+
+- You need version 2, from 2.2.6 on.
+- Name a model with its service, such as `agents = ["opencode: anthropic/claude-sonnet-5"]`. The service can be `anthropic`, `openai`, `opencode` or `openrouter`.
+- Agents have a login of their own, and it has to be an API key. An account, such as the one of ChatGPT, doesn't work. If the key is missing, cruisectl shows the command to add it.
+- OpenCode rarely says when a limit of the service ends. cruisectl then asks you how to go on.
+- OpenCode sums up a long conversation by itself. What that costs is only known once the step has ended, so a step can cost more than `dollars` by that much.
+- If OpenCode doesn't know the price of a model, `dollars` can't limit it. `minutes`, `turns` and `hours` still do.
 
 Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
 
