@@ -101,6 +101,8 @@ struct SettleForm {
     room: Cell<usize>,
     /// Whether its end was on the screen.
     is_read: Cell<bool>,
+    /// Whether [`Stage::Sure`] was on the screen. A key before that was no answer to it.
+    is_asked: Cell<bool>,
     reason: Area,
     problem: Option<&'static str>,
     /// An answer is on its way, so the work changes because of that.
@@ -131,6 +133,7 @@ pub fn open(work: &WorkView, story: &str, criteria: &[String]) -> Option<Box<dyn
         last_top: Cell::default(),
         room: Cell::new(1),
         is_read: Cell::default(),
+        is_asked: Cell::default(),
         reason: Area::new(String::new()),
         problem: None,
         is_sent: false,
@@ -296,13 +299,22 @@ impl SettleForm {
             }
             _ => {
                 self.stage = Stage::Sure;
-                Some(match self.point() {
-                    Point::Check(_) if self.points.len() > 1 => SURE_UNDO_ALL,
-                    Point::Check(_) => SURE_UNDO,
-                    Point::Dispute(_) => SURE_FIX,
-                })
+                self.is_asked.set(false);
+                None
             }
         };
+    }
+
+    /// What stands above the keys.
+    fn notice(&self) -> Option<&'static str> {
+        if self.stage != Stage::Sure {
+            return self.problem;
+        }
+        Some(match self.point() {
+            Point::Check(_) if self.points.len() > 1 => SURE_UNDO_ALL,
+            Point::Check(_) => SURE_UNDO,
+            Point::Dispute(_) => SURE_FIX,
+        })
     }
 
     fn tell(&mut self, what: UserWish) -> FormStep {
@@ -471,10 +483,11 @@ impl Form for SettleForm {
         let page = Page {
             title: &self.title(),
             about: &[],
-            problem: self.problem,
+            problem: self.notice(),
             hints: &self.hints(),
         };
         let inside = page.draw(frame, area, view);
+        self.is_asked.set(self.stage == Stage::Sure);
         let rows = [Constraint::Fill(1), Constraint::Length(for_reason)];
         let [text, below] = Layout::vertical(rows).areas(inside);
         for (row, line) in visible.into_iter().zip(text.rows()) {
@@ -503,6 +516,7 @@ impl Form for SettleForm {
             Stage::Over if key.code == KeyCode::Esc => FormStep::Close,
             _ if !key.modifiers.is_empty() => FormStep::Stay,
             Stage::Read => self.on_read_key(key.code),
+            Stage::Sure if !self.is_asked.get() => FormStep::Stay,
             Stage::Sure if key.code == KeyCode::Char('y') => self.send_back(),
             Stage::Sure => {
                 self.stage = Stage::Read;

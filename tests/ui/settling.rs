@@ -706,6 +706,9 @@ fn the_top_line_offers_to_decide() {
         let mut ui = open_work(asking(hold.clone()), red_page());
         assert!(hints(&ui).contains("a Decide"), "{}", hints(&ui));
         assert!(hints(&ui).contains("x Drop"), "{}", hints(&ui));
+        ui.mouse(RIGHT, (12, 12));
+        assert!(ui.shows("Decide (a)"), "{}", ui.text());
+        ui.key(ESC);
         ui.click("a Decide");
         assert!(ui.shows("Esc Close"), "{}", ui.text());
 
@@ -725,6 +728,30 @@ fn the_top_line_offers_to_decide() {
         ui.keys("a");
         assert!(ui.bottom().contains("This work is over."), "{}", ui.text());
     }
+}
+
+/// It was meant for what the screen showed before.
+#[test]
+fn a_yes_counts_only_once_its_question_is_on_the_screen() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("x");
+    let mut early = weakened_page(vec![check("w1", "it_pays")]);
+    early.buffer();
+    early.blind_key(KeyCode::Char('x'));
+    assert_eq!(asked_for(&early.blind_key(KeyCode::Char('y'))), []);
+    assert_eq!(asked_for(&ui.keys("y")).len(), 1);
+}
+
+/// Its line is one of the file as it was.
+#[test]
+fn a_test_that_is_gone_was_at_its_line() {
+    let mut change = check("w1", "it_pays");
+    if let WeakChange::Check(weak) = &mut change {
+        weak.now = String::new();
+    }
+    let ui = weakened_page(vec![change]);
+    assert!(ui.shows("It was at line 3 of this file:"), "{}", ui.text());
+    assert!(!ui.shows("After:"), "{}", ui.text());
 }
 
 #[test]

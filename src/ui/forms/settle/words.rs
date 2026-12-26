@@ -84,6 +84,8 @@ pub fn of_change(change: &WeakChange, folder: Option<&str>) -> Vec<Text> {
 
 fn of_check(weak: &Weakened) -> Vec<Text> {
     let place = match weak.line {
+        // What is gone has the line that it had before.
+        Some(line) if weak.now.trim().is_empty() => format!("It was at line {line} of this file:"),
         Some(line) => format!("At line {line} of this file:"),
         None => "In this file:".into(),
     };
