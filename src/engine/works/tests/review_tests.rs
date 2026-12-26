@@ -450,3 +450,49 @@ async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
     let why = "This version of cruisectl can't do that yet";
     assert_eq!(job.err().map(|error| error.why), Some(why.into()));
 }
+
+/// Or it would take what is missing for something that never was.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_hears_what_nobody_can_read_or_knows() {
+    let (stage, id) = office([finds_one()]).await;
+    stage.until_step(id, Step::Fix).await;
+    let mut saved = stage.saved(id);
+    let steps = stage.steps(id);
+    let reviews = steps.iter().filter_map(|line| match &line.part {
+        StepPart::Began(record) if record.step == Step::Review => Some(record),
+        _ => None,
+    });
+    let record = reviews.last().expect("a review").clone();
+    let lacks = async |saved: &SavedWork, what: &str| {
+        let job = stage
+            .words()
+            .job(saved, &record)
+            .await
+            .ok()
+            .expect("a job")
+            .job;
+        let left_out = job.data.get("left_out").map(Value::to_string);
+        left_out.is_some_and(|left_out| left_out.contains(what))
+    };
+    let (found, tests) = ("earlier reviews have found", "what the tests said");
+    assert!(!lacks(&saved, found).await && !lacks(&saved, tests).await);
+
+    // The tests ran on other files.
+    let mut other = record.clone();
+    other.before.head = Some(Sha("commit of start".into()));
+    let job = stage
+        .words()
+        .job(&saved, &other)
+        .await
+        .ok()
+        .expect("a job")
+        .job;
+    assert_eq!(job.data.get("tests"), None);
+    assert!(job.data["left_out"].to_string().contains(tests));
+
+    stage.damage("UPDATE findings SET json = 'x'");
+    assert!(lacks(&saved, found).await);
+    // Without the pull request, there is nothing to compare.
+    saved.work.pr = None;
+    assert!(stage.words().job(&saved, &record).await.is_err());
+}

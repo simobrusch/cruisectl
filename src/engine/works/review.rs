@@ -5,7 +5,7 @@
 //! told or how it explains its work: a reviewer that hears that too easily agrees.
 
 use std::fmt::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use similar::TextDiff;
@@ -24,14 +24,14 @@ use crate::domain::work::{Conversation, StepRecord};
 use crate::domain::{RemarkId, Sha};
 use crate::store::{NoteKind, SavedWork};
 
-/// In bytes, of the changes of one file and of all together. An agent hardly keeps more in
+/// In bytes, of the changes of one file and of all together, as the agent gets them. An agent hardly keeps more in
 /// mind, and it can read the rest in its folder.
 const MOST_OF_FILE: usize = 100 * 1024;
 const MOST_OF_ALL: usize = 300 * 1024;
 /// More files that are left out are only counted.
 const MOST_NAMED: usize = 100;
-/// After that, a change is shown larger than it is.
-const COMPARING: Duration = Duration::from_secs(2);
+/// For all files. After that, a change is shown larger than it is.
+const COMPARING: Duration = Duration::from_secs(10);
 /// In bytes.
 const MOST_OF_DESCRIPTION: usize = 64 * 1024;
 
@@ -278,9 +278,10 @@ struct Changes {
 fn changes_of(files: &[FilePair]) -> Changes {
     let mut changes = Changes::default();
     let (mut size, mut more) = (0, 0);
+    let end = Instant::now() + COMPARING;
     for file in files {
-        let shown = shown(file);
-        let its = shown["lines"].as_str().map_or(0, str::len);
+        let shown = shown(file, end);
+        let its = shown.to_string().len();
         if its <= MOST_OF_FILE && size + its <= MOST_OF_ALL {
             size += its;
             changes.shown.push(shown);
@@ -299,7 +300,7 @@ fn changes_of(files: &[FilePair]) -> Changes {
     changes
 }
 
-fn shown(file: &FilePair) -> Value {
+fn shown(file: &FilePair, end: Instant) -> Value {
     let how = match (&file.was, &file.now) {
         (None, _) => "new",
         (_, None) => "deleted",
@@ -311,7 +312,7 @@ fn shown(file: &FilePair) -> Value {
         shown["old_path"] = old.as_str().into();
     }
     if let (Some(was), Some(now)) = (lines_of(file.was.as_ref()), lines_of(file.now.as_ref())) {
-        shown["lines"] = compared(was, now).into();
+        shown["lines"] = compared(was, now, end).into();
     } else {
         shown["was"] = file.was.as_ref().map(kind_of).into();
         shown["now"] = file.now.as_ref().map(kind_of).into();
@@ -339,12 +340,12 @@ fn kind_of(side: &Text) -> String {
 }
 
 /// As Git shows it. Only a line feed ends a line, as in the editor of an agent.
-fn compared(was: &str, now: &str) -> String {
+fn compared(was: &str, now: &str, end: Instant) -> String {
     let lines = |text| str::split_inclusive(text, '\n').collect::<Vec<_>>();
     let (was, now) = (lines(was), lines(now));
     let diff = TextDiff::configure()
         .newline_terminated(true)
-        .timeout(COMPARING)
+        .deadline(end)
         .diff_slices(&was, &now);
     let mut text = String::new();
     for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
@@ -370,11 +371,15 @@ mod tests {
         }
     }
 
+    fn shown_now(file: &FilePair) -> Value {
+        shown(file, Instant::now() + COMPARING)
+    }
+
     #[test]
     fn changes_are_shown_as_git_does() {
         let was = "one\ntwo\nthree\nfour\nfive\nsix\n";
         let now = "one\ntwo\nthree\nfour\nfive!\nsix";
-        let lines = shown(&file("a.rs", whole(was), whole(now)))["lines"].clone();
+        let lines = shown_now(&file("a.rs", whole(was), whole(now)))["lines"].clone();
         let expected = "@@ -2,5 +2,5 @@\n two\n three\n four\n-five\n-six\n+five!\n+six\n\
             \\ No newline at end of file\n";
         assert_eq!(lines, expected);
@@ -382,13 +387,13 @@ mod tests {
 
     #[test]
     fn each_kind_of_change_is_named() {
-        let new = shown(&file("a.rs", None, whole("one\n")));
+        let new = shown_now(&file("a.rs", None, whole("one\n")));
         assert_eq!(new["how"], "new");
         assert_eq!(new["lines"], "@@ -0,0 +1 @@\n+one\n");
-        let deleted = shown(&file("a.rs", whole("one\n"), None));
+        let deleted = shown_now(&file("a.rs", whole("one\n"), None));
         assert_eq!(deleted["how"], "deleted");
         assert_eq!(deleted["lines"], "@@ -1 +0,0 @@\n-one\n");
-        let renamed = shown(&FilePair {
+        let renamed = shown_now(&FilePair {
             old_path: Some("b.rs".into()),
             ..file("a.rs", whole("one\n"), whole("one\n"))
         });
@@ -396,7 +401,7 @@ mod tests {
         assert_eq!(renamed["old_path"], "b.rs");
         assert_eq!(renamed["lines"], "");
         let link = Text::Link("../b".into());
-        let linked = shown(&file("a", whole("one\n"), link));
+        let linked = shown_now(&file("a", whole("one\n"), link));
         assert_eq!(linked.get("lines"), None);
         assert_eq!(linked["was"], "a file with text");
         assert_eq!(linked["now"], "a link to ../b");
@@ -430,5 +435,17 @@ mod tests {
         let left_out = changes_of(&many).left_out;
         assert_eq!(left_out.len(), MOST_NAMED + 1);
         assert!(left_out[MOST_NAMED].contains("7 more files"));
+    }
+
+    /// Files without lines take room too.
+    #[test]
+    fn many_moved_files_are_not_all_shown() {
+        let moved = |number| FilePair {
+            old_path: Some(format!("old/{number}.rs")),
+            ..file(&format!("new/{number}.rs"), whole("one\n"), whole("one\n"))
+        };
+        let changes = changes_of(&(0..10_000).map(moved).collect::<Vec<_>>());
+        assert!(json!(changes.shown).to_string().len() < MOST_OF_ALL + 10_000);
+        assert_eq!(changes.left_out.len(), MOST_NAMED + 1);
     }
 }
