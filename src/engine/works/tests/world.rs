@@ -147,6 +147,10 @@ pub struct Plan {
     pub is_public: bool,
     /// GitHub doesn't say anything about the repo.
     pub hides_repo: bool,
+    /// Only what it says about the repo doesn't arrive.
+    pub loses_repo: bool,
+    /// The first check hasn't ended yet.
+    pub still_runs: bool,
     /// GitHub doesn't say what time it is.
     pub has_no_time: bool,
     /// GitHub gives no answer about the repo.

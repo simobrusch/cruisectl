@@ -107,6 +107,27 @@ async fn a_public_title_stays_without_the_story() {
     assert_eq!(title(&stage), "feat: change by an agent");
 }
 
+/// Where people may read about the story, it would get the key.
+#[tokio::test(start_paused = true)]
+async fn a_public_title_never_gets_the_key_of_the_story() {
+    let title_of_change = "feat: change by an agent";
+    let public = Plan {
+        is_public: true,
+        titles: vec!["feat: a card".into(); 10],
+        message: Some(title_of_change.into()),
+        ..plan(TitleCheck {
+            wants: "never",
+            ..CHECK
+        })
+    };
+    let (stage, id) = office_in(public, [finds_nothing()]).await;
+
+    until_asked(&stage, id, "PR title").await;
+
+    assert_eq!(title(&stage), title_of_change);
+    assert_eq!(count(&stage, "Retitle"), 0);
+}
+
 /// The repo was private when the title was written.
 #[tokio::test(start_paused = true)]
 async fn a_title_with_the_story_is_not_written_again_once_the_repo_is_public() {
@@ -136,6 +157,7 @@ async fn the_title_of_somebody_else_is_a_question_at_once() {
 
     assert_eq!(title(&stage), "Pay by any card");
     assert_eq!(count(&stage, "Retitle"), 0);
+    assert!(!stage.work(id).counts.is_retitled, "there was no try");
 }
 
 /// Between our look at the checks and the change.
@@ -273,8 +295,15 @@ fn failure(text: &str) -> BTreeMap<u64, WhyFailed> {
         lacks_notes: false,
         log: Log::default(),
     };
+    // Of the same run, but not of this check.
+    let other = FailedJob {
+        id: 19,
+        name: "other".into(),
+        finding: None,
+        ..job.clone()
+    };
     let failure = WhyFailed {
-        jobs: vec![job],
+        jobs: vec![other, job],
         is_workflow_broken: false,
         is_running: false,
         missing: None,

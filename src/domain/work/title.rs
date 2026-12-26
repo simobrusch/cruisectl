@@ -4,7 +4,7 @@
 //! is changed once, and after that the user is asked.
 
 use super::points::failed_checks;
-use super::{Attempt, Counts, Facts, FirstError, Phase, Work};
+use super::{Attempt, Counts, Facts, FirstError, Work};
 use crate::domain::Check;
 
 /// With one of these, a title is the one of a pull request.
@@ -45,17 +45,16 @@ const QUOTES: [(char, char); 7] = [
     ('[', ']'),
 ];
 
-/// Whether another title may help and nobody has tried one yet. Once the team has the pull
-/// request, its title doesn't change without the user.
+/// Whether another title may help and nobody has tried one yet.
 pub(super) fn may_repair(work: &Work, facts: &Facts) -> bool {
-    let is_ours = matches!(work.phase, Phase::Checking | Phase::Clean);
-    is_ours && facts.can_retitle && !work.counts.is_retitled && !refusing_title(facts).is_empty()
+    facts.can_retitle && !work.counts.is_retitled && !refusing_title(facts).is_empty()
 }
 
 /// The work once its only try is used up. It counts before anything is sent, so that there
 /// is no second one after a crash.
 pub(super) fn with_try(work: Work, facts: &Facts) -> Work {
-    let attempts = refusing_title(facts).into_iter().filter_map(attempt_of);
+    let checks = refusing_title(facts);
+    let attempts = checks.iter().filter_map(attempt_of);
     Work {
         refused: attempts.collect(),
         counts: Counts {
@@ -69,14 +68,15 @@ pub(super) fn with_try(work: Work, facts: &Facts) -> Work {
 /// The runs that have only seen the title before ours. GitHub doesn't start all of them
 /// again by itself when a title changes.
 pub(super) fn stale_runs(work: &Work, facts: &Facts) -> Vec<u64> {
-    let attempts = refusing_title(facts).into_iter().filter_map(attempt_of);
+    let checks = refusing_title(facts);
+    let attempts = checks.iter().filter_map(attempt_of);
     let stale = attempts.filter(|attempt| work.refused.contains(attempt));
     let mut runs: Vec<u64> = stale.map(|attempt| attempt.run).collect();
     runs.dedup();
     runs
 }
 
-fn attempt_of(check: Check) -> Option<Attempt> {
+fn attempt_of(check: &Check) -> Option<Attempt> {
     Some(Attempt {
         run: check.run?,
         attempt: check.attempt?,

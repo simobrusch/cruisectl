@@ -156,7 +156,8 @@ pub struct Counts {
     /// Whether the main branch was merged and the tests weren't green since.
     pub is_merged: bool,
     /// Whether we have tried to repair the title of the pull request. There is one try for
-    /// each work.
+    /// each work. Versions that didn't save this have never tried.
+    #[serde(default)]
     pub is_retitled: bool,
     /// How often the user allowed the time and the price of a work once more.
     pub more: u32,

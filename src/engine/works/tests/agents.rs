@@ -250,6 +250,11 @@ impl Truth {
         let is_cancelled = self.plan.is_cancelled && attempt == 1;
         let state = |is_bad, bad| if is_bad { bad } else { CheckState::Passed };
         let build = state(self.is_red(branch), CheckState::Failed);
+        let build = if self.plan.still_runs {
+            CheckState::Running
+        } else {
+            build
+        };
         let e2e = state(is_cancelled, CheckState::Cancelled);
         let mut checks = vec![check("build", 1, 1, build), check("e2e", 7, attempt, e2e)];
         // Of several runs of one workflow, only the newest counts.

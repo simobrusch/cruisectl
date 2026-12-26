@@ -36,6 +36,9 @@ impl GitHub for World {
         if plan.hides_repo {
             return Err(PortError::Refused("Not found.".into()));
         }
+        if plan.loses_repo {
+            return Err(PortError::Offline);
+        }
         let me = plan.me.as_deref().unwrap_or(ME);
         Ok(AboutRepo {
             me: Person {

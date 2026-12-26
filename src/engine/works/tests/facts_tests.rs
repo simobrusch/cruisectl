@@ -135,7 +135,40 @@ async fn first_errors_are_only_read_when_somebody_needs_them() {
     facts(&stage, &checking).await;
     assert_eq!(stage.world.truth().looked.len(), 1);
 
-    checking.work.hold = Some(Hold::Paused);
+    let mut held = checking.clone();
+    held.work.hold = Some(Hold::Paused);
+    facts(&stage, &held).await;
+    let mut older = checking.clone();
+    older.work.pushed = Some(Sha("older".into()));
+    facts(&stage, &older).await;
+    stage.world.truth().plan.still_runs = true;
     facts(&stage, &checking).await;
     assert_eq!(stage.world.truth().looked.len(), 1);
+}
+
+/// It would be a question at once, though GitHub only had no answer for a moment.
+#[tokio::test(start_paused = true)]
+async fn a_new_title_that_nobody_can_write_yet_is_a_gap() {
+    let (stage, id) = clean().await;
+    {
+        let mut truth = stage.world.truth();
+        truth.plan.title_check = Some(TitleCheck {
+            name: "PR title",
+            wants: "never",
+            is_for_edits: true,
+        });
+        truth.rename("PAY-1 Pay by card");
+        truth.plan.loses_repo = true;
+    }
+    let mut saved = stage.saved(id);
+    saved.work.phase = Phase::Checking;
+
+    let known = facts(&stage, &saved).await;
+
+    let gap = Gap::SourceFailed("what a new title needs".into());
+    assert_eq!((known.evidence.gaps, known.can_retitle), (vec![gap], false));
+
+    // Nobody needs one after the only try.
+    saved.work.counts.is_retitled = true;
+    assert_eq!(facts(&stage, &saved).await.evidence.gaps, []);
 }

@@ -178,11 +178,7 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             base,
             draft,
             ..
-        } => {
-            let draft = if *draft { "a draft" } else { "a pull request" };
-            let (branch, base) = (in_quotes(branch), in_quotes(base));
-            format!("Open {draft} in {repo}, from {branch} into {base}?")
-        }
+        } => open(repo, branch, base, *draft),
         Deed::SetDraft { pr, head, draft } => set_draft(pr, head, *draft, s),
         Deed::AskReviewers { pr, head, people } => {
             let (people, pr, at) = (list(people.iter()), pr_name(pr, s), short(head));
@@ -196,11 +192,8 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             format!("Change our part of the description of {}?", pr_name(pr, s))
         }
         Deed::Retitle { pr, title, .. } => {
-            format!(
-                "Change the title of {} to {}?",
-                pr_name(pr, s),
-                in_quotes(title)
-            )
+            let (pr, title) = (pr_name(pr, s), in_quotes(title));
+            format!("Change the title of {pr} to {title}?")
         }
         Deed::DeleteBranch { pr, branch, head } => {
             let (branch, at) = (in_quotes(branch), short(head));
@@ -239,6 +232,12 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
         } => start(repo, *workflow, branch, inputs, start_names),
     };
     Some(Ask::Yes(text))
+}
+
+fn open(repo: &str, branch: &str, base: &str, draft: bool) -> String {
+    let draft = if draft { "a draft" } else { "a pull request" };
+    let (branch, base) = (in_quotes(branch), in_quotes(base));
+    format!("Open {draft} in {repo}, from {branch} into {base}?")
 }
 
 fn set_draft(pr: &PrId, head: &Sha, draft: bool, s: &Snapshot) -> String {

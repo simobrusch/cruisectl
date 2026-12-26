@@ -117,12 +117,11 @@ impl Words {
         }
         match self.retitled(saved).await {
             Ok(Some(new)) => facts.can_retitle = new.was == facts.title,
-            Ok(None) => {}
             Err(failure) if failure.again => {
                 let what = "what a new title needs".into();
                 facts.evidence.gaps.push(Gap::SourceFailed(what));
             }
-            Err(_) => {}
+            Ok(None) | Err(_) => {}
         }
     }
 }
