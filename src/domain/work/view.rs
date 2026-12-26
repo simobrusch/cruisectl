@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Hold, LeftOver, Phase, Spent, Step, Waiting, WeakId, WorkId};
+use super::{Hold, LeftOver, Need, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
 use crate::domain::{JiraAccount, PrId, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
@@ -69,10 +69,14 @@ impl WorkView {
         (is_stuck || self.phase == Phase::Clean) && !self.phase.is_over()
     }
 
-    /// Whether the user can let it go on. Weakened checks need more than that, and what the
-    /// user has taken over has to be handed back.
+    /// Whether the user can let it go on. Weakened checks and what the agents can't settle
+    /// need more than that, and what the user has taken over has to be handed back.
     pub fn can_go_on(&self) -> bool {
-        let is_question = |hold: &Hold| !matches!(hold, Hold::TakenOver | Hold::Weakened(_));
+        let needs_more = |hold: &Hold| {
+            use Hold::{Needs, TakenOver, Weakened};
+            matches!(hold, TakenOver | Weakened(_) | Needs(Need::Disputed(_)))
+        };
+        let is_question = |hold: &Hold| !needs_more(hold);
         !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
     }
 
@@ -172,6 +176,12 @@ pub enum UserWish {
         checks: Vec<WeakId>,
         reason: String,
     },
+    /// About something that the agent has rejected, or that our reviewer has found.
+    Decide {
+        point: Open,
+        /// Why it stays as it is, or `None` to have it fixed.
+        leave: Option<String>,
+    },
     Undo,
     SendBack(String),
     Drop,
@@ -186,6 +196,7 @@ impl UserWish {
             Self::Go
             | Self::GoAs(_)
             | Self::Accept { .. }
+            | Self::Decide { .. }
             | Self::Undo
             | Self::SendBack(_)
             | Self::Forget => true,

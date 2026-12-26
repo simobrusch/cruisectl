@@ -299,7 +299,7 @@ impl App {
             }
             Some(Dialog::Sprint(_)) => self.on_sprint_key(event, now),
             Some(Dialog::Agent(_)) => self.on_agent_key(event, now),
-            Some(Dialog::Form(_)) => self.on_form_key(event),
+            Some(Dialog::Form(_)) => self.on_form_key(event, now),
             Some(Dialog::Typed(_)) => self.on_typed_key(event, now),
             None => Vec::new(),
         }

@@ -40,8 +40,8 @@ use crate::domain::{
     StoryForm, StoryKey, Subject,
 };
 use crate::ports::{
-    Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, RankMove, Refusal,
-    SprintMove, StatusMove, Unplanned,
+    Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, PrTexts, RankMove,
+    Refusal, SprintMove, StatusMove, Unplanned,
 };
 use crate::protocol::{
     ActionOutcome, PROTOCOL, ToEngine, ToUi, UndoOffer, read_frame, write_frame,
@@ -186,6 +186,10 @@ impl GitHub for Watched {
             Some(large) => Ok(large),
             None => self.demo.github.look(at).await,
         }
+    }
+
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
+        self.demo.github.pr_texts(pr).await
     }
 
     fn login_changed(&self) {

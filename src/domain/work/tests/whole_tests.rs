@@ -32,6 +32,7 @@ fn all_that_is_open_has_a_name() {
     for need in [
         Need::RoundsUsed(many()),
         Need::NotCleanWithTeam(many()),
+        Need::Disputed(many()),
         Need::NoProgress {
             sign: Standstill::SameFailure,
             open: many(),
@@ -48,6 +49,18 @@ fn all_that_is_open_has_a_name() {
         Hold::Needs(Need::RoundsUsed(many())).unsaid(),
         ["Use the mock"]
     );
+}
+
+/// Its question has room for the start of a command only.
+#[test]
+fn the_whole_command_to_log_in_is_there_for_both_agents() {
+    let command = format!("CLAUDE_CONFIG_DIR={} claude", "x".repeat(400));
+    for need in [
+        Need::Login(command.clone()),
+        Need::ReviewerLogin(command.clone()),
+    ] {
+        assert_eq!(Hold::Needs(need).unsaid(), [command.as_str()]);
+    }
 }
 
 #[test]

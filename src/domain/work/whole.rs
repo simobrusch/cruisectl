@@ -23,7 +23,9 @@ impl Hold {
         let all = match need {
             Need::Unproven(gaps) => gaps.iter().map(ToString::to_string).collect(),
             Need::NotFinished { left, points } => details(left, points),
-            Need::RoundsUsed(open) | Need::NotCleanWithTeam(open) => named(open.iter()),
+            Need::RoundsUsed(open) | Need::NotCleanWithTeam(open) | Need::Disputed(open) => {
+                named(open.iter())
+            }
             Need::NoProgress { sign, open } => {
                 // The question says that this is done.
                 let is_undone =
@@ -69,12 +71,14 @@ fn texts(need: &Need) -> Vec<String> {
     match need {
         Need::StepFailed { why: text, .. }
         | Need::Login(text)
+        | Need::ReviewerLogin(text)
         | Need::GaveUp(text)
         | Need::CheckNeedsYou(text) => vec![text.clone()],
         Need::NotReadable(parts) => vec![parts.join(", ")],
-        Need::RoundsUsed(open) | Need::NoProgress { open, .. } | Need::NotCleanWithTeam(open) => {
-            wishes(open).collect()
-        }
+        Need::RoundsUsed(open)
+        | Need::NoProgress { open, .. }
+        | Need::NotCleanWithTeam(open)
+        | Need::Disputed(open) => wishes(open).collect(),
         Need::NotFinished { left, points } => left.texts().chain(wishes(points)).collect(),
         Need::Stalled(_)
         | Need::StepLimit { .. }

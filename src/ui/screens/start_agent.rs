@@ -14,6 +14,11 @@ use super::post::Area;
 use crate::domain::work::HandOver;
 use crate::domain::{Action, AgentKind, AgentOffer, AgentRepo, AgentStart, Snapshot, Story};
 
+const UNKNOWN_LOGIN: &str = "It isn't known yet who is logged in to GitHub, and it would act there \
+    for you. This goes on after the next sync.";
+const OTHER_LOGIN: &str = "You are logged in to GitHub as somebody else now. Look at it again \
+    first.";
+
 /// What a key asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) enum AgentWish {
@@ -224,6 +229,18 @@ impl AgentSheet {
         }
     }
 
+    /// This is the name of the login on GitHub now, and whether it is somebody else than before.
+    pub fn follow_login(&mut self, me: Option<String>, is_other: bool) {
+        self.me = me;
+        if !self.is_alone {
+            return;
+        }
+        self.settle();
+        if is_other {
+            self.say_problem(OTHER_LOGIN);
+        }
+    }
+
     /// Whether the agent that the user has chosen works by itself.
     pub fn is_by_itself(&self) -> bool {
         self.is_alone
@@ -298,7 +315,9 @@ impl AgentSheet {
         });
         match &repo.branch {
             Err(why) => Some(why),
-            Ok(_) if self.is_alone && !repo.agents.is_empty() => of_agent,
+            Ok(_) if self.is_alone && !repo.agents.is_empty() => {
+                of_agent.or_else(|| self.me.is_none().then_some(UNKNOWN_LOGIN))
+            }
             Ok(_) => of_agent.or_else(|| repo.why_not()),
         }
     }

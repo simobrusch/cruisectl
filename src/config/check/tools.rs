@@ -9,17 +9,19 @@ use crate::config::expand_home;
 
 /// Where programs keep logins and other secrets, below the home folder. It can't be
 /// complete. It is there for those who name a folder that is one too high.
-const SECRETS: [&str; 50] = [
+const SECRETS: [&str; 52] = [
     ".aws",
     ".azure",
     ".cargo/config.toml",
     ".cargo/credentials",
     ".cargo/credentials.toml",
     ".claude",
-    ".composer",
+    ".composer/auth.json",
+    ".composer/config.json",
     ".config/BraveSoftware",
     ".config/chromium",
-    ".config/composer",
+    ".config/composer/auth.json",
+    ".config/composer/config.json",
     ".config/containers",
     ".config/cruisectl",
     ".config/gcloud",

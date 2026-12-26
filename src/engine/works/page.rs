@@ -154,6 +154,7 @@ fn how_ended(result: StepResult) -> HowEnded {
         StepResult::Said(StepEnd::UsageLimit { .. }) => {
             failed("the usage limit of the agent was reached")
         }
+        StepResult::Said(StepEnd::Unreachable) => failed("GitHub gave no answer"),
         StepResult::Said(StepEnd::Login(_)) => failed("the agent needed a login"),
         StepResult::Said(StepEnd::GaveUp(words)) => failed(&format!("the agent gave up: {words}")),
         StepResult::Said(StepEnd::Stalled) => failed("nothing moved for too long"),

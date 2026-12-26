@@ -5,7 +5,9 @@ use super::questions::{Answer, Question};
 use super::shown::Shown;
 use super::start_agent::unclear_work;
 use super::{App, Effect, Engine, Note};
-use crate::domain::work::{HandOver, Hold, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView};
+use crate::domain::work::{
+    HandOver, Hold, Need, Phase, Step, UserWish, WorkPage, WorkRequest, WorkView,
+};
 use crate::domain::{Person, Snapshot};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::command::{Cmd, ScreenId};
@@ -20,6 +22,7 @@ const WITH_USER: &str = "You have taken over. The agent waits until you hand it 
 const WEAKENED: &str = "This is about weakened checks. Answer with {answer} what to do instead.";
 const MAY_BE_HERE: &str = "Commits that were never pushed may be only here.";
 const NOBODY_TELLS: &str = "Nothing here tells you of it afterwards.";
+const DISPUTED: &str = "The agents can't settle these findings. Answer with {answer} what to do.";
 const CUT_SHORT: &str = "The step that runs is cut short. What it has changed so far stays in the \
     work folder.";
 const NO_QUESTION: &str = "The agent asks nothing here.";
@@ -351,6 +354,7 @@ fn why_not_go(work: &WorkView) -> Option<String> {
         _ if work.phase.is_over() => OVER,
         Some(Hold::TakenOver) => WITH_USER,
         Some(Hold::Weakened(_)) => WEAKENED,
+        Some(Hold::Needs(Need::Disputed(_))) => DISPUTED,
         _ => NO_QUESTION,
     };
     Some(or_trouble(work, why))

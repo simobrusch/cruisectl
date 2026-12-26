@@ -24,7 +24,7 @@ use crate::domain::{Consent, Content, Deed, Doubt, Errand, ItemRef, MadeItem, Pr
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::editor::Edited;
-use crate::ui::forms::{self, Form, FormStep, Opened, Place, Wanted, text};
+use crate::ui::forms::{self, Form, FormStep, Opened, Place, SEND, Wanted, text};
 use crate::ui::hits::Target;
 
 const ASIDE: &str = "This goes on. If it doesn't work, your text comes back.";
@@ -189,7 +189,7 @@ impl App {
         open.chain(&mut self.aside)
     }
 
-    pub(super) fn on_form_key(&mut self, event: KeyEvent) -> Vec<Effect> {
+    pub(super) fn on_form_key(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         let Some(form) = self.form().filter(|form| form.shown.was_drawn()) else {
             return Vec::new();
         };
@@ -202,6 +202,10 @@ impl App {
         if event == TRY_AGAIN && form.has_failed() {
             form.looks.retry();
             return self.sync();
+        }
+        // What it asks can have changed right before, so the key was meant for something else.
+        if event == SEND && !form.takes_answers(now) {
+            return Vec::new();
         }
         let step = form.step(|form| form.on_key(event));
         self.on_form_step(step)

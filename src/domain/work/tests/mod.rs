@@ -1,6 +1,7 @@
 mod answer_tests;
 mod contents;
 mod count_tests;
+mod dispute_tests;
 mod file_answer_tests;
 mod files_tests;
 mod github;

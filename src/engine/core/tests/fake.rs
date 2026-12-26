@@ -20,8 +20,8 @@ use crate::domain::{
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
-    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove,
-    Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
+    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, PrTexts,
+    RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -990,6 +990,10 @@ impl GitHub for Fake {
         let takes = *self.look.lock().expect("lock");
         sleep(takes).await;
         self.world.github.look(at).await
+    }
+
+    async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
+        self.world.github.pr_texts(pr).await
     }
 
     fn quick_environments(&self, _: &str) -> Vec<String> {

@@ -121,8 +121,8 @@ async fn by_itself_an_agent_goes_on_on_the_branch_of_the_last_one() {
 
     assert_eq!(stage.seen().await.branch, "feat/older-title");
     let outcome = stage.hand_over(&usual).await;
-    let why = "The branch or the model changed, so no agent has begun. Look at the story again \
-               first.";
+    let why = "The branch or the model changed, so no agent has begun. Close the form and press s \
+               to see it again.";
     assert_eq!(outcome, ActionOutcome::Failed(why.into()));
     let mut outcome = stage.hand_over("feat/older-title").await;
     while matches!(&outcome, ActionOutcome::Failed(why) if why.starts_with(BUSY)) {

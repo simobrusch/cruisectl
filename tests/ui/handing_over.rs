@@ -1,12 +1,15 @@
 //! Handing a story over to an agent that works by itself, on the form for its start.
 
-use crossterm::event::KeyCode;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cruisectl::domain::work::{HandOver, Phase, WorkRequest};
-use cruisectl::domain::{AgentAnswer, AgentOffer, ByItself, Snapshot, StoryKey};
+use cruisectl::domain::{AgentAnswer, AgentOffer, ByItself, JiraAccount, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 use cruisectl::ui::editor::Edited;
 use insta::assert_snapshot;
 
+use super::detail_support::show;
 use super::starting::{
     STORY, after_a_move, answer, asked, form, is_act, offer, offers_agent, on_story_of, starts,
     with_form,
@@ -162,6 +165,7 @@ fn after_a_refusal_the_form_is_there_with_the_reason() {
     ui.app
         .on_message(outcome(id, ActionOutcome::Failed(why.into())));
     says(&ui, why);
+    says(&ui, "after 4 hours or $20");
     assert!(ui.shows(BY_ITSELF), "{}", ui.text());
     assert_eq!(moves(&mut ui), 0);
     hands_over(&mut ui);
@@ -226,6 +230,128 @@ fn own_words_are_for_an_agent_in_a_terminal_and_stay() {
     assert!(ui.shows("Only read it."), "{}", ui.text());
 }
 
+/// Somebody else logged in to GitHub while the form was open.
+#[test]
+fn the_form_follows_the_login_on_github() {
+    let mut ui = by_itself(both());
+    let mut s = snapshot();
+    let me = s.github_me.as_mut().expect("a login");
+    me.id = "U_lena".into();
+    me.name = "Lena".into();
+    ui.app.on_message(ToUi::Snapshot(Box::new(s.clone())));
+
+    let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let later = now() + Duration::from_secs(1);
+    assert_eq!(ui.app.on_key(ctrl_s, later), [], "it was not drawn yet");
+    says(&ui, "On GitHub, it acts as Lena");
+    says(&ui, "somebody else now");
+    // The next sync brings nothing new about it, so the keys go on working.
+    ui.app.on_message(ToUi::Snapshot(Box::new(s)));
+    let (id, order) = {
+        let effects = ui.app.on_key(ctrl_s, later);
+        match asked_once(&effects) {
+            (id, WorkRequest::Start(order)) => (id, order),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(order.me.as_deref(), Some("U_lena"));
+
+    // Also if the engine was the first to notice it.
+    let mut other = snapshot();
+    other.github_me.as_mut().expect("a login").id = "U_kim".into();
+    let why = "You are logged in to GitHub as somebody else now. Look at it again first.";
+    ui.app
+        .on_message(outcome(id, ActionOutcome::Failed(why.into())));
+    show(&mut ui, other);
+    assert_eq!(hands_over(&mut ui).1.me.as_deref(), Some("U_kim"));
+}
+
+#[test]
+fn a_new_name_of_the_same_login_is_just_shown() {
+    let mut ui = by_itself(both());
+    let mut s = snapshot();
+    s.github_me.as_mut().expect("a login").name = "Alex Doe".into();
+    show(&mut ui, s);
+    says(&ui, "On GitHub, it acts as Alex Doe.");
+    assert!(!words(&ui).contains("somebody else"), "{}", ui.text());
+    hands_over(&mut ui);
+}
+
+/// Without this, somebody who writes would lose letters.
+#[test]
+fn a_new_login_on_github_does_not_disturb_whoever_writes_to_an_agent_in_a_terminal() {
+    let mut ui = with_form(both());
+    for _ in 0..3 {
+        ui.key(KeyCode::Tab);
+    }
+    let mut s = snapshot();
+    s.github_me.as_mut().expect("a login").id = "U_lena".into();
+    ui.buffer();
+    ui.app.on_message(ToUi::Snapshot(Box::new(s)));
+    ui.blind_key(KeyCode::Tab);
+    assert!(!ui.shows("somebody else now"), "{}", ui.text());
+    ui.key(KeyCode::BackTab);
+    ui.blind_key(KeyCode::Char('Q'));
+    assert!(ui.shows("Q"), "{}", ui.text());
+    starts(&ui.ctrl('s'));
+}
+
+/// The engine would refuse it, and only after a sync the login can be there.
+#[test]
+fn without_a_known_login_on_github_nothing_is_handed_over() {
+    let mut s = snapshot();
+    s.github_me = None;
+    let mut ui = on_story_of(s);
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(both())));
+    starts_nothing(&mut ui, "who is logged in to GitHub");
+
+    show(&mut ui, snapshot());
+    says(&ui, "On GitHub, it acts as Alex");
+    assert!(!words(&ui).contains("who is logged in"), "{}", ui.text());
+    assert!(!words(&ui).contains("somebody else"), "{}", ui.text());
+    let me = snapshot().github_me.map(|me| me.id);
+    assert_eq!(hands_over(&mut ui).1.me, me);
+}
+
+#[track_caller]
+fn starts_nothing(ui: &mut Ui, why: &str) {
+    ui.click(LIVE);
+    says(ui, why);
+    assert_eq!(ui.ctrl('s'), []);
+}
+
+/// Even where all the other texts stand too.
+#[test]
+fn in_a_small_window_the_whole_reason_of_a_refusal_is_there() {
+    let mut offer = both();
+    offer.repos[0].has_tests = false;
+    let mut ui = with_form(offer);
+    ui.size = (80, 24);
+    ui.key(KeyCode::Char('x'));
+    ui.ctrl('e');
+    ui.app.on_edited_text(Edited {
+        text: Some("Only read it.".into()),
+        ..Edited::default()
+    });
+    ui.click(LIVE);
+    says(&ui, "after 4 hours or $20");
+    let (id, _) = hands_over(&mut ui);
+    let why = "An earlier work on the branch feat/PAY-155-cache-customer-lookup of \
+        shop/web-shop can't be read, so nobody knows how far it came. Look at that branch. If \
+        you want to begin anew, set another \"branch\" for this repo in your settings.";
+    ui.app
+        .on_message(outcome(id, ActionOutcome::Failed(why.into())));
+    says(&ui, why);
+    says(&ui, "On GitHub, it acts as Alex");
+    says(&ui, "Your settings name no test command for this repo");
+    says(&ui, "This one doesn't get what you wrote");
+
+    // As soon as something else is chosen, all of it is there to agree to.
+    ui.click("shop/billing-api");
+    says(&ui, "after 4 hours or $20");
+}
+
 /// Some can only work in one of the two ways.
 #[test]
 fn an_agent_that_cant_work_that_way_says_why() {
@@ -275,6 +401,18 @@ fn no_agent_is_offered_for_a_story_that_one_builds_already() {
     let ui = after_a_move(with(Phase::Queued));
     assert!(!offers_agent(&ui), "{}", ui.text());
     let ui = after_a_move(with(Phase::Dropped));
+    assert!(offers_agent(&ui), "{}", ui.text());
+
+    // A story of the same name on another site is another one.
+    let ui = after_a_move(|s| {
+        with(Phase::Queued)(s);
+        let works = s.works.as_mut().expect("works");
+        works[0].account = Some(JiraAccount {
+            site: "other.example.com".into(),
+            email: "alex@example.com".into(),
+            board: 1,
+        });
+    });
     assert!(offers_agent(&ui), "{}", ui.text());
 }
 
