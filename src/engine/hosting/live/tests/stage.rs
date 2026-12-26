@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::agent::live::{LiveAgents, LiveJob, LiveLogin, NotOpened, Opened};
 use crate::agent::{AgentPlace, Logins};
 use crate::config::Config;
+use crate::domain::Reviewer;
 use crate::domain::fixtures::key;
 use crate::domain::work::{HandOver, WorkPlace, WorkRequest};
 use crate::domain::{
@@ -399,6 +400,11 @@ impl Stage {
             agent: Some("claude".into()),
             model: None,
             branch: branch.into(),
+            reviewer: Reviewer {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                model: None,
+            },
         }
     }
 

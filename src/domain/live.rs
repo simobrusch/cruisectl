@@ -52,9 +52,26 @@ pub struct AgentKind {
     pub model: Option<String>,
     /// Why it can't start there in a terminal.
     pub why_not: Option<String>,
-    /// The model with which it works there by itself, if the settings name one, or why it
-    /// can't.
-    pub by_itself: Result<Option<String>, String>,
+    /// How it works there by itself, or why it can't.
+    pub by_itself: Result<Alone, String>,
+}
+
+/// How an agent builds a story by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alone {
+    /// If the settings name one.
+    pub model: Option<String>,
+    pub reviewer: Reviewer,
+}
+
+/// The agent that reviews what one by itself has built. It sees the code too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewer {
+    /// As in the settings. It can be the same program.
+    pub id: String,
+    /// For the user.
+    pub name: String,
+    pub model: Option<String>,
 }
 
 /// What the user has agreed to. If anything of it isn't so any more, nothing starts.

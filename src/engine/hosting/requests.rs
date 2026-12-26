@@ -4,7 +4,7 @@ use jiff::Timestamp;
 
 use super::Host;
 use super::live::is_taken;
-use super::reviewer::reviewer_of;
+use super::reviewer::review_after;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
@@ -21,7 +21,7 @@ use crate::store::Beside;
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Close the form and press s to see it again.";
-const OTHER_OFFER: &str = "The branch or the model changed, so no agent has begun. Close the form and press s to see it again.";
+const OTHER_OFFER: &str = "The branch, an agent or a model changed, so no agent has begun. Close the form and press s to see it again.";
 const OTHER_QUESTION: &str =
     "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
@@ -66,8 +66,7 @@ impl Engine {
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
         let model = model_of(&config, repo, &agent)?;
         // It comes only after the push, which is too late to hear that it can't work.
-        let reviewer = reviewer_of(&config, repo, &agent)?;
-        model_of(&config, repo, &reviewer)?;
+        let reviewer = review_after(&config, repo, &agent)?;
         let story = self.story_for(&order)?;
         let name = repo.github.clone().unwrap_or(order.repo);
         let live = host.live.as_ref();
@@ -83,7 +82,9 @@ impl Engine {
             branch.map_err(|error| error.to_string())
         };
         let branch = kept.unwrap_or_else(usual)?;
-        if (&branch, &model) != (&order.branch, &order.model) {
+        let is_as_seen =
+            branch == order.branch && model == order.model && reviewer == order.reviewer;
+        if !is_as_seen {
             return Err(OTHER_OFFER.into());
         }
         // Whoever asks for the branch afterwards finds the work.
