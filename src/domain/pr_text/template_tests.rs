@@ -2,6 +2,7 @@ use pulldown_cmark::{Event, Options, Parser};
 
 use super::*;
 use crate::domain::pr_text::add_part;
+use crate::domain::pr_text::private::nothing_private;
 
 const USUAL: &str = "\
 <!-- The title is short -->
@@ -31,7 +32,7 @@ fn section(heading: &str, text: &str) -> Section {
 }
 
 fn filled(template: &str, sections: &[Section]) -> Filled {
-    fill(Template::Text(template), sections)
+    fill(Template::Text(template), sections, &nothing_private())
 }
 
 fn text(template: &str) -> String {
@@ -133,7 +134,7 @@ fn a_heading_that_is_not_there_changes_nothing() {
     let filled = filled(USUAL, &sections);
     assert_eq!(filled.text, USUAL);
     assert_eq!(filled.state, Filling::Empty { has_boxes: true });
-    let none = super::fill(Template::Text("Words"), &sections);
+    let none = fill(Template::Text("Words"), &sections, &nothing_private());
     assert_eq!(none.state, Filling::Empty { has_boxes: false });
 }
 
@@ -248,7 +249,7 @@ fn the_reason_for_no_template_is_told() {
         (Template::Several, Filling::Several),
         (Template::Unread, Filling::Unread),
     ] {
-        let filled = fill(template, &[section("a", "b")]);
+        let filled = fill(template, &[section("a", "b")], &nothing_private());
         assert_eq!(
             filled,
             Filled {

@@ -10,6 +10,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use super::code::{fenced, span};
 use super::confidential::{without_homes, without_secrets, without_tokens};
 use super::part::without_marks;
+use super::private::Private;
 use super::quiet::quiet;
 use crate::clean::clean_lines;
 
@@ -28,25 +29,36 @@ const FOOTERS: [&str; 5] = [
     "request-checks",
 ];
 
-/// `None` if it says nothing. At most `most` characters come back.
-pub(super) fn said(text: &str, most: usize) -> Option<String> {
+/// What is left of the words of an agent.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Said {
+    Nothing,
+    Words(String),
+    /// Something private could still be read in them, so nobody gets them.
+    Withheld,
+}
+
+/// At most `most` characters come back.
+pub(super) fn said(text: &str, most: usize, private: &Private<'_>) -> Said {
     let end = text.char_indices().nth(most.saturating_mul(READ));
-    let mut writer = Writer {
-        is_cut: end.is_some(),
-        ..Writer::default()
-    };
+    let mut writer = Writer::new(private);
+    writer.is_cut = end.is_some();
     // Half of a secret couldn't be known by its looks, so the last word goes too.
     let text = end.map_or(text, |(end, _)| {
         let end = text[..end].rfind(char::is_whitespace);
         &text[..end.unwrap_or_default()]
     });
-    let text = clean_lines(&without_secrets(text).replace('\t', "    "));
+    let text = clean_lines(&without_secrets(&private.without_folders(text)).replace('\t', "    "));
     let options = Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     for event in Parser::new_ext(&text, options) {
         writer.take(event);
     }
     writer.end_line();
-    writer.written(most)
+    match writer.written(most) {
+        None => Said::Nothing,
+        Some(words) if private.count_in(&words) > 0 => Said::Withheld,
+        Some(words) => Said::Words(words),
+    }
 }
 
 /// A paragraph or a block of code.
@@ -96,24 +108,20 @@ struct List {
 enum Piece {
     Text(String),
     Code(String),
+    /// Of a link. A reader on GitHub doesn't see it between the words.
+    Address(String),
 }
 
 impl Piece {
     fn text(&self) -> &str {
         match self {
-            Self::Text(text) | Self::Code(text) => text,
-        }
-    }
-
-    fn into_text(self) -> String {
-        match self {
-            Self::Text(text) | Self::Code(text) => text,
+            Self::Text(text) | Self::Code(text) | Self::Address(text) => text,
         }
     }
 }
 
-#[derive(Default)]
-struct Writer {
+struct Writer<'a> {
+    private: &'a Private<'a>,
     blocks: Vec<Block>,
     items: Vec<Item>,
     lists: Vec<List>,
@@ -129,7 +137,22 @@ struct Writer {
     is_cut: bool,
 }
 
-impl Writer {
+impl<'a> Writer<'a> {
+    fn new(private: &'a Private<'a>) -> Self {
+        Self {
+            private,
+            blocks: Vec::new(),
+            items: Vec::new(),
+            lists: Vec::new(),
+            line: Vec::new(),
+            links: Vec::new(),
+            code: None,
+            rows: Vec::new(),
+            cells: Vec::new(),
+            is_cut: false,
+        }
+    }
+
     fn take(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => self.start(tag),
@@ -195,19 +218,19 @@ impl Writer {
                 };
                 let words: String = self.line[start..].iter().map(Piece::text).collect();
                 if words != address {
-                    let start = Piece::Text(" (".into());
-                    let end = Piece::Text(")".into());
-                    self.line.extend([start, Piece::Code(address), end]);
+                    self.line.push(Piece::Address(address));
                 }
             }
             TagEnd::Emphasis | TagEnd::Strong => {}
             TagEnd::CodeBlock | TagEnd::HtmlBlock => {
                 let code = self.code.take().unwrap_or_default();
+                let code = self.private.taken_out(&code);
                 let lines = code.trim_end().split('\n').map(code_line);
                 self.add(lines.collect(), true);
             }
             TagEnd::TableCell => {
-                let cell: String = self.line.drain(..).map(Piece::into_text).collect();
+                let line = self.public_line();
+                let cell: String = line.iter().map(Piece::text).collect();
                 self.cells.push(cell);
             }
             TagEnd::TableHead => {
@@ -235,13 +258,42 @@ impl Writer {
 
     fn end_row(&mut self) {
         let cells = std::mem::take(&mut self.cells);
-        self.rows
-            .push(code_line(&format!("| {} |", cells.join(" | "))));
+        let row = format!("| {} |", cells.join(" | "));
+        self.rows.push(code_line(&self.private.taken_out(&row)));
+    }
+
+    /// The words so far without what is private. If there was something, the rest loses its
+    /// code, since the private words can begin and end anywhere.
+    fn public_line(&mut self) -> Vec<Piece> {
+        let line = std::mem::take(&mut self.line);
+        let (addresses, words): (Vec<_>, Vec<_>) = line
+            .iter()
+            .partition(|piece| matches!(piece, Piece::Address(_)));
+        let all: String = words.into_iter().map(Piece::text).collect();
+        let public = self.private.taken_out(&all);
+        let pieces = if public == all {
+            line
+        } else {
+            let addresses = addresses.into_iter().map(Piece::text);
+            let addresses = addresses.map(|address| Piece::Address(address.into()));
+            std::iter::once(Piece::Text(public))
+                .chain(addresses)
+                .collect()
+        };
+        let written = pieces.into_iter().flat_map(|piece| match piece {
+            Piece::Address(address) => vec![
+                Piece::Text(" (".into()),
+                Piece::Code(self.private.taken_out(&address)),
+                Piece::Text(")".into()),
+            ],
+            piece => vec![piece],
+        });
+        written.collect()
     }
 
     /// The paragraph is over.
     fn end_line(&mut self) {
-        let words = words(std::mem::take(&mut self.line));
+        let words = words(self.public_line());
         if !words.is_empty() {
             self.add(words, false);
         }
@@ -332,7 +384,7 @@ fn words(line: Vec<Piece>) -> Vec<String> {
     };
     for piece in line {
         match piece {
-            Piece::Code(code) => last(&mut words, Piece::Code(code)),
+            Piece::Code(code) | Piece::Address(code) => last(&mut words, Piece::Code(code)),
             Piece::Text(text) => {
                 for (at, part) in text.split(char::is_whitespace).enumerate() {
                     if at > 0 {
@@ -409,7 +461,7 @@ fn written(word: &[Piece], is_first: bool) -> String {
     }
     let parts = word.iter().map(|piece| match piece {
         Piece::Text(text) => text.clone(),
-        Piece::Code(code) => span(code),
+        Piece::Code(code) | Piece::Address(code) => span(code),
     });
     parts.collect()
 }

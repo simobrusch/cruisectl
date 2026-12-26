@@ -90,9 +90,12 @@ pub struct ToldStory {
     /// was told so then, and the user has to hear it too.
     #[serde(default)]
     pub changed: Option<Timestamp>,
+    /// All others that it has had since the agent began. The agent can still use them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_titles: Vec<String>,
 }
 
-/// Without the title, which is confidential.
+/// Without the titles, which are confidential.
 impl fmt::Debug for ToldStory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToldStory")

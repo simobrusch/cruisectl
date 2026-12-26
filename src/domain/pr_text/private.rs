@@ -1,8 +1,19 @@
 //! Leaves out of the words of an agent what only this computer or this story knows: the
-//! folders of the work, and where a repository is public, the title of the story and the
-//! address of Jira.
+//! folders of the work, the logins, and where a repository is public, the title of the story
+//! and the address of Jira.
 //!
-//! The agent is told to leave them out, but it can be led by what it has read.
+//! The agent is told to leave them out, but it can be led by what it has read. Its words are
+//! read as Markdown, so a private word can be hidden in the signs of Markdown and show up
+//! again on GitHub. So the words are taken out of what a reader would see, and at the end the
+//! whole text is looked through once more in all ways to read it.
+
+use std::fmt;
+use std::ops::Range;
+
+use icu_normalizer::ComposingNormalizerBorrowed;
+use pulldown_cmark::{Event, Options, Parser, Tag};
+
+use crate::clean::clean_lines;
 
 /// Stands for the folder itself.
 const WORK: &str = "(work folder)";
@@ -20,7 +31,7 @@ pub struct Places {
 
 /// A path in the work folder or a copy starts at the folder, and one in the home folder
 /// with `~`.
-pub fn without_places(text: &str, places: &Places) -> String {
+fn without_places(text: &str, places: &Places) -> String {
     // They can lie in the home folder, and nobody would find them without its name.
     let text = without(text, &places.work, false, WORK);
     let text = without(&text, &places.copies, true, WORK);
@@ -98,38 +109,249 @@ fn is_path(text: &str) -> bool {
 /// What a public repository must not get to know.
 #[derive(Clone, Copy, Debug)]
 pub struct StoryNames<'a> {
-    pub key: &'a str,
-    pub title: &'a str,
+    /// All that the story had since the agent knows it.
+    pub titles: &'a [String],
     /// The host of Jira, such as `shop.atlassian.net`.
     pub site: Option<&'a str>,
 }
 
-/// The text without the title of the story and without addresses of Jira.
-pub fn without_story(text: &str, story: &StoryNames<'_>) -> String {
-    let text = match story.site.map(str::trim).filter(|site| !site.is_empty()) {
+/// All that a text for others must not tell.
+#[derive(Clone, Copy)]
+pub struct Private<'a> {
+    pub places: &'a Places,
+    /// `None` where the story may be told.
+    pub story: Option<StoryNames<'a>>,
+    /// Takes the logins out of a text that only the engine knows.
+    pub without_logins: &'a dyn Fn(&str) -> String,
+}
+
+impl fmt::Debug for Private<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Private").finish_non_exhaustive()
+    }
+}
+
+/// How often a text that is read as Markdown is read again. Code can show signs of Markdown
+/// or HTML that a reader easily sees through.
+const READINGS: usize = 3;
+
+impl Private<'_> {
+    /// Only without the names of folders. Unlike the rest, a path can lose its start before
+    /// Markdown is read.
+    pub(super) fn without_folders(&self, text: &str) -> String {
+        without_places(text, self.places)
+    }
+
+    /// The text without all that is private, as far as it is there in plain words.
+    pub fn taken_out(&self, text: &str) -> String {
+        let text = without_places(&clean_lines(text), self.places);
+        let text = match &self.story {
+            Some(story) => without_story(&text, story),
+            None => text,
+        };
+        (self.without_logins)(&text)
+    }
+
+    /// Whether a title of the agent says nothing of its own, or what must stay here. Here a
+    /// title with a single word counts too.
+    pub fn is_title_of_story(&self, title: &str) -> bool {
+        let titles = self.story.map_or(&[][..], |story| story.titles);
+        ways_to_read(title).iter().any(|text| {
+            let words = words(text);
+            let mut titles = titles.iter().map(|title| joined(title));
+            titles.any(|title| !title.is_empty() && find(&words, &title, 0).is_some())
+        })
+    }
+
+    /// How often one can read something private in this Markdown.
+    pub fn count_in(&self, markdown: &str) -> usize {
+        ways_to_read(markdown)
+            .iter()
+            .map(|text| self.count_as_it_is(text))
+            .sum()
+    }
+
+    fn count_as_it_is(&self, text: &str) -> usize {
+        let is_changed = [
+            without_places(text, self.places),
+            (self.without_logins)(text),
+        ];
+        let mut count = is_changed.iter().filter(|other| *other != text).count();
+        let Some(story) = &self.story else {
+            return count;
+        };
+        let words = words(text);
+        let titles = story.titles.iter().filter(|title| is_telling(title));
+        let site = story.site.into_iter().map(joined);
+        for private in titles.map(|title| joined(title)).chain(site) {
+            let mut from = 0;
+            while let Some(found) = find(&words, &private, from) {
+                count += 1;
+                from = found.end;
+            }
+        }
+        count
+    }
+}
+
+/// The text as it is, and as a reader of it sees it.
+fn ways_to_read(markdown: &str) -> Vec<String> {
+    let mut texts = vec![clean_lines(markdown)];
+    for _ in 0..READINGS {
+        let read = texts.last().map(|text| clean_lines(&read(text)));
+        match read.filter(|read| texts.last() != Some(read)) {
+            Some(read) => texts.push(read),
+            None => break,
+        }
+    }
+    let addresses = texts.iter().filter(|text| text.contains('%'));
+    let addresses: Vec<String> = addresses.map(|text| without_percents(text)).collect();
+    // One stays where it escapes nothing, and everybody reads on after it.
+    let escaped = texts.iter().filter(|text| text.contains('\\'));
+    let escaped: Vec<String> = escaped.map(|text| text.replace('\\', "")).collect();
+    [texts, addresses, escaped].concat()
+}
+
+/// Only the words, with the addresses of links at the end.
+fn read(markdown: &str) -> String {
+    let mut text = String::new();
+    let mut addresses = String::new();
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
+        match event {
+            Event::Text(part) | Event::Code(part) => text += &part,
+            Event::SoftBreak | Event::HardBreak | Event::Rule => text.push('\n'),
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                addresses.push('\n');
+                addresses += &dest_url;
+            }
+            // These are inside of a word.
+            Event::Start(Tag::Emphasis | Tag::Strong) => {}
+            Event::Start(_) => text.push('\n'),
+            _ => {}
+        }
+    }
+    text + "\n" + &addresses
+}
+
+/// With the signs that an address names by their number, such as `%2E` for a full stop.
+fn without_percents(text: &str) -> String {
+    let mut parts = text.split('%');
+    let mut plain = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let sign = part
+            .get(..2)
+            .and_then(|sign| u8::from_str_radix(sign, 16).ok());
+        match sign.filter(u8::is_ascii) {
+            Some(sign) => {
+                plain.push(char::from(sign));
+                plain += &part[2..];
+            }
+            None => {
+                plain.push('%');
+                plain += part;
+            }
+        }
+    }
+    plain
+}
+
+/// Letters and digits that belong together, each with its place in the text. Other ways to
+/// write the same letters don't count, such as large ones.
+struct Word {
+    at: Range<usize>,
+    letters: String,
+}
+
+fn words(text: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let mut start = None;
+    let ends = text.char_indices().chain([(text.len(), ' ')]);
+    for (at, sign) in ends {
+        // Marks above a letter can stand behind it.
+        let is_part = sign.is_alphanumeric() || matches!(sign, '\u{300}'..='\u{36f}');
+        match (start, is_part) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                words.push(Word {
+                    at: from..at,
+                    letters: letters(&text[from..at]),
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+fn letters(word: &str) -> String {
+    let word = ComposingNormalizerBorrowed::new_nfkc().normalize(word);
+    word.to_lowercase()
+}
+
+/// All words of a text without what is between them.
+fn joined(text: &str) -> String {
+    words(text).into_iter().map(|word| word.letters).collect()
+}
+
+/// Which words from this one on have these letters together. Whatever is between them and
+/// wherever they are split, a reader sees the same.
+fn find(words: &[Word], letters: &str, from: usize) -> Option<Range<usize>> {
+    let starts_at = |start: usize| {
+        let mut rest = letters;
+        for (at, word) in words.iter().enumerate().skip(start) {
+            rest = rest.strip_prefix(&*word.letters)?;
+            if rest.is_empty() {
+                return Some(start..at + 1);
+            }
+        }
+        None
+    };
+    (from..words.len()).find_map(starts_at)
+}
+
+/// A single word is too common to tell about the story.
+fn is_telling(title: &str) -> bool {
+    words(title).len() > 1
+}
+
+/// The text without the titles of the story and without addresses of Jira.
+fn without_story(text: &str, story: &StoryNames<'_>) -> String {
+    let mut text = match story.site.map(str::trim).filter(|site| !site.is_empty()) {
         Some(site) => without_site(text, site),
         None => text.into(),
     };
-    // A single word is too common.
-    let title: Vec<&str> = story.title.split_whitespace().collect();
-    if title.len() < 2 {
-        return text;
+    let mut titles: Vec<&String> = story.titles.iter().filter(|x| is_telling(x)).collect();
+    // One can be the start of another.
+    titles.sort_by_key(|title| std::cmp::Reverse(title.len()));
+    for title in titles {
+        text = without_title(&text, title);
     }
-    replaced(&text, &title, "the story")
+    text
 }
 
-/// Whether a title of the agent says nothing of its own, or what must stay here.
-pub fn repeats_story(title: &str, story: &StoryNames<'_>) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        let words = words.filter(|word| !word.is_empty());
-        words.map(str::to_lowercase).collect()
-    };
-    let (own, theirs) = (words(title), words(story.title));
-    if theirs.is_empty() {
-        return false;
+fn without_title(text: &str, title: &str) -> String {
+    let words = words(text);
+    let letters = joined(title);
+    let title = title.trim();
+    // Signs around the words of a title belong to it, such as a bracket at its end.
+    let is_letter = |c: char| c.is_alphanumeric();
+    let start = &title[..title.find(is_letter).unwrap_or_default()];
+    let end = title.trim_end_matches(|c| !is_letter(c));
+    let end = &title[end.len()..];
+    let mut safe = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(found) = find(&words, &letters, from) {
+        let before = &text[done..words[found.start].at.start];
+        safe += before.strip_suffix(start).unwrap_or(before);
+        safe += "the story";
+        done = words[found.end - 1].at.end;
+        if text[done..].starts_with(end) {
+            done += end.len();
+        }
+        from = found.end;
     }
-    own.windows(theirs.len()).any(|part| part == theirs)
+    safe + &text[done..]
 }
 
 /// Whole addresses, since the rest of one tells about the story too.
@@ -159,46 +381,19 @@ fn without_site(text: &str, site: &str) -> String {
     safe + &text[done..]
 }
 
-/// Replaces these words, however they are written and whatever space is between them.
-fn replaced(text: &str, words: &[&str], with: &str) -> String {
-    let mut safe = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut is_start = true;
-    while let Some(sign) = rest.chars().next() {
-        if let Some(size) = is_start.then(|| starts_with(rest, words)).flatten() {
-            safe += with;
-            rest = &rest[size..];
-            is_start = false;
-            continue;
-        }
-        safe.push(sign);
-        is_start = !sign.is_alphanumeric();
-        rest = &rest[sign.len_utf8()..];
+/// For tests that are about something else.
+#[cfg(test)]
+pub(super) fn nothing_private() -> Private<'static> {
+    static NOWHERE: Places = Places {
+        work: Vec::new(),
+        copies: Vec::new(),
+        home: Vec::new(),
+    };
+    Private {
+        places: &NOWHERE,
+        story: None,
+        without_logins: &|text| text.into(),
     }
-    safe
-}
-
-/// How long these words are at the start of the text.
-fn starts_with(text: &str, words: &[&str]) -> Option<usize> {
-    let mut rest = text;
-    for (at, word) in words.iter().enumerate() {
-        if at > 0 {
-            let after = rest.trim_start();
-            if after.len() == rest.len() {
-                return None;
-            }
-            rest = after;
-        }
-        for wanted in word.chars() {
-            let sign = rest.chars().next()?;
-            if !sign.to_lowercase().eq(wanted.to_lowercase()) {
-                return None;
-            }
-            rest = &rest[sign.len_utf8()..];
-        }
-    }
-    let is_over = !rest.starts_with(char::is_alphanumeric);
-    is_over.then(|| text.len() - rest.len())
 }
 
 #[cfg(test)]

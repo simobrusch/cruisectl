@@ -1,7 +1,8 @@
 //! What cruisectl knows about a pull request, and what the agent says about it.
 
 use super::code::span;
-use super::said::said;
+use super::private::Private;
+use super::said::{Said, said};
 use crate::domain::Sha;
 
 /// In characters.
@@ -21,6 +22,8 @@ pub struct SummaryFacts<'a> {
     pub is_clean: bool,
     /// The agent's own words.
     pub said: Option<&'a str>,
+    /// Whether nobody may get them, since something private is in them.
+    pub is_withheld: bool,
 }
 
 /// How our own run of the tests ended.
@@ -57,7 +60,7 @@ pub struct Count {
 
 /// First what cruisectl knows, then the words of the agent below a heading of their own. They
 /// can have none, so they can't pass for ours.
-pub fn summary(facts: &SummaryFacts<'_>) -> String {
+pub fn summary(facts: &SummaryFacts<'_>, private: &Private<'_>) -> String {
     let commit: String = facts.commit.0.chars().take(SHORT).collect();
     let tests = match facts.tests {
         TestsRun::Passed => "The tests passed on the computer of the person who started the agent.",
@@ -78,11 +81,20 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
         "### Checked at commit {}\n\n{points}{reviewed}",
         span(&commit)
     );
-    match facts.said.and_then(|words| said(words, MOST_SAID)) {
-        Some(words) => format!(
+    let words = match facts.said {
+        _ if facts.is_withheld => Said::Withheld,
+        Some(words) => said(words, MOST_SAID, private),
+        None => Said::Nothing,
+    };
+    match words {
+        Said::Words(words) => format!(
             "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"
         ),
-        None => text,
+        Said::Withheld => format!(
+            "{text}\n### What the agent says\n\ncruisectl left its words out, since they tell \
+             something that isn't public.\n"
+        ),
+        Said::Nothing => text,
     }
 }
 
@@ -136,6 +148,7 @@ fn reviewed(review: SecondReview) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::private::nothing_private;
     use super::*;
 
     fn with(change: impl FnOnce(&mut SummaryFacts<'_>)) -> String {
@@ -147,9 +160,10 @@ mod tests {
             reviewed: None,
             is_clean: false,
             said: None,
+            is_withheld: false,
         };
         change(&mut facts);
-        summary(&facts)
+        summary(&facts, &nothing_private())
     }
 
     #[test]
@@ -314,7 +328,10 @@ Cards are checked by `@anna`.
             reviewed: None,
             is_clean: false,
             said: None,
+            is_withheld: false,
         };
-        assert!(summary(&facts).starts_with("### Checked at commit ``a`@anna``\n"));
+        assert!(
+            summary(&facts, &nothing_private()).starts_with("### Checked at commit ``a`@anna``\n")
+        );
     }
 }

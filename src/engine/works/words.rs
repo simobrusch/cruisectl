@@ -272,11 +272,17 @@ impl Words {
         } else {
             before.and_then(|before| before.changed)
         };
-        let title = story.title.clone();
+        let mut other_titles = before.map_or_else(Vec::new, |before| {
+            let mut titles = before.other_titles.clone();
+            titles.push(before.title.clone());
+            titles
+        });
+        other_titles.retain(|title| *title != story.title);
         let told = ToldStory {
-            title,
+            title: story.title.clone(),
             print,
             changed,
+            other_titles,
         };
         (told, has_changed)
     }
@@ -415,7 +421,10 @@ impl Script for Words {
         // A push hardly waits for it. Whoever reviews the change reads the story anyway.
         let story = timeout(LOOK, self.sources.story(saved)).await.ok()?.ok()?;
         let (now, has_changed) = self.told(saved, &story);
-        let before = saved.beside.told.clone()?;
+        let mut before = saved.beside.told.clone()?;
+        if now.title != before.title && !before.other_titles.contains(&now.title) {
+            before.other_titles.push(now.title);
+        }
         // The next agent still has to hear of it.
         has_changed.then_some(ToldStory {
             changed: now.changed,

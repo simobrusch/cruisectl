@@ -11,19 +11,19 @@ use crate::ports::NamedTemplate;
 use crate::secrets::Secret;
 use crate::store::ToldStory;
 
-const TITLE: &str = "Pay by card";
+pub(super) const TITLE: &str = "Pay by card";
 const PAGE: &str = "https://shop.atlassian.net/browse/PAY-1";
 const NOT_YET: &str = "This version of cruisectl can't do that yet";
 
 /// A plan in which the commits have this message.
-fn with_message(message: &str) -> Plan {
+pub(super) fn with_message(message: &str) -> Plan {
     Plan {
         message: Some(message.into()),
         ..Plan::default()
     }
 }
 
-fn says(pull_request: &Value) -> Turn {
+pub(super) fn says(pull_request: &Value) -> Turn {
     let answer = json!({ "pull_request": pull_request, "cannot": null });
     Turn {
         adds: "+form",
@@ -32,7 +32,7 @@ fn says(pull_request: &Value) -> Turn {
 }
 
 /// Words of an agent that did as it was told.
-fn usual() -> Value {
+pub(super) fn usual() -> Value {
     json!({
         "title": "Add a form for cards",
         "summary": "The form sends the number of the card.",
@@ -41,7 +41,7 @@ fn usual() -> Value {
 }
 
 /// The pull request that a work opens after this turn of its agent.
-async fn opened(plan: Plan, turn: Turn, change: impl FnOnce(&Team)) -> FakePr {
+pub(super) async fn opened(plan: Plan, turn: Turn, change: impl FnOnce(&Team)) -> FakePr {
     let team = Team::new([Turn::plans(), turn]);
     change(&team);
     let stage = Stage::with_team(plan, settings(), Some(team));
@@ -234,6 +234,7 @@ async fn part_of(change: impl FnOnce(&mut SavedWork)) -> String {
         title: TITLE.into(),
         print: Fingerprint::of_details(&samples::details()),
         changed: None,
+        other_titles: Vec::new(),
     });
     change(&mut saved);
     match words(&stage).deed(&saved, &record).await {
@@ -242,9 +243,9 @@ async fn part_of(change: impl FnOnce(&mut SavedWork)) -> String {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_reason_for_a_weakened_check_tells_nothing_private() {
-    let part = part_of(|saved| {
+/// Our part, for a weakened check that the user has accepted with this reason.
+async fn part_with(reason: &str) -> String {
+    part_of(|saved| {
         let WeakChange::Check(weak) = weak_change("w1") else {
             panic!("a check");
         };
@@ -252,19 +253,27 @@ async fn the_reason_for_a_weakened_check_tells_nothing_private() {
             was: "let password = \"hunter22\";".into(),
             ..weak
         });
-        let reason = "Pay by card needs it, see /home/alex/notes.md.".into();
         let agreed = Some(Agreed {
-            reason,
+            reason: reason.into(),
             at: fixtures::at(1),
         });
         saved.beside.weakened = Some(vec![SeenChange { change, agreed }]);
     })
-    .await;
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_reason_for_a_weakened_check_tells_nothing_private() {
+    let part = part_with("Pay by card needs it, see /home/alex/notes.md.").await;
     assert!(
         part.contains("the story needs it, see ~/notes.md."),
         "{part}"
     );
     assert!(part.contains("let password = \"***\";"), "{part}");
+
+    let part = part_with("Pay by ca<b></b>rd needs it.").await;
+    let left_out = "Accepted because: `(left out, since it tells something that isn't public)`";
+    assert!(part.contains(left_out), "{part}");
 }
 
 /// Colleagues could think that nobody has looked at it, or that all is fine.
@@ -380,7 +389,7 @@ async fn nothing_is_pushed_under_another_login() {
 }
 
 /// What the log says about the steps that changed the description.
-fn told(stage: &Stage, id: WorkId) -> Vec<Yield> {
+pub(super) fn told(stage: &Stage, id: WorkId) -> Vec<Yield> {
     let steps = stage.steps(id);
     let describes = |step: Uuid| {
         steps.iter().any(|line| {
@@ -401,7 +410,7 @@ fn told(stage: &Stage, id: WorkId) -> Vec<Yield> {
     ends.collect()
 }
 
-fn is_noted(done: &Yield, part: &str) -> bool {
+pub(super) fn is_noted(done: &Yield, part: &str) -> bool {
     matches!(done, Yield::Noted(words) if words.contains(part))
 }
 

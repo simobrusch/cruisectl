@@ -20,6 +20,7 @@
 mod accepted;
 mod code;
 mod confidential;
+mod keyless;
 mod naming;
 mod ours;
 mod part;
@@ -35,7 +36,7 @@ pub use accepted::accepted;
 pub use naming::{Naming, name};
 pub use ours::{PartFacts, our_part};
 pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
-pub use private::{Places, StoryNames, repeats_story, without_places, without_story};
+pub use private::{Places, Private, StoryNames};
 pub use reviewed::{Reviewed, reviewed};
 pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
 pub use template::{

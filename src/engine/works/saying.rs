@@ -70,18 +70,6 @@ impl Saying {
         saying.unwrap_or_default()
     }
 
-    /// With each of its texts changed by this.
-    pub fn map(self, change: impl Fn(&str) -> String) -> Self {
-        let sections = self.sections.iter();
-        Self {
-            title: self.title.as_deref().map(&change),
-            summary: self.summary.as_deref().map(&change),
-            sections: sections
-                .map(|(heading, text)| (heading.clone(), change(text)))
-                .collect(),
-        }
-    }
-
     pub fn sections(&self) -> Vec<Section> {
         let sections = self.sections.iter().map(|(heading, text)| Section {
             heading: heading.clone(),

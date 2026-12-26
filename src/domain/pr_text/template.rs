@@ -9,8 +9,9 @@ use std::fmt;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use super::part::without_marks;
+use super::private::Private;
 use super::quiet::{calls_nobody, quiet};
-use super::said::said;
+use super::said::{Said, said};
 use crate::clean::{clean, clean_lines};
 
 /// In characters. Together with our own part, all has to fit into what GitHub takes.
@@ -161,7 +162,7 @@ pub fn headings(template: &str) -> Vec<String> {
 
 /// The template with the words of the agent. Of those for a heading that isn't there,
 /// nothing is used.
-pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
+pub fn fill(template: Template<'_>, sections: &[Section], private: &Private<'_>) -> Filled {
     let without = |state| Filled {
         text: String::new(),
         state,
@@ -195,8 +196,8 @@ pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
         let section = sections.iter_mut().find(is_for_it).and_then(Option::take);
         let words = section
             .filter(|_| left >= LEAST)
-            .and_then(|section| said(&section.text, left.min(MOST_OF_ONE)));
-        let Some(words) = words else {
+            .map(|section| said(&section.text, left.min(MOST_OF_ONE), private));
+        let Some(Said::Words(words)) = words else {
             empty.push(name);
             continue;
         };

@@ -13,14 +13,17 @@ use super::test_run;
 use super::words::{LOOK, Words, unread};
 use crate::domain::PartHash;
 use crate::domain::pr_text::{
-    Filling, Naming, PartFacts, Places, SecondReview, StoryNames, SummaryFacts, Template,
-    TemplateAt, TitleStory, accepted, add_part, choose_template, fill, headings, name, our_part,
-    summary, without_places, without_story,
+    Filled, Filling, Naming, PartFacts, Places, Private, SecondReview, StoryNames, SummaryFacts,
+    Template, TemplateAt, TitleStory, accepted, add_part, choose_template, fill, headings, name,
+    our_part, summary,
 };
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::StepRecord;
 use crate::ports::{AboutRepo, LoopDeed};
 use crate::store::{Loaded, Note, NoteKind, SavedWork};
+
+/// Stands for a reason of the user in which something private could still be read.
+const NO_REASON: &str = "(left out, since it tells something that isn't public)";
 
 /// What the settings and Jira say for the pull request of a work.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -123,15 +126,19 @@ impl Words {
             RepoTemplate::Several => Template::Several,
             RepoTemplate::Unread => Template::Unread,
         };
-        let filled = fill(template, &facts.saying().sections());
-        let part = facts.part(record, Some(&filled.state))?;
-        let body = add_part(&filled.text, &part);
+        let body = facts.harmless(|saying| {
+            let sections = saying.map(Saying::sections).unwrap_or_default();
+            let Filled { text, state } = facts.with_private(|x| fill(template, &sections, x));
+            let part = facts.part(record, Some(&state), saying)?;
+            let body = add_part(&facts.words.hidden.redact(&text), &part);
+            body.map_err(|why| last(why.to_string().trim_end_matches('.')))
+        })?;
         Ok(LoopDeed::Open {
             repo: saved.work.repo.clone(),
             branch: saved.work.branch.clone(),
             base,
             title: facts.name(),
-            body: body.map_err(|why| last(why.to_string().trim_end_matches('.')))?,
+            body,
         })
     }
 
@@ -147,7 +154,7 @@ impl Words {
         let facts = self.facts_for(saved, Some(about)).await?;
         Ok(LoopDeed::Describe {
             pr,
-            part: facts.part(record, None)?,
+            part: facts.harmless(|saying| facts.part(record, None, saying))?,
             was: PartHash(None),
         })
     }
@@ -198,63 +205,79 @@ impl Facts<'_> {
         told.map_or("", |told| &told.title)
     }
 
-    /// Something that a person or an agent wrote on this computer, for others.
-    fn for_others(&self, text: &str) -> String {
-        let text = without_places(text, &self.places);
-        let text = if self.tells_story() {
-            text
-        } else {
-            let story = StoryNames {
-                key: &self.saved.work.story.0,
-                title: self.story_title(),
-                site: self.site(),
-            };
-            without_story(&text, &story)
+    /// What the texts must not tell.
+    fn with_private<T>(&self, write: impl FnOnce(&Private<'_>) -> T) -> T {
+        let told = self.saved.beside.told.iter();
+        let titles = told.flat_map(|told| told.other_titles.iter().chain([&told.title]));
+        let titles: Vec<String> = titles.cloned().collect();
+        let story = StoryNames {
+            titles: &titles,
+            site: self.site(),
         };
-        self.words.hidden.redact(&text)
+        write(&Private {
+            places: &self.places,
+            story: (!self.tells_story()).then_some(story),
+            without_logins: &|text| self.words.hidden.redact(text),
+        })
     }
 
-    fn saying(&self) -> Saying {
-        Saying::of(&self.proof).map(|text| self.for_others(text))
+    /// The text with the words of the agent. If they bring something private along, the text
+    /// comes without them: what is on GitHub can't be taken back. What a repo has in its own
+    /// template is there anyway.
+    fn harmless(
+        &self,
+        write: impl Fn(Option<&Saying>) -> Result<String, Failure>,
+    ) -> Result<String, Failure> {
+        let with_words = write(Some(&Saying::of(&self.proof)))?;
+        let without = write(None)?;
+        let is_harmless = self
+            .with_private(|private| private.count_in(&with_words) <= private.count_in(&without));
+        Ok(if is_harmless { with_words } else { without })
     }
 
     /// The same for the pull request and the commits.
     fn name(&self) -> String {
-        // The name decides by itself what a title may say about the story, and has to see
-        // whether this one repeats it.
         let said = Saying::of(&self.proof).title;
-        let said = said.map(|said| without_places(&said, &self.places));
         let habit = self.about.as_ref().map(|about| about.titles.as_slice());
-        let name = name(&Naming {
-            story: TitleStory {
-                key: &self.saved.work.story.0,
-                title: self.story_title(),
-                kind: &self.means.kind,
-            },
-            site: self.site(),
-            tells_story: self.tells_story(),
-            said: said.as_deref(),
-            pattern: self.means.pattern.as_deref(),
-            habit: habit.unwrap_or_default(),
+        let story = TitleStory {
+            key: &self.saved.work.story.0,
+            title: self.story_title(),
+            kind: &self.means.kind,
+        };
+        let name = self.with_private(|private| {
+            name(&Naming {
+                story,
+                private,
+                said: said.as_deref(),
+                pattern: self.means.pattern.as_deref(),
+                habit: habit.unwrap_or_default(),
+            })
         });
         self.words.hidden.redact(&name)
     }
 
-    /// Our own part. `template` only comes with the first text.
-    fn part(&self, record: &StepRecord, template: Option<&Filling>) -> Result<String, Failure> {
+    /// Our own part. `template` only comes with the first text, and `saying` is missing if
+    /// nobody may get the words of the agent.
+    fn part(
+        &self,
+        record: &StepRecord,
+        template: Option<&Filling>,
+        saying: Option<&Saying>,
+    ) -> Result<String, Failure> {
         let (work, beside) = (&self.saved.work, &self.saved.beside);
         let head = record.before.head.as_ref();
         let head = head.ok_or_else(|| last("nobody knows which commit it is about"))?;
         let files = work.files.committed.as_ref();
-        let saying = self.saying();
-        let summary = summary(&SummaryFacts {
+        let facts = SummaryFacts {
             commit: head,
             tests: test_run::state(&self.proof, files),
             review: self.review(),
             reviewed: None,
             is_clean: work.described.as_ref() == Some(head),
-            said: saying.summary.as_deref(),
-        });
+            said: saying.and_then(|saying| saying.summary.as_deref()),
+            is_withheld: saying.is_none(),
+        };
+        let summary = self.with_private(|private| summary(&facts, private));
         let seen = beside.weakened.as_ref();
         let seen: Option<Vec<SeenChange>> =
             seen.map(|seen| seen.iter().map(|one| self.agreed(one)).collect());
@@ -279,7 +302,13 @@ impl Facts<'_> {
     fn agreed(&self, seen: &SeenChange) -> SeenChange {
         let mut seen = seen.clone();
         if let Some(agreed) = &mut seen.agreed {
-            agreed.reason = self.for_others(&agreed.reason);
+            agreed.reason = self.with_private(|private| {
+                let reason = private.taken_out(&agreed.reason);
+                match private.count_in(&reason) {
+                    0 => reason,
+                    _ => NO_REASON.into(),
+                }
+            });
         }
         seen
     }

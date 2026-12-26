@@ -1,7 +1,7 @@
 //! What the texts of a pull request need from the folders.
 
 use super::*;
-use crate::domain::pr_text::without_places;
+use crate::domain::pr_text::Private;
 use crate::engine::works::RepoTemplate;
 
 fn text(text: &str) -> RepoTemplate {
@@ -58,13 +58,18 @@ async fn the_folders_of_this_computer_are_known() {
     site.make().await;
     let places = site.folders.places(&place()).await.expect("places");
 
+    let private = Private {
+        places: &places,
+        story: None,
+        without_logins: &|text| text.into(),
+    };
     let (folder, root) = (site.folder().await, site.folders.temps.root().to_path_buf());
     for (path, expected) in [
         (folder.join("src/pay.rs"), "src/pay.rs"),
         (root.join("12ab34cd~56ef78ab/src/pay.rs"), "src/pay.rs"),
         (site.world.path("home/notes"), "~/notes"),
     ] {
-        let named = without_places(&path.display().to_string(), &places);
+        let named = private.taken_out(&path.display().to_string());
         assert_eq!(named, expected, "{places:?}");
     }
 

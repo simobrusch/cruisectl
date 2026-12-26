@@ -1,6 +1,7 @@
 use super::super::summary::{SummaryFacts, TestsRun, summary};
 use super::*;
 use crate::domain::Sha;
+use crate::domain::pr_text::private::nothing_private;
 use crate::domain::proof::{CriterionId, Proposal, Target};
 use crate::domain::review::{
     About, CriterionAnswer, Decision, Described, FindingState, Found, LeftOut, Place, Weight,
@@ -72,14 +73,16 @@ fn told(answer: &ReviewAnswer) -> Reviewed {
 
 fn said(answer: &ReviewAnswer) -> String {
     let told = told(answer);
-    summary(&SummaryFacts {
+    let facts = SummaryFacts {
         commit: &Sha("c1".into()),
         tests: TestsRun::Passed,
         review: SecondReview::Done(told.count),
         reviewed: Some(&told.text),
         is_clean: true,
         said: None,
-    })
+        is_withheld: false,
+    };
+    summary(&facts, &nothing_private())
 }
 
 #[test]
