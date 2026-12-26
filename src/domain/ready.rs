@@ -355,6 +355,12 @@ impl ReadyRecord {
         }
     }
 
+    /// Whether this came while somebody found out `other`, and is about another state of the
+    /// story, which may be a newer one. `before` is what was known when they began.
+    pub fn is_newer_than(&self, other: &Self, before: Option<&Self>) -> bool {
+        !self.is_about(&other.story) && Some(self) != before
+    }
+
     /// Which of the two to keep: this new one or the one from before. The
     /// user's word stays until the story changes or they say something else, and
     /// what is known stays if this one says that nobody knows. An answer about

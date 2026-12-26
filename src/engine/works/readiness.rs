@@ -277,8 +277,10 @@ impl Words {
         };
         let print = found.story.clone();
         // What came meanwhile can be about a newer text than this one.
-        let is_newer = |kept: &ReadyRecord| !kept.is_about(&print) && Some(kept) != before;
-        if kept.as_ref().is_some_and(is_newer) {
+        if kept
+            .as_ref()
+            .is_some_and(|kept| kept.is_newer_than(&found, before))
+        {
             return answer;
         }
         let Some(record) = found.or_kept(kept, &print) else {

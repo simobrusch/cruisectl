@@ -11,7 +11,7 @@ use super::entries::ACCEPTED;
 use super::outside::{Book, Page};
 use crate::domain::weakened::Agreed;
 use crate::domain::work::{WeakId, WorkId};
-use crate::domain::{ReadyRecord, StoryKey};
+use crate::domain::{ReadyBy, ReadyRecord, StoryKey};
 use crate::store::{
     Loaded, LostWork, Note, NoteKind, SavedReady, SavedWork, StepLine, Store, StoreError,
 };
@@ -41,6 +41,49 @@ impl StoreBook {
             hears: Some(Arc::new(hears)),
             ..self
         }
+    }
+
+    /// What is known about a story of this site.
+    pub async fn ready_of(
+        &self,
+        site: &str,
+        story: &StoryKey,
+    ) -> Result<Option<ReadyRecord>, StoreError> {
+        self.ready(site.into(), story.clone()).await
+    }
+
+    /// Saves this answer unless what is saved by now counts more, and returns the one that
+    /// counts. `before` is what was known when somebody began to look.
+    pub async fn keep_ready(
+        &self,
+        found: SavedReady,
+        before: Option<ReadyRecord>,
+    ) -> Result<ReadyRecord, StoreError> {
+        let (told, counts) = self
+            .call(move |store| {
+                let kept = store.ready_record(&found.site, &found.story)?;
+                let is_newer =
+                    |kept: &ReadyRecord| kept.is_newer_than(&found.record, before.as_ref());
+                // The user speaks about the story as it is right now.
+                let is_mine = found.record.by == ReadyBy::Me;
+                if !is_mine && kept.as_ref().is_some_and(is_newer) {
+                    return Ok((None, found.record.clone()));
+                }
+                let print = &found.record.story;
+                let record = found.record.clone().or_kept(kept, print);
+                let record = record.unwrap_or_else(|| found.record.clone());
+                let saved = SavedReady {
+                    record: record.clone(),
+                    ..found.clone()
+                };
+                store.save_ready(&saved)?;
+                Ok((Some(saved), record))
+            })
+            .await?;
+        if let Some((hears, told)) = self.hears.as_ref().zip(told) {
+            hears(told);
+        }
+        Ok(counts)
     }
 
     /// The same answer with another time, unless there is a newer answer by now.

@@ -5,6 +5,7 @@
 //! The draft with the note is on disk before anything else happens. An AI that was
 //! stopped, by whatever, never starts again by itself.
 
+mod check;
 mod compare;
 mod consent;
 mod notes;
@@ -82,6 +83,9 @@ impl Engine {
             }
             AiRequest::Suggest { id, epic, agreed } => {
                 self.suggest(account, id, epic, agreed.as_ref()).await
+            }
+            AiRequest::Check { id, story, agreed } => {
+                self.check_story(account, id, &story, agreed.as_ref()).await
             }
             AiRequest::Reject { title } => self.reject(account, &title, true).await,
             AiRequest::Restore { title } => self.reject(account, &title, false).await,

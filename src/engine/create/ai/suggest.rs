@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::compare::{Beside, Other};
-use super::consent::Chosen;
+use super::consent::{Chosen, Purpose};
 use super::verdict::capital;
 use super::{Account, AiDesk, Engine, NO_AI, STOPPED, in_background};
 use crate::ai::{Answer, Backlog, Choice, Known, Whole, ideas_job, read_ideas};
@@ -24,7 +24,7 @@ const EMPTY_EPIC: &str = "This epic has neither a title nor a text that an AI co
 const NOTHING: &str = "The AI found nothing useful that is missing here.";
 const NO_FORM: &str = "The AI didn't answer as asked. Try again.";
 
-/// An AI that looks for stories now.
+/// An AI that looks for stories now, or that checks one.
 pub(in crate::engine) struct Look {
     pub id: Uuid,
     pub cancel: CancellationToken,
@@ -62,7 +62,7 @@ impl Engine {
         found
     }
 
-    fn begin_look(&self, id: Uuid) -> Result<CancellationToken, String> {
+    pub(super) fn begin_look(&self, id: Uuid) -> Result<CancellationToken, String> {
         let mut state = self.lock();
         if state.new_stories.is_closing || state.stop.is_on {
             return Err(STOPPING.into());
@@ -122,7 +122,10 @@ impl Engine {
         let form = self.form(account, None, None).await;
         let project = form.map_err(|error| error.to_string())?.project;
         let rules = desk.rules(&project).await?;
-        let choice = match ai.choose(account, &project, &rules, agreed).await? {
+        let choice = match ai
+            .choose(account, (&project, Purpose::Write), &rules, agreed)
+            .await?
+        {
             Chosen::Go(choice) => choice,
             Chosen::Ask(question, target) => {
                 return Ok(Start::Ask(StoryAnswer::NeedsAiConsent {
@@ -239,7 +242,7 @@ impl Engine {
 }
 
 /// Only for work that can be left at any point.
-async fn unless_stopped<T>(
+pub(super) async fn unless_stopped<T>(
     cancel: &CancellationToken,
     work: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {

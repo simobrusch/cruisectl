@@ -355,6 +355,22 @@
           },
           "ask": 1,
           "request": {
+            "SayReady": {
+              "is_ready": true,
+              "key": "PAY-1"
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
             "Ai": {
               "Write": {
                 "agreed": {
@@ -397,6 +413,31 @@
                 },
                 "epic": "PAY-9",
                 "id": "00000000-0000-0000-0000-000000000001"
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Check": {
+                "agreed": {
+                  "program": "opencode",
+                  "provider": "ollama",
+                  "services": [
+                    "https://ai.example.com (from baseURL)"
+                  ]
+                },
+                "id": "00000000-0000-0000-0000-000000000001",
+                "story": "PAY-1"
               }
             }
           }
