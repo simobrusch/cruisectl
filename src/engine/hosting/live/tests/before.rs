@@ -60,11 +60,7 @@ agents = [\"claude\", \"opencode\"]
     assert_eq!(api.agents[0].model.as_deref(), Some("opus"));
     let why_not = |at: usize| api.agents[at].why_not.as_deref().expect("a reason");
     assert!(why_not(1).contains("known for what"), "{}", why_not(1));
-    assert!(
-        why_not(2).starts_with("OpenCode needs a model"),
-        "{}",
-        why_not(2)
-    );
+    assert!(why_not(2).contains("no single model"), "{}", why_not(2));
 
     assert_eq!(offer.story, key(STORY));
     assert!(offer.task.contains(&offer.title), "{}", offer.task);
