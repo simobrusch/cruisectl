@@ -1,5 +1,6 @@
 //! Opens the UI.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::typing::leave_signals_to_ui;
@@ -58,7 +59,7 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
         effect => link.on_effect(effect),
     };
     let result = terminal::run(app, sender, &inputs, &editor, on_effect);
-    keeper.close();
+    close(keeper, context.output);
     link.close();
     result.map_err(|error| format!("Could not use this terminal: {}. Try again.", error.kind()))
 }
@@ -84,17 +85,41 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| "/".into())
 }
 
+/// Lets the last arrangement of panes reach the disk. If it doesn't, the user
+/// hears of it, but nothing else has failed.
+fn close(keeper: Keeper, output: &mut dyn Write) {
+    let mut said = false;
+    let kept = keeper.close(|| {
+        said = true;
+        say(output, "Saving your panes and tabs...");
+    });
+    if said {
+        say(output, &format!("\r{ERASE_LINE}"));
+    }
+    if let Err(why) = kept {
+        let text = "Next time, you may see older ones.";
+        say(
+            output,
+            &format!("Could not save your panes and tabs: {why}. {text}\n"),
+        );
+    }
+}
+
+/// It only informs, so a failure does not matter.
+fn say(output: &mut dyn Write, text: &str) {
+    let _ = write!(output, "{text}").and_then(|()| output.flush());
+}
+
 /// Says so if it takes long, and takes that back in the end.
 fn open_link(context: &mut Context, demo: bool, inputs: Sender) -> Result<Link, String> {
     let output = &mut context.output;
     let mut said = false;
     let link = Link::open(context.paths, demo, inputs, || {
         said = true;
-        // It only informs, so a failure does not matter.
-        let _ = write!(output, "Waiting for the engine...").and_then(|()| output.flush());
+        say(output, "Waiting for the engine...");
     });
     if said {
-        let _ = write!(output, "\r{ERASE_LINE}").and_then(|()| output.flush());
+        say(output, &format!("\r{ERASE_LINE}"));
     }
     link.map_err(|error| error.to_string())
 }
@@ -133,6 +158,9 @@ fn read_settings(file: &Path, flags: &str) -> Result<Settings, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -154,6 +182,44 @@ mod tests {
         let (chosen, problem) = way_out(Some("ctrl+j"));
         assert_eq!(chosen, WayOut::default());
         assert!(problem.expect("a warning").contains("the same as"));
+    }
+
+    #[test]
+    fn panes_that_could_not_be_saved_are_told_after_the_end() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let end = |file: PathBuf| {
+            let (sender, _inputs) = channel();
+            let keeper = Keeper::start(file, sender);
+            keeper.keep("{}".into());
+            let mut output = Vec::new();
+            close(keeper, &mut output);
+            String::from_utf8(output).expect("text")
+        };
+
+        let told = end(folder.path().join("missing").join("panes.json"));
+        let expected = "Could not save your panes and tabs: entity not found. \
+                        Next time, you may see older ones.\n";
+        assert!(told.ends_with(expected), "{told}");
+
+        let told = end(folder.path().join("panes.json"));
+        assert!(!told.contains("Could not"), "{told}");
+    }
+
+    #[test]
+    fn a_slow_end_says_what_it_waits_for() {
+        let (sender, _inputs) = channel();
+        let write = |_| {
+            thread::sleep(Duration::from_millis(1100));
+            Ok(())
+        };
+        let keeper = Keeper::with(write, sender);
+        keeper.keep("{}".into());
+        let mut output = Vec::new();
+
+        close(keeper, &mut output);
+
+        let expected = format!("Saving your panes and tabs...\r{ERASE_LINE}");
+        assert_eq!(String::from_utf8(output).expect("text"), expected);
     }
 
     #[test]
