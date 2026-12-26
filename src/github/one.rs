@@ -10,11 +10,13 @@ use super::error::Failed;
 use super::found::{Found, Missing};
 use super::prs::checks::{Checks, Context, Suite, may_go_on, of_contexts, of_suite};
 use super::prs::{
-    About, Account, Answer, Listed, Mark, Node, Oid, PageInfo, context, denied, is_same, person,
-    reviewer, shown, without_and_with_teams,
+    About, Account, Answer, Listed, Mark, Node, Oid, PageInfo, context, denied, is_not_found,
+    is_same, person, reviewer, shown, without_and_with_teams,
 };
 use super::reader::Reader;
-use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Review};
+use crate::domain::{
+    AiRemark, Check, Gap, Person, PrId, RemarkHead, Repeat, Review, UNREAD_PR, UNREAD_REVIEWS,
+};
 use said::{Around, Comment, Said, Thread, Written, lists_of_said, who};
 
 /// GitHub gives no more at once.
@@ -224,6 +226,7 @@ pub(super) struct Full {
     /// Of those who neither approved nor asked for changes.
     pub reviews: Vec<Review>,
     pub heads: Vec<RemarkHead>,
+    pub repeats: Vec<Repeat>,
     pub ai_remarks: Vec<AiRemark>,
     pub changed_checks: Vec<String>,
     /// What couldn't be read, beside the checks.
@@ -257,7 +260,7 @@ pub(super) struct Wish<'a> {
 
 pub(super) enum Read {
     Done(Box<(About, Listed, Full)>),
-    /// There is no such pull request.
+    /// Its repo says that there is no such pull request.
     Gone,
     /// Somebody pushed meanwhile, so the pages don't belong together.
     Moved,
@@ -265,7 +268,7 @@ pub(super) enum Read {
 
 pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read, Failed> {
     let Some((owner, name)) = id.repo.split_once('/') else {
-        return Ok(Read::Gone);
+        return Err(Failed::Refused("This repo has no owner.".into()));
     };
     let mut all = Gathered::default();
     let mut first = None;
@@ -290,12 +293,12 @@ pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read
         let (answer, missing) = found.split();
         let path = "repository.pullRequest";
         let Some(mut pr) = answer.repository.pull_request else {
-            let mut why = denied(missing.as_ref(), path).into_iter();
-            return match why.next().map(|denied| denied.why.clone()) {
-                Some(Failed::NotFound) => Ok(Read::Gone),
-                Some(why) => Err(why),
-                None => Err(Failed::Unreadable("GitHub didn't give it.".into())),
-            };
+            if is_not_found(missing.as_ref(), path) {
+                return Ok(Read::Gone);
+            }
+            let unreadable = || Failed::Unreadable("GitHub didn't give it.".into());
+            let why = denied(missing.as_ref(), path).into_iter().next();
+            return Err(why.map_or_else(unreadable, |denied| denied.why.clone()));
         };
         if page == 0 {
             let node = pr.node.take().ok_or_else(super::error::unreadable)?;
@@ -484,7 +487,7 @@ impl Gathered {
         let named = [
             self.threads.gap("comments"),
             self.comments.gap("comments"),
-            self.reviews.gap("reviews"),
+            self.reviews.gap(UNREAD_REVIEWS),
             self.files.gap("changed files"),
             // Runs that GitHub refused are a gap of their own.
             self.suites
@@ -492,8 +495,7 @@ impl Gathered {
                 .filter(|_| !self.lacks_suites),
         ];
         let is_cut = named[..3].iter().any(Option::is_some);
-        let all = "all of the pull request";
-        let refused = self.lacks_more.then(|| Gap::SourceFailed(all.into()));
+        let refused = self.lacks_more.then(|| Gap::SourceFailed(UNREAD_PR.into()));
         let gaps = named.into_iter().flatten().chain(moved.gap);
         let mut gaps: Vec<Gap> = gaps.chain(refused).collect();
         let checks = match self.without_checks {
@@ -535,6 +537,7 @@ impl Gathered {
             asked: self.asked,
             reviews: said.reviews,
             heads: said.heads,
+            repeats: said.repeats,
             ai_remarks: said.ai_remarks,
             changed_checks: files.map(|path| crate::clean::clean(&path)).collect(),
             gaps,

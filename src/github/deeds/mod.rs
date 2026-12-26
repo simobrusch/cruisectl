@@ -6,6 +6,7 @@ use super::reader::{Hands, Reader};
 use crate::domain::{Deed, Made};
 use crate::ports::{Found, Sent};
 
+mod copilot;
 mod deploy;
 mod describe;
 #[cfg(test)]
@@ -31,10 +32,10 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         }
         Deed::Open { .. } => open::make(hands, deed).await,
         Deed::Describe { .. } => describe::make(hands, deed).await,
-        Deed::Review { .. }
-        | Deed::SetDraft { .. }
-        | Deed::AskReviewers { .. }
-        | Deed::AskCopilot { .. } => review::make(hands, deed).await,
+        Deed::Review { .. } | Deed::SetDraft { .. } | Deed::AskReviewers { .. } => {
+            review::make(hands, deed).await
+        }
+        Deed::AskCopilot { .. } => copilot::make(hands, deed).await,
         Deed::Merge { .. } | Deed::DeleteBranch { .. } => merge::make(hands, deed).await,
         Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
             runs::make(hands, deed).await
@@ -56,10 +57,10 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
         }
         Deed::Open { .. } => open::find(on, deed, sent).await,
         Deed::Describe { .. } => describe::find(on, deed, sent).await,
-        Deed::Review { .. }
-        | Deed::SetDraft { .. }
-        | Deed::AskReviewers { .. }
-        | Deed::AskCopilot { .. } => review::find(on, deed, sent).await,
+        Deed::Review { .. } | Deed::SetDraft { .. } | Deed::AskReviewers { .. } => {
+            review::find(on, deed, sent).await
+        }
+        Deed::AskCopilot { .. } => copilot::find(on, deed, sent).await,
         Deed::Merge { .. } | Deed::DeleteBranch { .. } => merge::find(on, deed, sent).await,
         Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
             runs::find(on, deed, sent).await

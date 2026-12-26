@@ -31,7 +31,10 @@ pub fn assert_promises(before: &Work, event: &Event, next: &Next) {
         "{}",
         context()
     );
-    let is_allowed = matches!(event, Event::User(Wish::Go | Wish::SendBack(_)));
+    let is_allowed = matches!(
+        event,
+        Event::User(Wish::Go | Wish::SendBack(_) | Wish::Decide { .. })
+    );
     assert!(after.round >= before.round || is_allowed, "{}", context());
     assert!(after.round <= ROUNDS, "{}", context());
     assert!(after.reruns.iter().all(|reruns| reruns.times <= RERUNS));
@@ -103,12 +106,13 @@ fn assert_clean(before: &Work, event: &Event, after: &Work) {
     };
     let head = after.pushed.clone().expect("pushed");
     assert_eq!(cleanliness(&facts.evidence), Cleanliness::Clean(head));
-    assert!(facts.findings.is_some(), "clean without a review");
-    let is_rejected = |id: &FindingId| {
-        let point = Open::Finding(id.clone());
-        after.rejected.iter().any(|old| old.point == point)
-    };
-    assert!(facts.findings.iter().flatten().all(is_rejected));
+    let nothing = Some(Vec::new());
+    assert_eq!(
+        facts.findings, nothing,
+        "clean without a review that says so"
+    );
+    assert_eq!(facts.disputes, [], "the agent has settled it alone");
+    assert!(!facts.wants_review, "nobody has seen what was rejected");
     assert_eq!(facts.weakened, []);
 }
 

@@ -58,6 +58,14 @@ impl Reply {
         self
     }
 
+    /// The same if it has no header of this name yet.
+    pub(crate) fn or_header(self, name: &'static str, value: &str) -> Self {
+        if self.headers.iter().any(|(known, _)| *known == name) {
+            return self;
+        }
+        self.header(name, value)
+    }
+
     pub(crate) fn after(self, delay: Duration) -> Self {
         Self { delay, ..self }
     }

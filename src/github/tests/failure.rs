@@ -54,7 +54,10 @@ pub(super) async fn with_log(data: Data, storage: Vec<Reply>) -> (Fake, Client) 
 }
 
 pub(super) fn one_failed() -> Data {
-    alex().attempt(FAILED, &[failed_job(51, "unit tests", 3)])
+    let mut data = alex().attempt(FAILED, &[failed_job(51, "unit tests", 3)]);
+    // Only `tells_time` says it.
+    data.time = None;
+    data
 }
 
 /// What GitHub answers tells this time of the day on which the job ended.

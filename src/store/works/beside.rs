@@ -66,6 +66,7 @@ impl Beside {
             account: reader.part("account"),
             agent: reader.part("agent"),
             me,
+            earlier: reader.part("earlier"),
             prices: reader.part("prices"),
             sent: reader.part("sent"),
             last_run: reader.part("last_run"),

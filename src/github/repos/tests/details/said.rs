@@ -4,8 +4,8 @@ use std::slice;
 
 use super::*;
 use crate::domain::{
-    Answered, Content, PrId, RemarkKind, RowKind, Subject, Talk, Thread, ThreadHead, ThreadId,
-    ThreadKind, ThreadRights,
+    Answered, Content, CopilotReview, PrId, RemarkKind, Repeat, RowKind, Subject, Talk, Thread,
+    ThreadHead, ThreadId, ThreadKind, ThreadRights,
 };
 use crate::github::fake::Reply;
 use jiff::Timestamp;
@@ -468,6 +468,226 @@ async fn a_remark_about_lines_names_its_thread() {
             is_resolved,
         };
         assert_eq!(threads, [Some(its), None]);
+    }
+}
+
+/// Copilot forgets what became of its earlier comments, and says them again.
+#[tokio::test(start_paused = true)]
+async fn a_comment_that_comes_again_names_the_old_one() {
+    let old = thread(true, &[comment("1", &copilot(), EARLY)]);
+    let new = thread(false, &[comment("2", &copilot(), LATE)]);
+    let mut elsewhere = new.clone();
+    elsewhere["line"] = json!(43);
+    for (new, expected) in [(new, vec![("2", vec!["1"])]), (elsewhere, vec![])] {
+        let pr = read(with(&json!({"threads": [old, new]}))).await;
+
+        let repeats: Vec<_> = pr.repeats.iter().map(names).collect();
+        assert_eq!(repeats, expected);
+        assert_eq!(
+            flaws(&pr),
+            [open_remark("2")],
+            "only the user has an answer"
+        );
+    }
+}
+
+fn names(repeat: &Repeat) -> (&str, Vec<&str>) {
+    let of = repeat.of.iter().map(|old| old.id.0.as_str());
+    (&repeat.remark.id.0, of.collect())
+}
+
+/// All that the loop has to know about it.
+#[tokio::test(start_paused = true)]
+async fn what_became_of_the_review_by_copilot_is_known() {
+    let says = |text: &str| {
+        let mut review = overview();
+        review["body"] = json!(text);
+        review
+    };
+    let unable = "Copilot was unable to review this pull request";
+    let no_file = "Copilot wasn't able to review any files in this pull request.";
+    let mut old = overview();
+    old["commit"]["oid"] = json!("a0");
+    let mut without_effort = says(unable);
+    without_effort["copilotCodeReviewEffort"] = Value::Null;
+    let of_colleague = review(
+        "PRR_2",
+        &person(105, "copilot-fan"),
+        "COMMENTED",
+        LATE,
+        "Nice.",
+    );
+    for (reviews, expected) in [
+        (vec![], CopilotReview::None),
+        (vec![overview()], CopilotReview::Finished),
+        (vec![old], CopilotReview::Old),
+        (vec![says(unable)], CopilotReview::Refused(unable.into())),
+        (vec![without_effort], CopilotReview::Refused(unable.into())),
+        (vec![says(no_file)], CopilotReview::Refused(no_file.into())),
+        (
+            vec![says("Hello.")],
+            CopilotReview::Unclear("Hello.".into()),
+        ),
+        (vec![of_colleague.clone()], CopilotReview::None),
+        (vec![overview(), of_colleague], CopilotReview::Finished),
+    ] {
+        let pr = read(with(&json!({"reviews": reviews}))).await;
+        assert_eq!(pr.copilot_review(), expected);
+    }
+
+    // It was asked once more.
+    let mut again = with(&json!({"reviews": [overview()]}));
+    again["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": copilot()},
+    ]});
+    assert_eq!(read(again).await.copilot_review(), CopilotReview::Waiting);
+
+    // GitHub says who is a person.
+    let mut similar = with(&json!({"reviews": []}));
+    similar["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": person(105, "copilot-pull-request-reviewer1")},
+    ]});
+    assert_eq!(read(similar).await.copilot_review(), CopilotReview::None);
+}
+
+/// If a repo lets Copilot approve, GitHub dismisses that with the next push, and Copilot
+/// looks again. Another request would cost once more.
+#[tokio::test(start_paused = true)]
+async fn what_copilot_says_after_an_approval_counts() {
+    let by_copilot = |state: &str, commit: &str, at: &str| {
+        let mut review = overview();
+        review["state"] = json!(state);
+        review["commit"]["oid"] = json!(commit);
+        review["submittedAt"] = json!(at);
+        review
+    };
+    let approved = |at: &str| by_copilot("APPROVED", "a1", at);
+    let dismissed = by_copilot("DISMISSED", "a0", EARLY);
+    let standing = by_copilot("APPROVED", "a0", EARLY);
+    let looked = by_copilot("COMMENTED", "a1", LATE);
+    let unable = "Copilot was unable to review this pull request";
+    let mut refused = looked.clone();
+    refused["body"] = json!(unable);
+    let refused = (refused, CopilotReview::Refused(unable.into()));
+    let finished = |review: Value| (review, CopilotReview::Finished);
+
+    for old in [&dismissed, &standing] {
+        for (new, expected) in [
+            finished(looked.clone()),
+            finished(approved(LATE)),
+            refused.clone(),
+        ] {
+            // Nothing says whether the short list has dismissed ones.
+            for short in [vec![], vec![old.clone()]] {
+                let mut pr = with(&json!({"reviews": [old, new]}));
+                let count = short.len();
+                pr["latestOpinionatedReviews"] = json!({"totalCount": count, "nodes": short});
+                let pr = read(pr).await;
+                assert_eq!(pr.copilot_review(), expected, "{old} {new}");
+                let of_copilot = pr.reviewers.iter().filter(|x| x.ai.is_some());
+                assert_eq!(of_copilot.count(), 1, "{:?}", pr.reviewers);
+            }
+        }
+    }
+
+    let mut only = with(&json!({"reviews": [approved(LATE)]}));
+    only["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [approved(LATE)]});
+    let only = read(only).await;
+    assert_eq!(only.copilot_review(), CopilotReview::Finished);
+    assert_eq!(only.reviewers[0].verdict, Verdict::Approved);
+    let mut only = with(&json!({"reviews": [standing]}));
+    only["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [standing]});
+    assert_eq!(read(only).await.copilot_review(), CopilotReview::Old);
+}
+
+/// GitHub marks a review by Copilot, and the bot can also write something else.
+#[tokio::test(start_paused = true)]
+async fn only_a_marked_review_is_one_by_copilot() {
+    let looked = overview();
+    let later = "2026-12-23T09:30:00Z";
+    let other = review("PRR_2", &copilot(), "COMMENTED", later, "Hello.");
+    let pr = read(with(&json!({"reviews": [looked, other]}))).await;
+    assert_eq!(pr.copilot_review(), CopilotReview::Finished);
+}
+
+/// Of very many reviews, the newest can be missing in the long list.
+#[tokio::test(start_paused = true)]
+async fn what_others_ask_for_counts_more_than_their_older_comment() {
+    for who in [jonas(), robot(), similar_app()] {
+        let comment = review("PRR_1", &who, "COMMENTED", EARLY, "Nice.");
+        let wish = review("PRR_2", &who, "CHANGES_REQUESTED", LATE, "Test it.");
+        let mut pr = with(&json!({"reviews": [comment]}));
+        pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [wish]});
+        let verdicts: Vec<_> = read(pr).await.reviewers.iter().map(|x| x.verdict).collect();
+        assert_eq!(verdicts, [Verdict::ChangesRequested], "{who}");
+    }
+}
+
+fn similar_app() -> Value {
+    json!({
+        "__typename": "Bot", "databaseId": 902, "login": "copilot-pull-request-reviewer-pro",
+    })
+}
+
+/// Neither what it says nor that it is asked is about Copilot.
+#[tokio::test(start_paused = true)]
+async fn an_app_with_a_similar_name_is_not_copilot() {
+    let of_app = |at| review("PRR_9", &similar_app(), "COMMENTED", at, "Nice.");
+    let asked = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": similar_app()},
+    ]});
+    let nobody = json!({"totalCount": 0, "nodes": []});
+    let mut early = overview();
+    early["submittedAt"] = json!("2026-12-23T07:00:00Z");
+    for (reviews, asked, expected) in [
+        (vec![of_app(LATE)], &nobody, CopilotReview::None),
+        (
+            vec![of_app(EARLY), overview()],
+            &nobody,
+            CopilotReview::Finished,
+        ),
+        (vec![early, of_app(LATE)], &nobody, CopilotReview::Finished),
+        (vec![overview()], &asked, CopilotReview::Finished),
+    ] {
+        let mut pr = with(&json!({"reviews": reviews}));
+        pr["reviewRequests"] = asked.clone();
+        assert_eq!(read(pr).await.copilot_review(), expected);
+    }
+}
+
+/// The login may not read the names of teams, and that stays so.
+#[tokio::test(start_paused = true)]
+async fn a_team_without_a_name_hides_no_review_by_copilot() {
+    for kind in ["Team", "EnterpriseTeam"] {
+        let mut pr = with(&json!({"reviews": [overview()]}));
+        pr["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+            {"asCodeOwner": true, "requestedReviewer": {"__typename": kind}},
+        ]});
+        let pr = read(pr).await;
+        assert_eq!(pr.copilot_review(), CopilotReview::Finished, "{kind}");
+        assert!(!is_clean(&pr), "{kind}");
+    }
+}
+
+/// The token may not read the checks, and that stays so.
+#[tokio::test(start_paused = true)]
+async fn checks_that_nobody_may_read_hide_no_review() {
+    for (reviews, expected) in [
+        (vec![overview()], CopilotReview::Finished),
+        (vec![], CopilotReview::None),
+    ] {
+        let world = world(with(&json!({"reviews": reviews}))).await;
+        let mut answer = world.edit(|shop| shop.answer_in_full(7));
+        let at = "/repository/pullRequest/newest/nodes/0/commit";
+        answer.pointer_mut(at).expect("a commit")["statusCheckRollup"] = Value::Null;
+        let path = "repository.pullRequest.newest.nodes.0.commit.statusCheckRollup";
+        let reply = Reply::graph(&answer, &[("FORBIDDEN", path)]);
+        world.edit(|shop| shop.whole = Some(reply));
+
+        let pr = only(world.fetch(&whole()).await);
+
+        assert!(pr.clean.gaps().contains(&Gap::ChecksNotReadable));
+        assert_eq!(pr.copilot_review(), expected);
     }
 }
 

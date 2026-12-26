@@ -7,7 +7,7 @@ use super::super::login::{Two, other_site};
 use super::*;
 use crate::ai::Program;
 use crate::domain::fixtures::at;
-use crate::domain::work::Work;
+use crate::domain::work::{Step, Work};
 use crate::domain::{JiraAccount, samples};
 use crate::engine::hosting::Now;
 use crate::engine::works::{Failure, Means, Sources};
@@ -36,6 +36,15 @@ fn saved(account: Option<JiraAccount>) -> SavedWork {
 
 /// With these settings of the repo, whose folder is there or not.
 async fn means(settings: &str, has_folder: bool, saved: &SavedWork) -> Result<Means, Failure> {
+    means_for(Step::Build, settings, has_folder, saved).await
+}
+
+async fn means_for(
+    step: Step,
+    settings: &str,
+    has_folder: bool,
+    saved: &SavedWork,
+) -> Result<Means, Failure> {
     let home = tempfile::tempdir().expect("temp dir");
     if has_folder {
         std::fs::create_dir(home.path().join("billing")).expect("create");
@@ -47,7 +56,7 @@ async fn means(settings: &str, has_folder: bool, saved: &SavedWork) -> Result<Me
         config.map_err(|problems| problems[0].to_string())
     };
     let t = new_engine();
-    let means = Now::new(&t.engine, Arc::new(read)).means(saved).await;
+    let means = Now::new(&t.engine, Arc::new(read)).means(saved, step).await;
     means.map_err(|failure| Failure {
         why: failure.why.replace(&*home.path().to_string_lossy(), "~"),
         ..failure
@@ -219,6 +228,26 @@ async fn a_work_of_opencode_runs_in_opencode() {
     assert_eq!(choice.program, Program::OpenCode);
     assert_eq!(choice.allowed, [Program::OpenCode]);
     assert_eq!(choice.model.as_deref(), Some(model));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_program_that_the_settings_allow_does_the_review() {
+    let model = "anthropic/claude-sonnet-5";
+    let repo = of_repo("").replace("\"claude\"", &format!("\"claude\", \"opencode: {model}\""));
+
+    let means = means_for(Step::Review, &repo, true, &saved(None)).await;
+
+    let choice = means.expect("means").choice;
+    assert_eq!(choice.program, Program::OpenCode);
+    assert_eq!(choice.allowed, [Program::OpenCode]);
+    assert_eq!(choice.model.as_deref(), Some(model));
+
+    // Its own program would be allowed.
+    let unknown = repo + "reviewer = \"gemini\"\n";
+    let unknown = unknown.replace("[\"claude\"", "[\"claude\", \"gemini\"");
+    let refused = means_for(Step::Review, &unknown, true, &saved(None)).await;
+    let refused = refused.expect_err("nobody else gets the code");
+    assert!(refused.why.contains("\"reviewer\"") && !refused.again);
 }
 
 /// The user can have changed them hours after they handed the story over.

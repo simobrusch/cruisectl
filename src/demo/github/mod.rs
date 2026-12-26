@@ -101,7 +101,7 @@ pub(super) fn look(at: &Subject, site: &Site) -> Result<Content, PortError> {
     content.ok_or_else(|| PortError::Refused("The demo doesn't have this.".into()))
 }
 
-fn find<'a>(data: &'a GitHubData, id: &PrId) -> Option<&'a crate::domain::Pr> {
+pub(super) fn find<'a>(data: &'a GitHubData, id: &PrId) -> Option<&'a crate::domain::Pr> {
     data.prs.iter().find(|pr| pr.id == *id)
 }
 
