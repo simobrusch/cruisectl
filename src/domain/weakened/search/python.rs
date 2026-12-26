@@ -10,7 +10,7 @@ use super::super::scan::Scan;
 use super::super::statements::statements;
 use super::early::{Early, Kind};
 use super::python_marks::{ALIAS, Marks};
-use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, on_level};
+use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, on_level};
 
 const NO_COLON: Runs = Runs::Unknown("the first line of its function can't be read");
 const LEFT_OUT: Runs = Runs::Unknown("it is in a class that a runner may leave out");
@@ -163,14 +163,21 @@ impl<'a> Python<'a> {
         let end = self.end(line);
         let code = self.code((head + 1, end), line);
         let own = || {
-            let marks = self.marks();
-            let own = decorators.iter().map(|it| marks.runs(*it, 0));
-            Runs::all(own)
+            self.decorated(&decorators)
                 .and(self.classes(line, start))
                 .and(self.blocks(line, None).registered())
                 .and(self.meaning(name, end))
         };
         Some((start, code.and(own()).and(self.file)))
+    }
+
+    /// What its decorators leave of a function or a class.
+    fn decorated(&self, decorators: &[Range]) -> Runs {
+        if decorators.len() > MAX_SKIPS {
+            return TOO_MANY;
+        }
+        let marks = self.marks();
+        Runs::all(decorators.iter().map(|it| marks.runs(*it, 0)))
     }
 
     fn marks(&self) -> Marks<'a, '_> {
@@ -193,6 +200,7 @@ impl<'a> Python<'a> {
         let before = self.lines[..line].iter().rev();
         let is_one = |it: &&Line| self.scan.code(it.from) == "@";
         let lines = before.take_while(is_one);
+        let lines = lines.take(MAX_SKIPS + 1);
         lines.map(|line| (line.from + 1, line.to)).collect()
     }
 
@@ -210,10 +218,7 @@ impl<'a> Python<'a> {
             return OF_UNITTEST;
         }
         Runs::all(classes.into_iter().map(|class| {
-            let marks = self.marks();
-            let decorators = self.decorators(class);
-            let own = decorators.into_iter().map(|it| marks.runs(it, 0));
-            Runs::all(own)
+            self.decorated(&self.decorators(class))
                 .and(self.whole(Some(class)))
                 .and(self.meaning(self.lines[class].from + 1, self.end(class)))
         }))
@@ -239,6 +244,7 @@ impl<'a> Python<'a> {
             None => 0..self.lines.len(),
         };
         let mut runs = Runs::Always;
+        let mut count = 0;
         for at in lines {
             let Line { from, to, .. } = self.lines[at];
             let is_set = matches!(scan.code(from), "pytestmark" | "__test__");
@@ -250,6 +256,10 @@ impl<'a> Python<'a> {
             };
             if !is_set && skip.is_none() || self.scope(at) != class {
                 continue;
+            }
+            count += 1;
+            if count > MAX_SKIPS {
+                return runs.and(TOO_MANY);
             }
             let own = match skip {
                 Some(skip) => self.skip(skip, at),
@@ -303,7 +313,10 @@ impl<'a> Python<'a> {
         let before = (0..line)
             .rev()
             .filter(|&it| self.lines[it].indent <= indent);
-        for other in before {
+        for (count, other) in before.enumerate() {
+            if count == MAX_DEPTH {
+                return runs.and(TOO_MANY);
+            }
             runs = runs.and(match self.first(other) {
                 "if" => return runs.and(self.asked(other).not()),
                 "elif" => self.asked(other).not(),
@@ -354,7 +367,10 @@ impl<'a> Python<'a> {
             return YIELDS;
         }
         let mut runs = self.early.whole((from, to), Kind::default());
-        for i in (from..to).filter(|&i| self.is_skip(i)) {
+        for (count, i) in (from..to).filter(|&i| self.is_skip(i)).enumerate() {
+            if count == MAX_SKIPS {
+                return runs.and(TOO_MANY);
+            }
             let at = self.line_of(i);
             let own = self.skip(i, at);
             let around = if at == line {

@@ -11,7 +11,7 @@ use super::super::statements::statements;
 use super::early::{Early, Kind};
 use super::functions::{Callee, function};
 use super::place::{Around, around};
-use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, condition, on_level};
+use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, condition, on_level};
 use super::script_names::redefined;
 
 /// How many skips outside of tests are looked at.
@@ -466,6 +466,7 @@ impl<'a> Script<'a> {
             let owner = scan.code(i);
             given.contains(&owner) || USUAL.contains(&owner)
         };
+        let mut count = 0;
         for i in from..to {
             let word = scan.code(i);
             if self.takes_skip(i, &is_tester) {
@@ -505,6 +506,10 @@ impl<'a> Script<'a> {
             };
             if scan.code(i + 1) != "(" {
                 return runs.and(GIVEN_AWAY);
+            }
+            count += 1;
+            if count > MAX_SKIPS {
+                return runs.and(TOO_MANY);
             }
             runs = runs.and(self.skip((start, i + 1), function.code));
             if runs == Runs::Never {

@@ -165,7 +165,7 @@ pub use change::{
     ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
     WeakKind, Weakened,
 };
-pub(crate) use search::{can_have_tests, tests_named};
+pub(crate) use search::{Budget, can_have_tests, tests_named};
 pub use seen::{Agreed, SeenChange, WeakChange};
 pub use used::{NotRead, UsedByChecks, WantedTexts};
 

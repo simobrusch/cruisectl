@@ -7,6 +7,9 @@ use super::super::statements::{Fixed, fixed};
 /// Beyond that, nobody can tell.
 pub(super) const MAX_DEPTH: usize = 64;
 
+/// How many skips, decorators or marks of one test or file are read.
+pub(super) const MAX_SKIPS: usize = 64;
+
 pub(super) type Range = (usize, usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +22,7 @@ pub(super) enum Runs {
     Unknown(&'static str),
 }
 
+pub(super) const TOO_MANY: Runs = Runs::Unknown("it has too many skips, marks or decorators");
 pub(super) const TOO_DEEP: Runs = Runs::Unknown("its code lies in each other too deep");
 const WORKED_OUT: Runs = Runs::Unknown("a condition is always the same, but has to be worked out");
 

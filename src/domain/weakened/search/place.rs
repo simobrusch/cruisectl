@@ -4,7 +4,7 @@
 use super::super::scan::{Scan, Tongue};
 use super::super::statements::for_nothing;
 use super::functions::{Function, function};
-use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back, condition};
+use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back, condition, on_level};
 
 /// How many tokens the line before a block, or a value before `&&`, can have.
 const MAX_HEAD: usize = 200;
@@ -258,9 +258,14 @@ fn given(scan: &Scan, open: usize, start: usize) -> Option<Around> {
     if scan.code(open) != "(" {
         return None;
     }
+    // Only the argument around it is read: there can be many.
     let (from, to) = scan.inside(open);
-    let parts = scan.parts(from, to);
-    let part = parts.into_iter().find(|(_, end)| start < *end)?;
-    let Function { code, .. } = function(scan, part)?;
+    let mut first = start;
+    while first > from && scan.before(first) != "," {
+        first = back(scan, first)?;
+    }
+    let is_end = |i: &usize| scan.code(*i) == ",";
+    let end = on_level(scan, (first, to)).find(is_end).unwrap_or(to);
+    let Function { code, .. } = function(scan, (first, end))?;
     (code.0 == start).then_some(Around::Given { open, code })
 }

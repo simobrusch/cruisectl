@@ -8,7 +8,7 @@ use super::super::statements::statements;
 use super::early::{Early, Kind};
 use super::functions::Callee;
 use super::place::{Around, around};
-use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back, condition};
+use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, back, condition};
 
 /// How many parts can stand before a name or a brace.
 const MAX_HEAD: usize = 200;
@@ -349,6 +349,7 @@ impl<'a> Java<'a> {
             return Runs::Never;
         }
         let mut runs = self.early.whole((from, to), Kind::default());
+        let mut count = 0;
         for i in (from..to).filter(|&i| scan.is_word(i) && scan.code(i + 1) == "(") {
             let word = scan.code(i);
             let owner = i.checked_sub(2).map_or("", |i| scan.code(i));
@@ -371,6 +372,10 @@ impl<'a> Java<'a> {
                 _ if is_exception && scan.before(i) == "new" => Runs::Always,
                 _ => continue,
             };
+            count += 1;
+            if count > MAX_SKIPS {
+                return runs.and(TOO_MANY);
+            }
             let start = match Callee::of(scan, i + 1) {
                 _ if is_exception => i - 1 - usize::from(scan.before(i - 1) == "throw"),
                 Some(callee) => callee.start,

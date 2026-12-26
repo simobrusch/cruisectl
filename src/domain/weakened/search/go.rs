@@ -12,7 +12,7 @@ use super::early::{Early, Kind};
 use super::functions::{Callee, Function, function};
 use super::go_build::file;
 use super::place::{Around, around};
-use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP};
+use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY};
 
 const SKIPS: [&str; 3] = ["Skip", "SkipNow", "Skipf"];
 
@@ -253,7 +253,10 @@ impl<'a> Go<'a> {
             Some(part) => self.early.before((from, to), part),
             None => self.early.whole((from, to), Kind::default()),
         };
-        for i in (from..end).filter(is_skip) {
+        for (count, i) in (from..end).filter(is_skip).enumerate() {
+            if count == MAX_SKIPS {
+                return runs.and(TOO_MANY);
+            }
             let callee = Callee::of(scan, i + 1);
             let is_ours = callee.as_ref().is_some_and(|it| match it.words.as_slice() {
                 [owner, _] => self.testers.contains(owner),

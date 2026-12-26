@@ -1,13 +1,19 @@
 //! Tests that are looked for by their names.
 
-use super::super::search::{Named, can_have_tests, tests_named};
+use super::super::search::{Budget, Named, can_have_tests, tests_named};
 use super::*;
 
 /// The largest file that is read.
 const MB: usize = 1 << 20;
 
 fn search<'n>(path: &str, source: &str, names: &[&'n str]) -> Named<'n> {
-    tests_named(path, &Text::Whole(source.into()), names, false)
+    tests_named(
+        path,
+        &Text::Whole(source.into()),
+        names,
+        false,
+        &mut Budget::default(),
+    )
 }
 
 /// The line of a test with this name, and whether it is always skipped.
@@ -554,8 +560,15 @@ fn a_file_that_nobody_can_follow_is_unsure_for_the_names_in_it() {
 fn a_file_without_its_text_is_unsure_for_every_name() {
     let large = "a ".repeat(MB / 2 + 1);
     let names = ["takes visa", "a"];
-    let search =
-        |path, text: &Text, is_meant| unsure_names(&tests_named(path, text, &names, is_meant));
+    let search = |path, text: &Text, is_meant| {
+        unsure_names(&tests_named(
+            path,
+            text,
+            &names,
+            is_meant,
+            &mut Budget::default(),
+        ))
+    };
 
     for text in [Text::TooLarge(String::new()), Text::NotText(String::new())] {
         assert_eq!(search("p.test.js", &text, false), names);

@@ -1,7 +1,7 @@
 //! What is sure about a test, and what nobody can tell. Only code that a runner surely
 //! takes for a test counts as one, and whatever isn't known here is a doubt.
 
-use super::super::search::tests_named;
+use super::super::search::{Budget, tests_named};
 use super::*;
 
 mod early;
@@ -24,7 +24,7 @@ use Say::{Nothing, Runs, Skipped, Unsure};
 
 fn say(path: &str, source: &str, name: &str) -> Say {
     let text = Text::Whole(source.into());
-    let named = tests_named(path, &text, &[name], true);
+    let named = tests_named(path, &text, &[name], true, &mut Budget::default());
     match (named.found.as_slice(), named.unsure.as_slice()) {
         ([], []) => Nothing,
         ([], [doubt]) => {

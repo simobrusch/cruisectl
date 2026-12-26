@@ -23,6 +23,7 @@
 //! - Tests in files that don't look like tests and are in a language without rules
 //!   here.
 
+mod budget;
 mod early;
 mod functions;
 mod go;
@@ -42,6 +43,7 @@ mod signs;
 
 use std::collections::{HashMap, HashSet};
 
+pub(crate) use budget::Budget;
 use go::Go;
 use java::Java;
 use made::Made;
@@ -64,6 +66,8 @@ use super::{Rules, Text};
 const MAX_SAME: usize = 2;
 /// How many places with one name are looked at.
 const MAX_LOOKED_AT: usize = 64;
+
+const TOO_LARGE: &str = "it is too large to read";
 
 /// What a file says about the names that somebody asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -123,12 +127,14 @@ fn is_named_like_tests(path: &str) -> bool {
 /// without its groups. `is_meant` says that somebody claims to have seen a test in
 /// this file.
 ///
-/// A large file takes a moment, so call it where nothing else waits.
+/// It takes its work from the budget, and what is left once that is spent is unsure. A
+/// large file takes a moment, so call it where nothing else waits.
 pub(crate) fn tests_named<'n>(
     path: &str,
     text: &Text,
     names: &[&'n str],
     is_meant: bool,
+    budget: &mut Budget,
 ) -> Named<'n> {
     let unsure = |names: Vec<&'n str>, why| Named {
         found: Vec::new(),
@@ -179,13 +185,29 @@ pub(crate) fn tests_named<'n>(
         return Named::default();
     }
     let asked = if makes_names { all } else { &names };
-    let scan = Scan::new(source, language.tongue());
-    let read = scan.and_then(|scan| {
+    let too_large = || {
+        unsure(
+            if is_place {
+                asked.to_vec()
+            } else {
+                names.clone()
+            },
+            TOO_LARGE,
+        )
+    };
+    if budget.next() == 0 {
+        return too_large();
+    }
+    let read = Scan::new(source, language.tongue()).and_then(|scan| {
+        scan.allow(budget.next());
         let reading = language.read(&scan, path)?;
-        match scan.unbalanced {
+        let named = match scan.unbalanced {
             Some(lost) => Err(lost),
+            None if scan.is_spent() => Ok(too_large()),
             None => Ok(Search::new(&scan, &reading, path, is_known_place).run(asked)),
-        }
+        };
+        budget.take(scan.steps());
+        named
     });
     read.unwrap_or_else(|lost| unsure(names, lost.why))
 }
@@ -298,7 +320,11 @@ impl<'a> Search<'a> {
                 if same == MAX_SAME || count == MAX_LOOKED_AT {
                     break;
                 }
-                let Some((at, runs)) = self.judge(place) else {
+                let judged = self.judge(place);
+                if self.scan.is_spent() {
+                    break;
+                }
+                let Some((at, runs)) = judged else {
                     continue;
                 };
                 if let Runs::Unknown(why) = runs {
@@ -316,6 +342,9 @@ impl<'a> Search<'a> {
                         is_skipped,
                     },
                 ));
+            }
+            if self.scan.is_spent() {
+                doubt = Some(TOO_LARGE);
             }
             unsure.extend(doubt.map(|why| Unsure { name, why }));
         }
@@ -344,7 +373,7 @@ impl<'a> Search<'a> {
 
     /// Why the file may have a test of this name besides those whose names stand there.
     fn doubt(&self, name: &str) -> Option<&'static str> {
-        let is_made = self.made.may_have(name)
+        let is_made = self.made.may_have(self.scan, name)
             || match &self.finder {
                 Finder::Rust(it) => it.is_in_attribute(name) || self.is_in_macro(name),
                 Finder::Python(it) => it.is_made(name),

@@ -602,7 +602,7 @@ fn a_plain_name_beside_made_ones_is_sure() {
     );
     let source = "it('takes visa', () => { d(); });\nit.each(['visa'])('takes %s', () => {});";
     let text = Text::Whole(source.into());
-    let named = tests_named(FILE, &text, &["takes visa"], false);
+    let named = tests_named(FILE, &text, &["takes visa"], false, &mut Budget::default());
     assert_eq!((named.found.len(), named.unsure.len()), (1, 1));
 }
 

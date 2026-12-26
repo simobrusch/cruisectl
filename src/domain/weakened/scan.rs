@@ -2,6 +2,7 @@
 //! it is far simpler than a parser.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use super::lex::lex;
 use super::reading::Excerpt;
@@ -65,6 +66,10 @@ pub(super) struct Scan<'a> {
     outer: Vec<Option<usize>>,
     /// The first bracket without another half.
     pub unbalanced: Option<Lost>,
+    /// How often somebody looked at a token.
+    steps: Cell<usize>,
+    /// How often anybody may do that.
+    limit: Cell<usize>,
 }
 
 /// How much of a line is kept to recognize a place.
@@ -88,9 +93,30 @@ impl<'a> Scan<'a> {
             tokens,
             comments,
             unbalanced: None,
+            steps: Cell::new(0),
+            limit: Cell::new(usize::MAX),
         };
         scan.match_brackets();
         Ok(scan)
+    }
+
+    /// Adds work that takes no look at a token.
+    pub(super) fn count(&self, steps: usize) {
+        work::add(steps);
+        self.steps.set(self.steps.get().saturating_add(steps));
+    }
+
+    pub(super) fn steps(&self) -> usize {
+        self.steps.get()
+    }
+
+    /// From here on, only so many steps are left until [`Self::is_spent`].
+    pub(super) fn allow(&self, steps: usize) {
+        self.limit.set(self.steps.get().saturating_add(steps));
+    }
+
+    pub(super) fn is_spent(&self) -> bool {
+        self.steps.get() > self.limit.get()
     }
 
     pub(super) fn tongue(&self) -> Tongue {
@@ -102,7 +128,7 @@ impl<'a> Scan<'a> {
     pub(super) fn column(&self, i: usize) -> usize {
         let before = &self.source[..self.tokens[i].start];
         let start = before.rfind(['\n', '\r']).map_or(0, |at| at + 1);
-        work::add(before.len() - start);
+        self.count(before.len() - start);
         before[start..].chars().fold(0, |column, c| match c {
             '\t' => (column / 8 + 1) * 8,
             '\u{feff}' | '\u{c}' => 0,
@@ -167,7 +193,7 @@ impl<'a> Scan<'a> {
 
     /// The token's text, or nothing behind the end.
     pub(super) fn text(&self, i: usize) -> &'a str {
-        work::add(1);
+        self.count(1);
         self.tokens
             .get(i)
             .map_or("", |token| &self.source[token.start..token.end])
@@ -198,14 +224,14 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn is_text(&self, i: usize) -> bool {
-        work::add(1);
+        self.count(1);
         self.tokens
             .get(i)
             .is_some_and(|token| token.kind == Kind::Text)
     }
 
     pub(super) fn is_word(&self, i: usize) -> bool {
-        work::add(1);
+        self.count(1);
         self.tokens
             .get(i)
             .is_some_and(|token| token.kind == Kind::Word)
@@ -222,12 +248,12 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn partner(&self, i: usize) -> Option<usize> {
-        work::add(1);
+        self.count(1);
         self.partners.get(i).copied().flatten()
     }
 
     pub(super) fn outer(&self, i: usize) -> Option<usize> {
-        work::add(1);
+        self.count(1);
         self.outer.get(i).copied().flatten()
     }
 

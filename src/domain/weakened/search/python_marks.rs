@@ -2,7 +2,7 @@
 
 use super::super::python_skip::{Names, has_no_cases};
 use super::super::scan::{Scan, without_quotes};
-use super::runs::{Range, Runs, condition, on_level};
+use super::runs::{MAX_SKIPS, Range, Runs, TOO_MANY, condition, on_level};
 
 /// How often a name can stand for another one.
 const MAX_NAMES: usize = 4;
@@ -166,6 +166,9 @@ impl Marks<'_, '_> {
         } else {
             vec![value]
         };
+        if marks.len() > MAX_SKIPS {
+            return TOO_MANY;
+        }
         Runs::all(marks.into_iter().map(|mark| self.runs(mark, 0)))
     }
 }
