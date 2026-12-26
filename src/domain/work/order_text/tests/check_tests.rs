@@ -58,7 +58,6 @@ fn a_long_log_has_its_end_and_what_is_around_the_first_error() {
     let parts: Vec<_> = texts(&told).into_iter().map(ends).collect();
     let expected = [part("line 75", "line 125"), part("line 800", "line 999")];
     assert_eq!(parts, expected);
-    assert_eq!(told.get("left_out_after"), None);
 }
 
 #[test]
@@ -167,8 +166,8 @@ fn where_there_is_little_room_the_error_and_the_end_come_first() {
 
 #[test]
 fn a_very_long_line_is_cut_and_says_so() {
-    let told = told(job(9, log_of(vec!["ü".repeat(501), "ü".repeat(500)])));
-    let expected = [format!("{}…", "ü".repeat(500)), "ü".repeat(500)];
+    let told = told(job(9, log_of(vec!["ü".repeat(401), "ü".repeat(400)])));
+    let expected = [format!("{}…", "ü".repeat(400)), "ü".repeat(400)];
     assert_eq!(lines(&told), expected);
 }
 
@@ -310,11 +309,17 @@ fn a_run_says_why_jobs_are_missing() {
     assert_eq!(missing(with_job(Some(NoJobs::Failed))), json!([text]));
     assert_eq!(missing(with_job(Some(NoJobs::TooMany))), json!([text]));
     assert_eq!(missing(with_job(None)), Value::Null);
+    let text = "Nobody could read why it failed";
+    assert_eq!(missing(failure(Vec::new())), json!([text]));
 }
 
 #[test]
 fn of_very_many_failed_jobs_only_the_first_have_a_log() {
-    let jobs = (0..25).map(|id| job(id, log(3))).collect();
+    let mut jobs: Vec<FailedJob> = (0..25).map(|id| job(id, log(3))).collect();
+    jobs[21] = FailedJob {
+        id: 21,
+        ..sure(false, log(3))
+    };
     let mut case = Case::with_told(vec![Open::Check {
         name: "CI".into(),
         run: Some(7),
@@ -331,4 +336,34 @@ fn of_very_many_failed_jobs_only_the_first_have_a_log() {
         jobs[20]["missing"],
         json!(["The log was left out, since too many jobs failed"])
     );
+    // Nobody could compare a guess with its log.
+    let has_reason: Vec<bool> = (jobs[20..].iter())
+        .map(|job| job.get("probably").is_some())
+        .collect();
+    assert_eq!(has_reason, [true, false, true, true, true]);
+}
+
+#[test]
+fn even_the_smallest_room_has_the_error_and_the_end() {
+    // Four bytes for each sign.
+    let line = |line: usize| format!("{line} {}", "🦀".repeat(400));
+    let jobs = (0..20).map(|id| {
+        let mut job = job(id, log_of((0..300).map(line).collect()));
+        job.finding.as_mut().expect("a finding").from = Source::Log(20);
+        job
+    });
+    let mut case = Case::with_told(vec![Open::Check {
+        name: "CI".into(),
+        run: Some(7),
+        job: None,
+    }]);
+    case.failures = vec![(7, failure(jobs.collect()))];
+
+    let data = case.data();
+
+    for job in data["failed_checks"][0]["jobs"].as_array().expect("jobs") {
+        let lines = lines(job);
+        let has = |number: &str| lines.iter().any(|line| line.starts_with(number));
+        assert!(has("20 ") && has("299 "));
+    }
 }

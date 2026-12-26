@@ -393,7 +393,7 @@ fn a_secret_in_a_log_is_blanked() {
 
 #[test]
 fn no_half_of_a_secret_is_left_where_a_text_is_cut() {
-    for before in 490..=500 {
+    for before in 390..=400 {
         let line = format!("{}{TOKEN}", "x".repeat(before));
         let data = Case::with_job(job(9, log_of(vec![line])))
             .data()

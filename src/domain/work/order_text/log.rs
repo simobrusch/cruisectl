@@ -11,8 +11,10 @@ use crate::domain::{Log, LogLine};
 const LAST: usize = 200;
 /// How many before the first error, and as many after it.
 const AROUND: usize = 25;
-/// In characters. Longer ones are mostly data that nobody reads.
-const LONGEST_LINE: usize = 500;
+/// In characters. Longer ones are mostly data that nobody reads. The error and
+/// the last line always fit into the smallest room that a job gets, even if each
+/// character takes four bytes.
+const LONGEST_LINE: usize = 400;
 
 /// Some lines of a log, by their place in it.
 pub(super) struct Parts {
@@ -22,8 +24,6 @@ pub(super) struct Parts {
     /// How many lines come before the first one of the log. `None` if nobody
     /// counted.
     before: Option<u64>,
-    /// How many lines there are that say something, or come before one.
-    count: usize,
 }
 
 /// The last lines and those around the error, as many as there is room for. Of
@@ -35,9 +35,9 @@ pub(super) fn parts(log: &Log, error: Option<usize>, room: usize, texts: &Texts)
         lines: BTreeMap::new(),
         size: 0,
         before: log.before,
-        count: last.map_or(0, |last| last + 1),
     };
-    for index in in_order(error, parts.count) {
+    // Blank lines at the end say nothing.
+    for index in in_order(error, last.map_or(0, |last| last + 1)) {
         if parts.lines.contains_key(&index) {
             continue;
         }
@@ -54,7 +54,6 @@ pub(super) fn parts(log: &Log, error: Option<usize>, room: usize, texts: &Texts)
 
 /// The places of the lines, the most important first. Some come twice.
 fn in_order(error: Option<usize>, count: usize) -> Vec<usize> {
-    let error = error.filter(|error| *error < count);
     let around = error.into_iter().flat_map(|error| {
         let beside = (1..=AROUND).flat_map(move |far| [error.checked_sub(far), Some(error + far)]);
         [Some(error)].into_iter().chain(beside)
@@ -86,8 +85,5 @@ impl Parts {
         }
         let part = |(gap, lines): &(Option<u64>, Vec<&str>)| json!({ "left_out_before": gap, "text": lines.join("\n") });
         job["log"] = parts.iter().map(part).collect();
-        if next < self.count {
-            job["left_out_after"] = (self.count - next).into();
-        }
     }
 }

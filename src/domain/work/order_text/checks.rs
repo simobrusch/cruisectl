@@ -7,7 +7,7 @@ use crate::domain::{FailedJob, Failure, Finding, Log, NoLog};
 
 /// In bytes, of all logs in one order. An agent hardly keeps more in mind.
 const MOST_LOGS: usize = 64 * 1024;
-/// So many jobs have a log. With more, each part would be too small to tell
+/// So many jobs have a log. With more, each log would be too small to tell
 /// anything, and they mostly fail for the same reason.
 const MOST_JOBS: usize = 20;
 /// In characters.
