@@ -33,7 +33,7 @@ mod start;
 mod task;
 mod test_run;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod verdict;
 mod watch;
 mod words;

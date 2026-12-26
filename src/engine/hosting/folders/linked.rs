@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 use tokio::time::timeout;
 
-use super::failure::{failed, question};
+use super::failure::{OR_DROP, failed, question};
 use super::without_stop;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
@@ -220,7 +220,7 @@ fn not_there(config: &Config, repo: &str) -> Failure {
         },
         None => question(format!(
             "Your settings have no repo {name} any more, or its folder is missing. Bring it \
-             back, or drop this work"
+             back{OR_DROP}"
         )),
     }
 }

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::domain::StoryKey;
 use crate::ui::hits::Target;
 use crate::ui::text::clean;
 
@@ -46,6 +47,8 @@ struct Message {
     text: String,
     /// What a click on it does.
     offer: Option<Target>,
+    /// The story that an agent could start for now.
+    agent_for: Option<StoryKey>,
 }
 
 /// The message to draw.
@@ -55,6 +58,7 @@ pub(super) struct Shown<'a> {
     /// How many failures wait behind it.
     pub more: usize,
     pub offer: Option<&'a Target>,
+    pub agent_for: Option<&'a StoryKey>,
 }
 
 impl Programs {
@@ -70,9 +74,20 @@ impl Messages {
 
     pub fn inform_with(&mut self, text: &str, offer: Option<Target>) {
         let text = clean(text);
-        let message = Message { text, offer };
+        let message = Message {
+            text,
+            offer,
+            agent_for: None,
+        };
         self.news = Some(message).filter(|message| !message.text.is_empty());
         self.news_seen.set(false);
+    }
+
+    /// Also offers an agent for this story, as long as the news is there.
+    pub fn offer_agent(&mut self, story: StoryKey) {
+        if let Some(news) = &mut self.news {
+            news.agent_for = Some(story);
+        }
     }
 
     /// Something that a program says.
@@ -106,7 +121,11 @@ impl Messages {
             return;
         }
         if let Some(Note { text, must_be_seen }) = self.programs.next.take() {
-            self.programs.shown = Some(Message { text, offer: None });
+            self.programs.shown = Some(Message {
+                text,
+                offer: None,
+                agent_for: None,
+            });
             self.programs.must_be_seen = must_be_seen;
             self.programs.seen.set(false);
             self.programs.changed_at = Some(now);
@@ -144,7 +163,11 @@ impl Messages {
         let empty = text.trim().is_empty();
         let text = if empty { NO_REASON.into() } else { text };
         if self.failures.iter().all(|failure| failure.text != text) {
-            self.failures.push_back(Message { text, offer });
+            self.failures.push_back(Message {
+                text,
+                offer,
+                agent_for: None,
+            });
         }
     }
 
@@ -164,25 +187,27 @@ impl Messages {
 
     /// Failures first, and programs last. Call this only to draw it, because it counts as seen.
     pub fn show(&self) -> Option<Shown<'_>> {
-        if let Some(Message { text, offer }) = self.failures.front() {
+        if let Some(Message { text, offer, .. }) = self.failures.front() {
             self.failure_seen.set(true);
             return Some(Shown {
                 text,
                 failed: true,
                 more: self.failures.len() - 1,
                 offer: offer.as_ref(),
+                agent_for: None,
             });
         }
-        let (Message { text, offer }, seen) = match (&self.news, &self.programs.shown) {
+        let (message, seen) = match (&self.news, &self.programs.shown) {
             (Some(news), _) => (news, &self.news_seen),
             (None, program) => (program.as_ref()?, &self.programs.seen),
         };
         seen.set(true);
         Some(Shown {
-            text,
+            text: &message.text,
             failed: false,
             more: 0,
-            offer: offer.as_ref(),
+            offer: message.offer.as_ref(),
+            agent_for: message.agent_for.as_ref(),
         })
     }
 }

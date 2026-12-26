@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::folders::{Beside, GitFolders};
+use super::live::Live;
 use super::sources::Now;
 use super::{Host, ReadSettings};
 use crate::agent::Runner;
@@ -26,7 +27,9 @@ impl Host {
         let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
         let settings = settings_in(file, flags);
         let folders = GitFolders::new(&paths.data_dir, runner.clone(), settings.clone());
-        let folders: Arc<dyn Folders> = Arc::new(Beside::new(folders));
+        let folders = Arc::new(Beside::new(folders));
+        let live = Live::new(folders.clone(), runner.clone(), &paths.data_dir);
+        let folders: Arc<dyn Folders> = folders;
         let book = Arc::new(engine.book());
         let ports = engine.ports();
         let script = Words {
@@ -46,7 +49,8 @@ impl Host {
             script: Arc::new(script),
             book,
         };
-        Self::new(outside, runner, settings).closed(NOT_YET)
+        let host = Self::new(outside, runner, settings);
+        host.closed(NOT_YET).with_live(live)
     }
 }
 
