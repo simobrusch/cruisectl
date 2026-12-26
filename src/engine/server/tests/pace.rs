@@ -27,7 +27,12 @@ impl Drop for Syncing {
 
 impl Syncing {
     pub async fn with(error: Option<PortError>) -> Self {
-        let setup = Setup::new(0);
+        Self::of(Setup::new(0), error).await
+    }
+
+    /// Only the waiting has a made-up clock. So a time that Jira names has to be
+    /// made after the setup, which can take seconds on a busy disk.
+    pub async fn of(setup: Setup, error: Option<PortError>) -> Self {
         setup.answer(error);
         let (client, _served) = {
             let (mut client, served) = setup.open(1 << 20);
@@ -85,8 +90,9 @@ pub fn jira_pauses(until: Option<Timestamp>) -> Vec<Pause> {
 
 #[tokio::test(start_paused = true)]
 async fn busy_jira_is_not_asked_before_the_time_it_named() {
+    let setup = Setup::new(0);
     let until = in_seconds(50);
-    let syncing = Syncing::with(Some(PortError::Busy { until })).await;
+    let syncing = Syncing::of(setup, Some(PortError::Busy { until })).await;
     syncing.setup.answer(None);
 
     seconds(48).await;
@@ -101,8 +107,9 @@ async fn busy_jira_is_not_asked_before_the_time_it_named() {
 
 #[tokio::test(start_paused = true)]
 async fn a_short_pause_is_over_before_the_next_sync() {
+    let setup = Setup::new(0);
     let until = in_seconds(5);
-    let syncing = Syncing::with(Some(PortError::Busy { until })).await;
+    let syncing = Syncing::of(setup, Some(PortError::Busy { until })).await;
 
     seconds(3).await;
     assert_eq!(syncing.now().pauses, jira_pauses(Some(until)));
@@ -116,8 +123,9 @@ async fn a_short_pause_is_over_before_the_next_sync() {
 
 #[tokio::test(start_paused = true)]
 async fn a_sync_by_hand_waits_too_and_says_until_when() {
+    let setup = Setup::new(0);
     let until = in_seconds(10);
-    let mut syncing = Syncing::with(Some(PortError::Busy { until })).await;
+    let mut syncing = Syncing::of(setup, Some(PortError::Busy { until })).await;
     syncing.setup.answer(None);
 
     for _ in 0..3 {
