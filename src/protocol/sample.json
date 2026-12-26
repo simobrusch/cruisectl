@@ -10154,6 +10154,17 @@
       {
         "Agent": {
           "answer": {
+            "NeedsLogin": {
+              "command": "claude auth login",
+              "why": "There is no login."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
             "Failed": "Not now."
           },
           "ask": 1
