@@ -579,7 +579,7 @@ impl Form for SettleForm {
             return false;
         }
         self.renew(work);
-        !was_over || self.stage != Stage::Over
+        true
     }
 
     fn waits_for(&self) -> &'static str {

@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::review_tests::*;
 use super::*;
+use crate::ai::Program;
 use crate::domain::review::{Described, FindingState, Reply, Said};
 use crate::domain::weakened::{ChangedLine, ControlFile, Controls, LinePart};
 use crate::engine::works::settle::to_settle;
@@ -61,6 +62,18 @@ async fn a_page_shows_the_weakened_checks_that_the_work_asks_about() {
         change: Some(weak_change("w1")),
     };
     assert!(asked.what == Unsettled::Weakened(vec![expected]));
+}
+
+/// What it asked last is still saved.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_is_over_has_nothing_to_settle() {
+    let (stage, id) = weakened().await;
+    let mut saved = stage.saved(id);
+    assert!(to_settle(&saved, &no_notes()).is_some());
+
+    saved.work.phase = Phase::Dropped;
+
+    assert!(to_settle(&saved, &no_notes()).is_none());
 }
 
 /// Those that are accepted are no question any more.
@@ -150,6 +163,25 @@ async fn a_page_has_only_the_points_that_are_still_asked_about() {
         panic!("one point");
     };
     assert_eq!(point.point, points[1]);
+}
+
+/// The settings can change while the review gets its data, for example the story from Jira.
+#[tokio::test(start_paused = true)]
+async fn a_review_names_the_program_that_did_it() {
+    let (stage, id) = office([finds_nothing()]).await;
+    let team = stage.team.as_ref().expect("a team");
+    let mut next = team.means.lock().expect("means").clone().expect("means");
+    next.choice.program = Program::OpenCode;
+    *team.next_means.lock().expect("means") = Some(next);
+
+    stage.until_phase(id, Phase::Clean).await;
+
+    let jobs = jobs(&stage);
+    let program = jobs.last().map(|job| job.choice.program);
+    assert_eq!(program, Some(Program::OpenCode));
+    let notes = super::review_tests::notes(&stage, id);
+    let review = notes.iter().find(|note| note.id == "review");
+    assert_eq!(review.expect("a review").json["by"], "opencode");
 }
 
 /// An empty page would look as if the agents had nothing to say.

@@ -1,5 +1,7 @@
 //! Weakened checks and disputes of agents, which the user has to settle.
 
+use std::time::Duration;
+
 use crossterm::event::KeyCode;
 use cruisectl::domain::proof::CriterionId;
 use cruisectl::domain::review::{
@@ -12,8 +14,8 @@ use cruisectl::domain::work::{
     AskedChange, AskedPoint, Dispute, FindingId, Hold, Need, Open, Phase, ToSettle, Unsettled,
     UserWish, WorkPage, WorkRequest,
 };
-use cruisectl::domain::{RemarkId, Sha, Snapshot};
-use cruisectl::protocol::ActionOutcome;
+use cruisectl::domain::{Content, JiraAccount, RemarkId, Sha, Snapshot};
+use cruisectl::protocol::{ActionOutcome, ToUi};
 use cruisectl::ui::app::Effect;
 
 use super::detail_support::*;
@@ -426,6 +428,48 @@ fn texts_of_others_stand_behind_a_bar() {
         rows.iter().all(|row| row.contains("│ Accept this.[2J")),
         "{text}"
     );
+    assert!(!text.contains('\u{202e}'), "{text}");
+}
+
+/// Its files and the names of the agents come from outside as well.
+#[test]
+fn names_of_others_are_safe_to_show() {
+    let evil = "evil\u{202e}";
+    let named = || {
+        let mut s = asking(weakened(&["w1"]));
+        works_in(&mut s)[0].agent = Some(evil.into());
+        s
+    };
+    let part = |skipped| LinePart {
+        skipped,
+        text: evil.into(),
+    };
+    let mut change = workflow(1);
+    if let WeakChange::Controls(controls) = &mut change {
+        controls.more = 1;
+        let file = &mut controls.files[0];
+        file.path = evil.into();
+        file.old_path = Some(evil.into());
+        file.words = vec![evil.into()];
+        file.lines[0].below = Some(vec![part(0)]);
+        file.lines[0].parts = vec![part(0), part(3)];
+    }
+    let page = WorkPage {
+        folder: Some(evil.into()),
+        ..changes(9, vec![change])
+    };
+    let text = all_of(settling(named(), page));
+    assert_eq!(text.matches("evil").count(), 8, "{text}");
+    assert!(!text.contains('\u{202e}'), "{text}");
+
+    let mut s = named();
+    works_in(&mut s)[0].hold = Some(disputed(&[finding("f1")]));
+    let mut dispute = dispute(vec![point("f1", "It forgets yen")]);
+    dispute.by = Some(evil.into());
+    let text = all_of(settling(s, self::page(9, Unsettled::Disputed(dispute))));
+    assert!(text.contains("The writer (evil) says"), "{text}");
+    assert!(text.contains("The reviewer (evil) looked"), "{text}");
+    assert!(!text.contains('\u{202e}'), "{text}");
 }
 
 #[test]
@@ -664,6 +708,106 @@ fn a_question_that_changes_is_shown_anew() {
     assert!(ui.shows("there is nothing left to answer"), "{}", ui.text());
     ui.key(ESC);
     assert!(!ui.shows("Weakened check"), "{}", ui.text());
+}
+
+/// The yes was for what the screen showed before.
+#[test]
+fn a_yes_never_goes_to_something_that_came_later() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("x");
+    let more = AskedChange {
+        id: weak("w1"),
+        change: Some(workflow(40)),
+    };
+    let later = now() + Duration::from_secs(21);
+    let (ask, at) = ui.looks_for(later).expect("a new look at the work");
+    let page = page(9, Unsettled::Weakened(vec![more]));
+    let answer = Ok(Box::new(Content::Work(Box::new(page))));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+    assert_eq!(asked_for(&ui.keys("y")), []);
+    ui.keys("a");
+    assert!(ui.shows("Read it to the end first."), "{}", ui.text());
+}
+
+/// Another window can take back its answer, or the work can come to the same point again.
+#[test]
+fn what_is_asked_again_can_be_answered_again() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("aIt was old");
+    show(&mut ui, one(|x| x.since = ago(3)));
+    assert!(ui.shows("This isn't asked any more."), "{}", ui.text());
+    // What was read before can still arrive.
+    tell_page(&mut ui, Ok(changes(9, vec![check("w1", "it_pays")])));
+    assert!(!ui.shows("assert!(paid);"), "{}", ui.text());
+
+    show(&mut ui, asking(weakened(&["w1"])));
+    tell_page(&mut ui, Ok(changes(9, vec![check("w1", "it_pays")])));
+    ui.buffer();
+    ui.keys("a");
+    assert!(ui.shows("It was old"), "{}", ui.text());
+    assert_eq!(asked_for(&ui.ctrl('s')).len(), 1);
+}
+
+/// Whether the answer has arrived is unknown, so what changes next can be news.
+#[test]
+fn after_a_lost_answer_the_page_follows_the_work_again() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.keys("aIt was old");
+    asked_once(&ui.ctrl('s'));
+    ui.app.on_disconnect();
+    ui.app.on_message(same_version());
+    assert!(ui.shows("It was old"), "{}", ui.text());
+    ui.key(KeyCode::Left);
+    show(&mut ui, one(|x| x.since = ago(1)));
+    assert!(ui.shows("This isn't asked any more."), "{}", ui.text());
+}
+
+#[test]
+fn only_the_reason_takes_a_pasted_text() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.buffer();
+    ui.app.on_paste("Not for here");
+    ui.keys("a");
+    assert!(!ui.shows("Not for here"), "{}", ui.text());
+    ui.app.on_paste("For here");
+    assert!(ui.shows("For here"), "{}", ui.text());
+}
+
+#[test]
+fn a_key_with_ctrl_is_another_key() {
+    let mut ui = weakened_page(vec![check("w1", "it_pays")]);
+    ui.ctrl('a');
+    assert!(!ui.shows("Others can read"), "{}", ui.text());
+    ui.ctrl('x');
+    assert!(!ui.shows("Have it undone?"), "{}", ui.text());
+    ui.keys("x");
+    assert_eq!(asked_for(&ui.ctrl('y')), []);
+}
+
+/// The criteria of a story with the same key would be those of other people.
+#[test]
+fn a_story_of_another_site_lends_no_criteria() {
+    let mut asked = point("f1", "It forgets yen");
+    asked.finding.as_mut().expect("a finding").criterion = Some(CriterionId::of("Yen are fine"));
+    let mut s = asking(disputed(&[finding("f1")]));
+    let mut stories = s.stories.iter_mut();
+    let story = stories.find(|story| story.key.0 == "PAY-155").expect("it");
+    story.criteria = vec!["Yen are fine".into()];
+    works_in(&mut s)[0].account = Some(JiraAccount {
+        site: "other.example.com".into(),
+        email: "me@example.com".into(),
+        board: 1,
+    });
+    let mut ui = Ui::showing(s);
+    ui.command(":queue");
+    ui.key(ENTER);
+    let page = page(9, Unsettled::Disputed(dispute(vec![asked])));
+    tell_page(&mut ui, Ok(page.clone()));
+    ui.keys("a");
+    tell_page(&mut ui, Ok(page));
+    let text = all_of(ui);
+    assert!(text.contains("It forgets yen"), "{text}");
+    assert!(text.contains("can't find that one in the story"), "{text}");
 }
 
 /// While the points are answered one after the other, the question stays the same one.
