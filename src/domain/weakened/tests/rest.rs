@@ -68,6 +68,12 @@ fn findings_in_generated_files_are_notes() {
 }
 
 #[test]
+fn a_large_file_of_code_is_read() {
+    let large = "fn a() {}\n".repeat(90_000);
+    assert_eq!(weakened(&[created("src/a.rs", &large)]).weakened, []);
+}
+
+#[test]
 fn too_many_large_files_are_unreadable() {
     // Only the bytes count, and a comment is read faster than code.
     let large = format!("// {}\n", "a".repeat(97)).repeat(9_000);
