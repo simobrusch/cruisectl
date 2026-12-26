@@ -72,4 +72,6 @@ fn nobody_else_can_use_it() {
         text.starts_with("Only the engine can use this command"),
         "{text}"
     );
+    // Otherwise a taken port would look like a refusal.
+    assert!(!text.contains("address in use"), "{text}");
 }
