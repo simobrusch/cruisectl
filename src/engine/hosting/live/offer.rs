@@ -208,9 +208,7 @@ fn may_start(
         }
         Some(Program::OpenCode) | None => {
             let name = program.map_or_else(|| clean(id), |one| one.name().into());
-            return Err(format!(
-                "{name} can't work in a terminal of cruisectl yet. Choose another AI program."
-            ));
+            return Err(LiveError::NotYet(name).to_string());
         }
     }
     agent_of(config, repo, Some(id))?;

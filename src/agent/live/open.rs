@@ -10,7 +10,7 @@ use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::{LiveJob, LiveStart, Places, live_start};
+use super::{LiveError, LiveJob, LiveStart, Places, live_start};
 use crate::agent::about::About;
 use crate::agent::copy::StepCopy;
 use crate::agent::home::{Folders, HomeError, delete_unused, login_command};
@@ -19,6 +19,7 @@ use crate::agent::refusal::Refusal;
 use crate::agent::run::with_left;
 use crate::agent::start::{add_variables, crashed};
 use crate::agent::{AgentPlace, Runner};
+use crate::ai::Program;
 use crate::domain::work::WorkId;
 use crate::pty::{AgentHome, Launch};
 
@@ -80,6 +81,12 @@ impl LiveAgents for Runner {
 impl Runner {
     async fn open_live(&self, place: &AgentPlace, job: LiveJob) -> Result<Opened, Refusal> {
         let (program, conversation) = (job.choice.program, job.conversation.id);
+        // The home of another one is made for its steps, and nobody has made sure that it
+        // is right for a terminal too.
+        if program != Program::Claude {
+            let why = LiveError::NotYet(program.name().into()).to_string();
+            return Err(Refusal::Home(HomeError::Unusable(why)));
+        }
         // It is the only conversation of this home, so its name says it all.
         let work = WorkId(conversation);
         let own = OwnHome {
