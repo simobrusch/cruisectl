@@ -105,6 +105,8 @@ fn other_gaps_change_nothing() {
         Gap::SourceFailed("the rules of main".into()),
         Gap::SourceFailed("changed files".into()),
         Gap::SourceFailed("workflow runs".into()),
+        // It can't be Copilot.
+        Gap::SourceFailed("the name of a team".into()),
         // The short list, which has only opinions.
         Gap::SourceFailed("all reviews".into()),
         Gap::MoreThanWeRead("checks".into()),

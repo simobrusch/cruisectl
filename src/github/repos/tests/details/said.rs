@@ -612,13 +612,61 @@ async fn only_a_marked_review_is_one_by_copilot() {
 
 /// Of very many reviews, the newest can be missing in the long list.
 #[tokio::test(start_paused = true)]
-async fn what_a_colleague_asks_for_counts_more_than_an_older_comment() {
-    let comment = review("PRR_1", &jonas(), "COMMENTED", EARLY, "Nice.");
-    let wish = review("PRR_2", &jonas(), "CHANGES_REQUESTED", LATE, "Test it.");
-    let mut pr = with(&json!({"reviews": [comment]}));
-    pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [wish]});
-    let verdicts: Vec<_> = read(pr).await.reviewers.iter().map(|x| x.verdict).collect();
-    assert_eq!(verdicts, [Verdict::ChangesRequested]);
+async fn what_others_ask_for_counts_more_than_their_older_comment() {
+    for who in [jonas(), robot(), similar_app()] {
+        let comment = review("PRR_1", &who, "COMMENTED", EARLY, "Nice.");
+        let wish = review("PRR_2", &who, "CHANGES_REQUESTED", LATE, "Test it.");
+        let mut pr = with(&json!({"reviews": [comment]}));
+        pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [wish]});
+        let verdicts: Vec<_> = read(pr).await.reviewers.iter().map(|x| x.verdict).collect();
+        assert_eq!(verdicts, [Verdict::ChangesRequested], "{who}");
+    }
+}
+
+fn similar_app() -> Value {
+    json!({
+        "__typename": "Bot", "databaseId": 902, "login": "copilot-pull-request-reviewer-pro",
+    })
+}
+
+/// Neither what it says nor that it is asked is about Copilot.
+#[tokio::test(start_paused = true)]
+async fn an_app_with_a_similar_name_is_not_copilot() {
+    let of_app = |at| review("PRR_9", &similar_app(), "COMMENTED", at, "Nice.");
+    let asked = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": similar_app()},
+    ]});
+    let nobody = json!({"totalCount": 0, "nodes": []});
+    let mut early = overview();
+    early["submittedAt"] = json!("2026-12-23T07:00:00Z");
+    for (reviews, asked, expected) in [
+        (vec![of_app(LATE)], &nobody, CopilotReview::None),
+        (
+            vec![of_app(EARLY), overview()],
+            &nobody,
+            CopilotReview::Finished,
+        ),
+        (vec![early, of_app(LATE)], &nobody, CopilotReview::Finished),
+        (vec![overview()], &asked, CopilotReview::Finished),
+    ] {
+        let mut pr = with(&json!({"reviews": reviews}));
+        pr["reviewRequests"] = asked.clone();
+        assert_eq!(read(pr).await.copilot_review(), expected);
+    }
+}
+
+/// The login may not read the names of teams, and that stays so.
+#[tokio::test(start_paused = true)]
+async fn a_team_without_a_name_hides_no_review_by_copilot() {
+    for kind in ["Team", "EnterpriseTeam"] {
+        let mut pr = with(&json!({"reviews": [overview()]}));
+        pr["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+            {"asCodeOwner": true, "requestedReviewer": {"__typename": kind}},
+        ]});
+        let pr = read(pr).await;
+        assert_eq!(pr.copilot_review(), CopilotReview::Finished, "{kind}");
+        assert!(!is_clean(&pr), "{kind}");
+    }
 }
 
 /// The token may not read the checks, and that stays so.

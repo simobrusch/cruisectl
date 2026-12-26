@@ -721,7 +721,7 @@ fn reviewers(
 ) -> Vec<Review> {
     let others = around.full.map_or(&[][..], |full| &full.reviews);
     // What Copilot wrote after an approval isn't in the short list of opinions.
-    let is_of_copilot = |review: &Review| review.ai.is_some() && is_copilot(&review.person.name);
+    let is_of_copilot = |review: &Review| is_copilot(&review.person.name);
     let mut reviewers = Vec::new();
     for request in requests {
         // Such as a team that the login may not see.
@@ -730,11 +730,12 @@ fn reviewers(
             continue;
         };
         if account.login.is_none() {
-            gaps.push(Gap::SourceFailed(UNREAD_REVIEWERS.into()));
-            // Of any other kind, nobody knows who has to answer.
             if !account.is_team() {
+                // Nobody knows who has to answer.
+                gaps.push(Gap::SourceFailed(UNREAD_REVIEWERS.into()));
                 continue;
             }
+            gaps.push(Gap::SourceFailed("the name of a team".into()));
         }
         let person = person(Some(&account));
         if is_ai(&account, around.ai_reviewers) {
