@@ -25,7 +25,9 @@ struct Open(Stage);
 
 impl Open {
     fn new() -> Self {
-        let stage = Self(Stage::new());
+        let mut stage = Self(Stage::new());
+        // Not the one of this computer.
+        stage.0.runner.company = stage.0.fake.root.join("company");
         write(&stage.login(), &logins(KEY));
         stage
     }
@@ -59,6 +61,8 @@ impl Open {
                  echo \"{{\\\"data\\\": {{\\\"id\\\": \\\"$id\\\", \\\"cost\\\": ${{cost:-0.025}},\"
                  echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $rights}}}}\"; exit $code;;
              debug) [ \"$2 $3\" = 'agents --standalone' ] || exit 2
+                 {{ env | grep -i proxy; echo bad >asked && echo wrote; }} \
+                     >\"$TMPDIR/question\" 2>/dev/null
                  : >>\"$OPENCODE_DB\"
                  rules=$(printf %s \"$OPENCODE_CONFIG_CONTENT\" |
                      sed 's/.*\"permissions\":\\[\\([^]]*\\)\\],\"policies\".*/\\1/')

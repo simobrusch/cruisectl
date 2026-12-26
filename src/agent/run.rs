@@ -17,7 +17,7 @@ use super::follow::{Cut, Followed, follow};
 use super::home::{HomeError, is_conversation_gone, login_command};
 use super::leak::{self, Seen};
 use super::lines::Lines;
-use super::opencode::OpenCode;
+use super::opencode::{COMPANY, OpenCode};
 use super::owner::{self, Registry};
 use super::passed::without_codes;
 use super::refusal::Refusal;
@@ -62,6 +62,8 @@ pub struct Runner {
     pub(super) pause: Duration,
     /// Tells how much is free on a disk.
     pub(super) room: Room,
+    /// Where a company has its settings for `OpenCode`.
+    pub(super) company: PathBuf,
 }
 
 impl Runner {
@@ -77,6 +79,7 @@ impl Runner {
             pause: Duration::from_secs(2),
             about_left: Arc::default(),
             room,
+            company: COMPANY.into(),
         }
     }
 

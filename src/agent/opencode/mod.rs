@@ -9,6 +9,7 @@
 
 mod answer;
 mod command;
+mod company;
 mod events;
 mod fault;
 mod home;
@@ -30,8 +31,10 @@ use super::words::Words;
 use super::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::domain::work::{LimitKind, Spent, StepEnd, Yield};
 pub(super) use command::{environment, key_from, session_of};
+#[cfg(test)]
+pub(super) use company::FORBIDDEN;
 use fault::Fault;
-pub(super) use home::{KEY, login_command, tidy_up};
+pub(super) use home::{COMPANY, KEY, login_command, tidy_up};
 pub(super) use service::Service;
 use session::Total;
 pub(super) use start::OpenStep;

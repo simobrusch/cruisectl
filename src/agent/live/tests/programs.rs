@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::agent::opencode::FORBIDDEN;
 
 #[test]
 fn claude_begins_a_conversation_with_our_id() {
@@ -205,6 +206,16 @@ fn open_code_asks_for_all_but_reading_the_work_folder_and_its_task() {
             },
         })
     );
+}
+
+/// Settings that count after ours may not ask for these instead.
+#[test]
+fn what_open_code_is_forbidden_is_known() {
+    let settings = settings(&start(&job(Program::OpenCode), ""));
+    let rules = settings["permissions"].as_array().expect("rules");
+    let denied = rules.iter().filter(|rule| rule["effect"] == "deny");
+    let denied: Vec<_> = denied.map(|rule| rule["action"].clone()).collect();
+    assert_eq!(denied, FORBIDDEN);
 }
 
 #[test]

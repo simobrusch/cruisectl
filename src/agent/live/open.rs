@@ -95,12 +95,12 @@ impl Runner {
                 return Err(refusal);
             }
         };
-        let mut login = Login {
+        let login = Login {
             care,
             about_left: Arc::clone(&self.about_left),
             own,
         };
-        match self.describe_live(home, &mut login.care, place, job).await {
+        match self.describe_live(home, &login.care, place, job).await {
             Ok(launch) => Ok(Opened {
                 launch,
                 login: Box::new(login),
@@ -148,7 +148,7 @@ impl Runner {
     async fn describe_live(
         &self,
         mut home: AgentHome,
-        care: &mut Care,
+        care: &Care,
         place: &AgentPlace,
         job: LiveJob,
     ) -> Result<Launch, Refusal> {
@@ -160,9 +160,8 @@ impl Runner {
             task,
         } = describe(&job, place, &home.folder)?;
         add_variables(&mut home, environment)?;
-        if let Care::Key(step) = care {
-            let asks = self.asks_the_user(step, &home, place, job.conversation);
-            asks.await?;
+        if let Care::Key(_) = care {
+            self.asks_the_user(&home, place).await?;
         }
         if let Some(task) = task {
             let saved = spawn_blocking(move || task.save()).await.map_err(crashed)?;

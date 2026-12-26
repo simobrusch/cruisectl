@@ -36,7 +36,7 @@ const MOST_ANSWER: usize = 512 * 1024;
 pub(in crate::agent) struct OpenStep {
     step: StepHome,
     /// To ask about the conversation, with all variables that `OpenCode` needs.
-    pub(super) asked: AgentHome,
+    asked: AgentHome,
     session: String,
     before: Total,
 }
@@ -116,8 +116,8 @@ impl Runner {
         service: &'static str,
     ) -> Result<(AgentHome, StepHome), Refusal> {
         let data_dir = self.data_dir.clone();
-        let work = *work;
-        let opening = move || home::open(&data_dir, &work, conversation, service);
+        let (work, company) = (*work, self.company.clone());
+        let opening = move || home::open(&data_dir, &work, conversation, service, company);
         let opened = spawn_blocking(opening).await.map_err(crashed)?;
         let (home, step, values) = opened.map_err(Refusal::Home)?;
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
@@ -143,7 +143,7 @@ impl Runner {
     /// A login or rights in the conversation would win over ours. Only an agent can have
     /// put them there. Then somebody else would get all that is sent now, or an agent
     /// that may only read could write.
-    pub(super) async fn check_conversation(
+    async fn check_conversation(
         &self,
         step: &mut OpenStep,
         place: &AgentPlace,

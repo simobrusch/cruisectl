@@ -5,14 +5,16 @@
 //! rules would do everything at once, and nobody would notice in time.
 
 use serde_json::Value;
+use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
-use super::Service;
 use super::command::{CONVERSATIONS, SETTINGS};
 use super::home::DATABASE;
 use super::start::OpenStep;
+use super::{Service, company};
 use crate::agent::home::HomeError;
 use crate::agent::refusal::Refusal;
+use crate::agent::start::crashed;
 use crate::agent::{AgentPlace, Runner};
 use crate::domain::work::{Conversation, WorkId};
 use crate::pty::AgentHome;
@@ -20,8 +22,16 @@ use crate::pty::AgentHome;
 const ASKS_NOTHING: &str = "This version of OpenCode would not ask you before it changes files or \
     runs commands, so the agent didn't start. Update cruisectl, or choose another AI program.";
 
+const CANT_GO_ON: &str = "OpenCode can't go on with an earlier conversation in a terminal yet. \
+    Start a new agent for the story.";
+
 impl Runner {
     /// Makes the home for a conversation in a terminal, with the key.
+    ///
+    /// It has to be a new one. When the user answers "always", `OpenCode` keeps that with
+    /// the conversation, and it wins over our questions. A command of the agent can write
+    /// it there too. So before one can go on, this has to look at what
+    /// `api permission.saved.list` has, and at logins and rights as a step does.
     pub(in crate::agent) async fn open_code_in_terminal(
         &self,
         work: &WorkId,
@@ -29,6 +39,15 @@ impl Runner {
         conversation: Conversation,
         service: Service,
     ) -> Result<(AgentHome, OpenStep), Refusal> {
+        let unusable = |why| Refusal::Home(HomeError::Unusable(why));
+        if conversation.is_started {
+            return Err(unusable(CANT_GO_ON.into()));
+        }
+        let company = self.company.clone();
+        let looking = spawn_blocking(move || company::allows_more(&company));
+        if let Some(why) = looking.await.map_err(crashed)? {
+            return Err(unusable(why));
+        }
         let stop = CancellationToken::new();
         self.check_open_code(place, &stop).await?;
         let opened = self.open_code_home(work, conversation, service.name).await;
@@ -38,19 +57,13 @@ impl Runner {
     }
 
     /// Asks the program what it makes of our settings, which are in the variables of its
-    /// home. If it goes on with a conversation, that may not change them either.
+    /// home. It has the key then, but no network, and can change nothing in the folder.
     pub(in crate::agent) async fn asks_the_user(
         &self,
-        step: &mut OpenStep,
         home: &AgentHome,
         place: &AgentPlace,
-        conversation: Conversation,
     ) -> Result<(), Refusal> {
         let stop = CancellationToken::new();
-        step.asked = home.clone();
-        if conversation.is_started {
-            self.check_conversation(step, place, &stop).await?;
-        }
         let rules = rules(home).ok_or(Refusal::Silent)?;
         let question = ["debug", "agents", "--standalone"];
         let asked = Some(without_conversation(home));
@@ -86,7 +99,8 @@ fn rules(home: &AgentHome) -> Option<Vec<Value>> {
 }
 
 /// Whether all agents of the program have these rules, and nothing after them allows more:
-/// the last one that fits counts. `None` if the answer names no agent.
+/// the last one that fits counts. It says nothing about servers and plugins, which have
+/// policies instead. `None` if the answer names no agent.
 fn keep(agents: &str, rules: &[Value]) -> Option<bool> {
     let agents: Vec<Value> = serde_json::from_str(agents.trim()).ok()?;
     let keeps = |agent: &Value| {
@@ -95,8 +109,7 @@ fn keep(agents: &str, rules: &[Value]) -> Option<bool> {
             .map_or(&[][..], Vec::as_slice);
         let at = all.windows(rules.len()).rposition(|part| part == rules);
         let after = at.map(|at| &all[at + rules.len()..]);
-        let is_safe = |rule: &Value| rule["effect"] == "ask" || rule["effect"] == "deny";
-        after.is_some_and(|after| after.iter().all(is_safe))
+        after.is_some_and(|after| after.iter().all(company::is_stricter))
     };
     (!agents.is_empty()).then(|| agents.iter().all(keeps))
 }
