@@ -68,6 +68,13 @@ pub fn show_hidden(text: &str) -> String {
     out
 }
 
+/// The text of a file as it is, for a user who judges it. All that [`clean`] would hide has
+/// a name, as in [`show_hidden`]. Lines stay separate, and a tab becomes four spaces.
+pub fn clean_code(text: &str) -> String {
+    let text = show_hidden(&text.replace("\r\n", "\n"));
+    clean_lines(&text.replace('\r', "<U+000D>").replace('\t', "    "))
+}
+
 /// Whether a character can stay in some text. The rest depends on the
 /// characters around it, so [`clean`] has to see them together.
 pub fn can_stay(c: char) -> bool {

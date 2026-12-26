@@ -1,7 +1,7 @@
 //! What the user has to read before they settle what a work can't go on without.
 
 use super::findings::Findings;
-use crate::clean::{clean, clean_lines};
+use crate::clean::{clean, clean_code};
 use crate::domain::review::{AiFinding, Decision, FindingState, Place, Said};
 use crate::domain::weakened::{ControlFile, Controls, LinePart, SeenChange, WeakChange, Weakened};
 use crate::domain::work::{
@@ -47,11 +47,11 @@ fn safe_change(change: &WeakChange) -> WeakChange {
         WeakChange::Check(weak) => WeakChange::Check(Weakened {
             id: weak.id.clone(),
             kind: weak.kind,
-            path: clean(&weak.path),
+            path: clean_code(&weak.path),
             line: weak.line,
-            was: clean_lines(&weak.was),
-            now: clean_lines(&weak.now),
-            words: clean(&weak.words),
+            was: clean_code(&weak.was),
+            now: clean_code(&weak.now),
+            words: clean_code(&weak.words),
         }),
         WeakChange::Controls(controls) => WeakChange::Controls(Controls {
             id: controls.id.clone(),
@@ -63,15 +63,15 @@ fn safe_change(change: &WeakChange) -> WeakChange {
 
 fn safe_file(file: &ControlFile) -> ControlFile {
     let mut file = file.clone();
-    file.path = clean(&file.path);
-    file.old_path = file.old_path.as_deref().map(clean);
+    file.path = clean_code(&file.path);
+    file.old_path = file.old_path.as_deref().map(clean_code);
     for words in &mut file.words {
-        *words = clean(words);
+        *words = clean_code(words);
     }
     for line in &mut file.lines {
         for part in line.below.iter_mut().flatten().chain(&mut line.parts) {
             let LinePart { text, .. } = part;
-            *text = clean(text);
+            *text = clean_code(text);
         }
     }
     file
@@ -99,7 +99,7 @@ fn safe_finding(finding: AiFinding) -> Option<AiFinding> {
         words: safe(&finding.words)?,
         more: finding.more.as_ref().and_then(safe),
         place: finding.place.map(|place| Place {
-            path: clean(&place.path),
+            path: clean_code(&place.path),
             ..place
         }),
         state: match finding.state {

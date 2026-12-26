@@ -101,3 +101,12 @@ fn only_what_depends_on_others_can_stay_and_go() {
         assert!(!can_stay(c), "{c:?}");
     }
 }
+
+/// A user says yes to it, and others see these characters too.
+#[test]
+fn code_shows_what_is_hidden_and_keeps_its_lines() {
+    let code = "a\u{200b}b\u{202e}\r\n\tc\rd\u{1b}[2J\n";
+    let shown = "a<U+200B>b<U+202E>\n    c<U+000D>d<U+001B>[2J\n";
+    assert_eq!(clean_code(code), shown);
+    assert_eq!(clean_code(shown), shown);
+}

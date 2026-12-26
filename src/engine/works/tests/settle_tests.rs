@@ -278,6 +278,8 @@ async fn what_is_to_settle_is_safe_to_show() {
         panic!("a check");
     };
     assert_eq!(weak.was.lines().count(), 2);
+    // The user has to see what colleagues can see in the pull request.
+    assert_eq!(weak.now, "a<U+001B>[2J<U+202E>b");
 
     let (stage, id) = disputed().await;
     let evil = "It forgets\\u001b[2J yen";
@@ -289,6 +291,12 @@ async fn what_is_to_settle_is_safe_to_show() {
     let point = &dispute(all[2].clone()).points[0];
     let finding = point.finding.as_ref().expect("a finding");
     assert_eq!(finding.words.as_str(), "It forgets[2J yen");
+    let place = finding.place.as_ref().expect("a place");
+    assert_eq!(place.path, "src/It forgets<U+001B>[2J yen");
+
+    let named = |asked| serde_json::to_string(asked).expect("json");
+    let named = |asked| named(asked).matches("a<U+001B>[2J<U+202E>b").count();
+    assert_eq!([named(&all[0]), named(&all[1])], [5, 5]);
 
     let json = serde_json::to_string(&all).expect("json");
     for hidden in ["\\u001b", "\u{202e}"] {
