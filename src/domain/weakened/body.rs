@@ -4,13 +4,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use super::leaves::leaves_early;
-use super::scan::{Scan, start_of};
+use super::scan::{Scan, piece_of};
 use super::statements::{is_idle, statements};
 use super::whole::Whole;
 use super::work;
 
-/// How many bytes of an empty test are kept to show them.
-const MAX_SHOWN: usize = 1000;
 /// How much longer a test can get and still be compared with the one before.
 const MAX_GROWTH: usize = 4;
 
@@ -42,8 +40,7 @@ pub(super) struct Runs {
 impl Body {
     pub(super) fn new(scan: &Scan, whole: &Whole, (from, to): (usize, usize)) -> (Self, Runs) {
         let statements = statements(scan, from, to);
-        let idle =
-            is_idle(scan, &statements).then(|| start_of(scan.slice(from, to), MAX_SHOWN).into());
+        let idle = is_idle(scan, &statements).then(|| piece_of(scan.slice(from, to)));
         let blocks = statements.iter().filter_map(|it| it.dead_block(scan));
         let runs = Runs {
             early: leaves_early(scan, &statements).map(|it| (it.from, it.to)),

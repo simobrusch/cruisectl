@@ -135,11 +135,11 @@ fn replaced(old: usize, new: usize) -> ControlFile {
 #[test]
 fn both_sides_are_shown_if_there_is_too_much() {
     for (old, new, shown) in [
-        (120, 120, (50, 50)),
-        (120, 10, (90, 10)),
-        (10, 120, (10, 90)),
-        (300, 51, (50, 50)),
-        (60, 40, (60, 40)),
+        (1200, 1200, (500, 500)),
+        (1200, 10, (990, 10)),
+        (10, 1200, (10, 990)),
+        (3000, 501, (500, 500)),
+        (600, 400, (600, 400)),
     ] {
         let file = replaced(old, new);
         let is_new = file.lines.iter().filter(|line| line.is_new).count();
@@ -161,6 +161,8 @@ fn findings_in_too_many_files_are_one_at_the_end() {
     let words =
         "There are 200 more findings, about tests that are gone. Look at all changed files.";
     assert_eq!(last.words, words);
+    // It is about many places.
+    assert_eq!((last.line, last.is_whole()), (None, false));
     // Another change among them is another question.
     let mut others = files.clone();
     others[699] = file(700);
@@ -249,4 +251,75 @@ fn of_very_many_files_the_rest_is_counted() {
     // Also one that isn't shown belongs to the question.
     files[999] = created(".a/999.txt", "y\n");
     assert_ne!(question(&files).id, controls.id);
+}
+
+/// The user judges each of them by its text. All of it is saved with each step, so it ends
+/// somewhere, and then the finding says so.
+#[test]
+fn texts_are_whole_as_long_as_there_is_room() {
+    let body = |size: usize| format!("    let a = {:?};\n    assert!(b(a));\n", "x".repeat(size));
+    let test = |size| format!("#[test]\nfn pays() {{\n{}}}\n", body(size));
+    let files = |count, size| -> Vec<FilePair> {
+        let path = |number| format!("tests/t{number}.rs");
+        (0..count)
+            .map(|at| deleted(&path(at), &test(size)))
+            .collect()
+    };
+    let judged = |files: &[FilePair]| weakened_from(files, &used(&[], &[], "")).weakened;
+    let [weak] = &judged(&files(1, 9_000))[..] else {
+        panic!("one finding");
+    };
+    assert_eq!(weak.was, test(9_000).trim());
+    assert!(weak.is_whole());
+    let [weak] = &judged(&files(1, 11_000))[..] else {
+        panic!("one finding");
+    };
+    assert!(weak.was.ends_with('…') && weak.was.len() > 9_000);
+    assert!(!weak.is_whole());
+
+    let many = judged(&files(30, 9_000));
+    let whole = many.iter().filter(|weak| weak.is_whole()).count();
+    assert_eq!((many.len(), whole), (30, 22));
+    let size: usize = many.iter().map(|weak| weak.was.len()).sum();
+    assert!(size < 210_000, "{size}");
+}
+
+/// What is cut early must not pass for all of the change.
+#[test]
+fn a_cut_piece_ends_with_a_sign() {
+    let was = "#[test]\nfn pays() { assert_eq!(pay(), 1); }\n";
+    let condition = |size: usize| {
+        let names: String = (0..size / 10).map(|at| format!("a{at:08},")).collect();
+        format!("#[test]\n#[cfg(any({names}last))]\nfn pays() {{ assert_eq!(pay(), 1); }}\n")
+    };
+    let empty = |size: usize| {
+        let nothing = "let _ = 1;\n".repeat(size / 11);
+        format!("#[test]\nfn pays() {{\n{nothing}let _ = last;\n}}\n")
+    };
+    for now in [&condition as &dyn Fn(usize) -> String, &empty] {
+        let short = found("src/a.rs", was, &now(3_000));
+        assert!(short[0].now.contains("last"), "{}", short[0].now);
+        assert!(short[0].is_whole());
+        let long = found("src/a.rs", was, &now(12_000));
+        assert!(!long[0].now.contains("last"));
+        assert!(!long[0].is_whole(), "{}", long[0].now.len());
+    }
+}
+
+/// A sign for each line end would hide what is there.
+#[test]
+fn line_ends_of_windows_are_no_part_of_a_text() {
+    let was = "#[test]\r\nfn pays() {\r\n    assert_eq!(pay(), 1);\r\n}\r\nfn pay() {}\r\n";
+    let gone = found("src/a.rs", was, "fn pay() {}\r\n");
+    assert!(gone[0].was.contains("fn pays() {\n    assert_eq!"));
+    assert!(!gone[0].was.contains('\r'), "{:?}", gone[0].was);
+}
+
+/// The name alone doesn't tell what it has checked.
+#[test]
+fn a_test_that_is_empty_now_shows_what_it_was() {
+    let was = "#[test]\nfn pays() {\n    assert_eq!(pay(), 1);\n}\n";
+    let empty = found("src/a.rs", was, "#[test]\nfn pays() {\n    let _ = 1;\n}\n");
+    assert_eq!(empty[0].was, was.trim());
+    assert_eq!(empty[0].now, "let _ = 1;");
 }

@@ -6,7 +6,10 @@ use super::groups::Group;
 use super::modules::{Gone, Target, lost};
 use super::moved::{Found, Pairs, pair};
 use super::sides::{Side, Sides, language_of};
-use super::{FilePair, Judged, Note, NoteKind, Rules, WeakKind, Weakened, words};
+use super::{FilePair, Judged, Note, NoteKind, Rules, Text, WeakKind, Weakened, words, work};
+
+/// How many lines above a test can belong to it.
+const MAX_MARKS: usize = 50;
 
 /// The findings in source files. A test can move from one file to another, so
 /// all files are compared at once and before anybody asks for one.
@@ -103,6 +106,7 @@ impl<'a> Compared<'a> {
                 gone[old.file].push(old);
             }
         }
+        let mut texts = OldTexts::new(self);
         for ((file, gone), judged) in self.files.iter().zip(gone).zip(judged) {
             if file.now.is_none() && gone.len() > 1 {
                 judged.weakened.push(gone_file(file, &gone));
@@ -118,9 +122,11 @@ impl<'a> Compared<'a> {
                 let (path, print) = elsewhere.unwrap_or_default();
                 let place = [&old.print(), path, &print].join("\n");
                 let gone = Weakened::new(WeakKind::TestGone, &file.path, [name, ""], &place);
-                judged
-                    .weakened
-                    .push(gone.at(Some(old.test.line)).saying(text));
+                judged.weakened.push(
+                    gone.at_old(old.test.line)
+                        .showing(texts.of(old), "")
+                        .saying(text),
+                );
             }
         }
     }
@@ -173,7 +179,7 @@ impl<'a> Compared<'a> {
             let words = words::module(&module.name);
             judged[file]
                 .weakened
-                .push(gone.at(Some(module.line)).saying(words));
+                .push(gone.at_old(module.line).saying(words));
         }
     }
 
@@ -215,7 +221,70 @@ fn gone_file(file: &FilePair, gone: &[&Found]) -> Weakened {
     let prints: Vec<String> = gone.iter().map(|old| old.print()).collect();
     let place = format!("file\n{}", prints.join("\n"));
     let texts = [&*names.join(", "), ""];
-    Weakened::new(WeakKind::TestGone, &file.path, texts, &place).saying(words::all_gone(&names))
+    let gone = Weakened::new(WeakKind::TestGone, &file.path, texts, &place);
+    let gone = gone.saying(words::all_gone(&names));
+    match &file.was {
+        Some(Text::Whole(text)) => gone.showing(text, ""),
+        _ => gone,
+    }
+}
+
+/// The old tests as they are written. Each file is only read once.
+pub(super) struct OldTexts<'a> {
+    files: &'a [FilePair],
+    /// For each file, the first token and the line of its tests.
+    tests: HashMap<usize, Vec<(usize, u32)>>,
+    /// Where the lines of a file start.
+    lines: HashMap<usize, Vec<usize>>,
+}
+
+impl<'a> OldTexts<'a> {
+    pub(super) fn new(compared: &Compared<'a>) -> Self {
+        let mut tests: HashMap<usize, Vec<(usize, u32)>> = HashMap::new();
+        for old in &compared.old {
+            let start = (old.test.span.0, old.test.line);
+            tests.entry(old.file).or_default().push(start);
+        }
+        for tests in tests.values_mut() {
+            tests.sort_unstable();
+        }
+        Self {
+            files: compared.files,
+            tests,
+            lines: HashMap::new(),
+        }
+    }
+
+    /// The lines of a test, up to the next one that isn't a part of it.
+    pub(super) fn of(&mut self, old: &Found) -> &'a str {
+        let Some(Text::Whole(text)) = &self.files[old.file].was else {
+            return "";
+        };
+        let lines = self.lines.entry(old.file).or_insert_with(|| {
+            let after = text.match_indices('\n').map(|(at, _)| at + 1);
+            std::iter::once(0).chain(after).collect()
+        });
+        let place = |line: u32| {
+            let at = (line as usize).saturating_sub(1);
+            with_marks(text, lines.get(at).copied().unwrap_or(text.len()))
+        };
+        let tests = self.tests.get(&old.file).map_or(&[][..], Vec::as_slice);
+        let after = tests.partition_point(|(start, _)| *start < old.test.span.1);
+        let after = tests
+            .get(after)
+            .map(|(_, line)| *line.max(&(old.test.line + 1)));
+        let start = place(old.test.line);
+        &text[start..after.map_or(text.len(), place).max(start)]
+    }
+}
+
+/// The attributes, annotations and comments right above a place belong to it.
+fn with_marks(text: &str, at: usize) -> usize {
+    let marks = ["#", "@", "//", "/*", "*"];
+    let is_mark = |line: &&str| marks.iter().any(|mark| line.trim_start().starts_with(mark));
+    let above = text[..at].split_inclusive('\n').rev().take(MAX_MARKS);
+    let above = above.inspect(|_| work::add(1));
+    at - above.take_while(is_mark).map(str::len).sum::<usize>()
 }
 
 fn tests<'a>(sides: &'a [Sides], side: impl Fn(usize) -> (&'a Side, bool)) -> Vec<Found<'a>> {

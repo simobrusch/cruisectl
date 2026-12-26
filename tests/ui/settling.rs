@@ -53,6 +53,7 @@ fn check(id: &str, name: &str) -> WeakChange {
         kind: WeakKind::TestWeaker,
         path: format!("tests/{name}.rs"),
         line: Some(3),
+        is_old_line: false,
         was: format!("fn {name}() {{\n    assert!(paid);\n}}"),
         now: format!("fn {name}() {{}}"),
         words: format!("The test \"{name}\" checks less now."),

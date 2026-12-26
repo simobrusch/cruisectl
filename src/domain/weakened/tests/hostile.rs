@@ -408,5 +408,31 @@ fn random_pieces_never_upset_the_scan() {
 #[test]
 fn control_characters_stay_as_data() {
     let was = "it('a\u{1b}[2J', () => { a(); });\n";
-    assert_eq!(found("a.test.js", was, "")[0].was, "a\u{1b}[2J");
+    assert_eq!(found("a.test.js", was, "")[0].was, was.trim());
+}
+
+/// Each of them is shown with its text, and all are in the same large file.
+#[test]
+fn many_gone_tests_are_shown_quickly() {
+    let shapes: [fn(usize) -> String; 4] = [
+        |size| "// a\n".repeat(size) + &"it('a', () => { b(); });".repeat(size),
+        |size| {
+            let tests = (0..size).map(|at| format!("it('a{at}', () => {{\n  b();\n}});\n"));
+            tests.collect()
+        },
+        |size| {
+            let checks = "  expect(b(1)).toBe(2);\n".repeat(size);
+            format!("it('a', () => {{\n{checks}}});\n")
+        },
+        |size| {
+            let (start, end) = ("expect(".repeat(size), ").toBe(2)".repeat(size));
+            format!("it('a', () => {{\n  {start}b(){end};\n}});\n")
+        },
+    ];
+    for (at, shape) in shapes.into_iter().enumerate() {
+        let now = "it('a', () => {\n  c();\n});\n";
+        let files = |size: usize| vec![pair("a.test.js", &shape(size), now)];
+        assert!(!weakened(&files(10)).weakened.is_empty(), "{at}");
+        assert_eq!(grows_with(files, 2_000), Ok(()), "{at}");
+    }
 }

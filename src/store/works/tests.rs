@@ -137,6 +137,7 @@ fn weakened() -> Vec<SeenChange> {
         kind: WeakKind::TestGone,
         path: "tests/pay.rs".into(),
         line: Some(3),
+        is_old_line: false,
         was: "fn it_pays()".into(),
         now: String::new(),
         words: "The test it_pays is gone.".into(),

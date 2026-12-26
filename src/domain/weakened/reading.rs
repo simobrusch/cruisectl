@@ -12,7 +12,7 @@ use super::doc_tests::Example;
 use super::groups::{Group, Parents, TOP};
 use super::helpers::Helpers;
 use super::modules::Module;
-use super::scan::{Lost, Scan, Tongue, start_of};
+use super::scan::{Lost, Scan, Tongue, piece_of, start_of};
 
 /// How many bytes of a test's name are kept.
 const MAX_NAME: usize = 1000;
@@ -193,7 +193,7 @@ impl Mark {
             range: None,
             size: 1,
             line,
-            text: start_of(text, MAX_NAME).into(),
+            text: piece_of(text),
             start: None,
             code: None,
             table: None,

@@ -4,6 +4,7 @@
 //! files matter, `harmless.rs` which changes to them are nothing, and everything else
 //! asks.
 
+use super::change::CANT_SHOW;
 use super::controls::{controls_checks, has_commands};
 use super::difference::{Difference, changed_lines, visible};
 use super::harmless::judge;
@@ -11,8 +12,10 @@ use super::used::UsedByChecks;
 use super::{ControlFile, Controls, FilePair, Text, WeakId};
 
 /// How many changed lines one file shows, and all files together.
-const MAX_LINES: usize = 100;
-const MAX_ALL_LINES: usize = 1000;
+const MAX_LINES: usize = 1000;
+const MAX_ALL_LINES: usize = 3000;
+/// How many characters the long ones among them have together.
+const MAX_LONG: usize = 100_000;
 /// How many files are saved and shown one by one.
 const MAX_FILES: usize = 200;
 /// Larger files, and more of them, aren't compared. It would take too long.
@@ -34,11 +37,11 @@ pub(super) fn ask(files: &[FilePair], used: &UsedByChecks) -> Option<Controls> {
     let mut files: Vec<&FilePair> = files.iter().filter(is_asked).collect();
     files.sort_by_key(|file| rank(file, all_count.is_some()));
     let (mut parts, mut asked, mut left) = (Vec::new(), Vec::new(), MAX_ALL_LINES);
-    let (mut size, mut more) = (0, 0);
+    let (mut size, mut more, mut room) = (0, 0, MAX_LONG);
     for file in files {
         size += size_of(file);
         let is_too_much = size > MAX_ALL_BYTES;
-        if let Some(mut found) = look(file, is_too_much, left.min(MAX_LINES)) {
+        if let Some(mut found) = look(file, is_too_much, left.min(MAX_LINES), &mut room) {
             found.words.extend(all_count.map(String::from));
             left -= found.lines.len();
             parts.extend([file.path.as_str(), file.path_before()]);
@@ -100,7 +103,12 @@ fn content(text: Option<&Text>) -> [&str; 2] {
 }
 
 /// `None` if the change is certainly harmless.
-fn look(file: &FilePair, is_too_much: bool, max_lines: usize) -> Option<ControlFile> {
+fn look(
+    file: &FilePair,
+    is_too_much: bool,
+    max_lines: usize,
+    room: &mut usize,
+) -> Option<ControlFile> {
     let mut words: Vec<String> = Vec::new();
     let is_moved = file.path_before() != file.path;
     let sentence = match (&file.was, &file.now) {
@@ -126,14 +134,14 @@ fn look(file: &FilePair, is_too_much: bool, max_lines: usize) -> Option<ControlF
                 }
                 words.extend(verdict.falls);
             }
-            found = changed_lines(&file.path, was, now, max_lines);
+            found = changed_lines(&file.path, [was, now], max_lines, room);
             let is_same = found.lines.is_empty() && found.hidden_old + found.hidden_new == 0;
             if is_same && !is_said {
                 words.push("Its lines are the same. Its mode or its last line end changed.".into());
             }
         }
         [Err(why), _] | [_, Err(why)] => {
-            words.push(format!("cruisectl can't show what changed: {why}."));
+            words.push(format!("{CANT_SHOW}: {why}."));
         }
     }
     Some(ControlFile {

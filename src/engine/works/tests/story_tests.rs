@@ -788,6 +788,7 @@ fn weak(id: &str, words: &str) -> WeakChange {
         kind: WeakKind::TestGone,
         path: "tests/pay.rs".into(),
         line: Some(3),
+        is_old_line: false,
         was: "fn it_pays()".into(),
         now: String::new(),
         words: words.into(),

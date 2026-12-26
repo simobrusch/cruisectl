@@ -118,7 +118,7 @@ fn what_is_not_shown_is_counted() {
     let question = question(&files);
     assert_eq!(question.files.len(), 100);
     let shown: usize = question.files.iter().map(|file| file.lines.len()).sum();
-    assert!(shown <= 1000, "{shown}");
+    assert!(shown <= 3000, "{shown}");
     for file in &question.files {
         assert_eq!(file.lines.len() + file.hidden_old + file.hidden_new, 500);
     }
@@ -271,13 +271,43 @@ fn what_is_too_much_to_follow_asks() {
     assert!(words[0].contains("too many files"), "{}", words[0]);
 }
 
+/// Whoever writes the line decides how long it is, so nothing of it may be left out unseen.
+#[test]
+fn a_long_line_is_shown_whole() {
+    let fill = "echo a; ".repeat(200);
+    let line = |first: &str, last: &str| format!("a: {first}; {fill}{last}; {fill}\n");
+    let was = line("just test", "just lint");
+    let now = line("true", "true");
+    let file = &question(&[pair("ci/a.yml", &was, &now)]).files[0];
+    let texts: Vec<_> = texts(file).into_iter().map(|(.., text)| text).collect();
+    assert_eq!(
+        texts,
+        [was.trim_end_matches('\n'), now.trim_end_matches('\n')]
+    );
+    assert!(file.is_whole());
+}
+
+#[test]
+fn a_file_says_whether_all_of_it_is_shown() {
+    let is_whole =
+        |was: &str, now: &str| question(&[pair("ci/a.yml", was, now)]).files[0].is_whole();
+    let line = |end: char| format!("a: {}{end}\n", "x".repeat(60_000));
+    assert!(is_whole("a: b\n", "a: c\n"));
+    assert!(!is_whole(&line('1'), &line('2')), "a part of a line");
+    assert!(!is_whole("", &"b: c\n".repeat(1_100)), "some lines");
+    assert!(
+        !is_whole("a: b\n", &"b: c\n".repeat(60_000)),
+        "a large file"
+    );
+}
+
 #[test]
 fn the_end_of_a_long_line_is_shown() {
-    let long = "x".repeat(400);
+    let long = "x".repeat(40_000);
     let was = format!("a: just check\nb: {long}1{long}\n");
     let now = format!(
         "a: just check{}|| true\nb: {long}2{long}\n",
-        " ".repeat(400)
+        " ".repeat(40_000)
     );
     let question = question(&[pair("ci/a.yml", &was, &now)]);
     let [_, _, hidden, other] = question.files[0].lines.as_slice() else {

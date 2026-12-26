@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 use super::digest::Digest;
 
 /// How many characters of a source text are kept to show it.
-const MAX_SHOWN: usize = 200;
+const MAX_SHOWN: usize = 10_000;
+/// How many bytes of it are even looked at. More characters than can be shown fit into them.
+pub(super) const MAX_READ: usize = 5 * MAX_SHOWN;
+/// The same where there is little room.
+const MAX_SHORT: usize = 200;
+/// How the sentence starts about a file that can't be shown.
+pub(super) const CANT_SHOW: &str = "cruisectl can't show what changed";
 
 /// A file before and after the change. A new file has no `was`, a deleted one
 /// no `now`. Give every changed file of the branch at once: only then a moved
@@ -76,6 +82,9 @@ pub struct Weakened {
     pub path: String,
     /// The line in the new file. What is gone has the line of the old one.
     pub line: Option<u32>,
+    /// Whether it is the line of the old one.
+    #[serde(default)]
+    pub is_old_line: bool,
     pub was: String,
     pub now: String,
     /// One or two sentences for the user.
@@ -92,14 +101,56 @@ impl Weakened {
             kind,
             path: path.into(),
             line: None,
-            was: cut(was),
-            now: cut(now),
+            is_old_line: false,
+            was: cut(was, MAX_SHOWN),
+            now: cut(now, MAX_SHOWN),
             words: String::new(),
         }
     }
 
     pub(crate) fn at(self, line: Option<u32>) -> Self {
         Self { line, ..self }
+    }
+
+    /// The line where it was in the old file.
+    pub(super) fn at_old(self, line: u32) -> Self {
+        Self {
+            line: Some(line),
+            is_old_line: true,
+            ..self
+        }
+    }
+
+    /// Shows more than what its ID is made of.
+    pub(super) fn showing(self, was: &str, now: &str) -> Self {
+        let kept = |text: &str| cut(&text.replace("\r\n", "\n"), MAX_SHOWN);
+        Self {
+            was: kept(was),
+            now: kept(now),
+            ..self
+        }
+    }
+
+    /// How much there is to save and to send.
+    pub(super) fn size(&self) -> usize {
+        self.was.len() + self.now.len()
+    }
+
+    pub(super) fn shortened(self) -> Self {
+        Self {
+            was: excerpt(&self.was),
+            now: excerpt(&self.now),
+            ..self
+        }
+    }
+
+    /// Whether all of the change is in it. The end of a file can look like a cut, so this
+    /// is only certain if it says yes.
+    pub fn is_whole(&self) -> bool {
+        let is_cut = [&self.was, &self.now]
+            .iter()
+            .any(|text| text.ends_with('…'));
+        self.size() > 0 && !is_cut
     }
 
     pub(crate) fn saying(self, words: String) -> Self {
@@ -214,6 +265,16 @@ pub struct ControlFile {
     pub hidden_new: usize,
 }
 
+impl ControlFile {
+    /// Whether all of the change is in it.
+    pub fn is_whole(&self) -> bool {
+        let is_unread = self.words.iter().any(|words| words.starts_with(CANT_SHOW));
+        let mut parts = self.lines.iter().flat_map(|line| &line.parts);
+        let is_cut = parts.any(|part| part.skipped > 0);
+        !is_unread && !is_cut && self.hidden_old + self.hidden_new == 0
+    }
+}
+
 /// A line from the repository. Show it as a quote: it may say anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedLine {
@@ -246,10 +307,15 @@ impl Judged {
     }
 }
 
-/// The text without outer space, short enough to show.
-pub(crate) fn cut(text: &str) -> String {
+/// The start of a text, for where there is little room.
+pub(crate) fn excerpt(text: &str) -> String {
+    cut(text, MAX_SHORT)
+}
+
+/// The text without outer space, and at most so many characters of it.
+fn cut(text: &str, most: usize) -> String {
     let text = text.trim();
-    match text.char_indices().nth(MAX_SHOWN) {
+    match text.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.into(),
     }

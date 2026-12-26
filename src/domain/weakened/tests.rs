@@ -123,7 +123,8 @@ fn a_deleted_test_is_named() {
     assert_eq!(gone.kind, WeakKind::TestGone);
     assert_eq!(gone.line, Some(7));
     assert_eq!(gone.path, "src/pay.rs");
-    assert!(gone.was.contains("refunds"), "{}", gone.was);
+    assert!(gone.is_old_line);
+    assert_eq!(gone.was, REFUNDS.trim());
     assert_eq!(gone.now, "");
     assert!(gone.words.contains("\"refunds\""), "{}", gone.words);
 }
@@ -170,7 +171,7 @@ fn a_deleted_file_is_one_finding_with_all_its_tests() {
     let files = [deleted("src/pay.rs", &format!("{PAYS}\n{REFUNDS}"))];
     let findings = weakened(&files).weakened;
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].was, "pays, refunds");
+    assert_eq!(findings[0].was, format!("{PAYS}\n{REFUNDS}").trim());
     assert!(
         findings[0].words.contains("2 tests"),
         "{}",
@@ -261,7 +262,7 @@ fn a_long_text_is_cut_but_its_id_is_not() {
     let test = |end: &str| {
         format!(
             "#[test]\n#[cfg(feature = \"{}{end}\")]\nfn pays() {{ pay(); }}\n",
-            "x".repeat(500)
+            "x".repeat(12_000)
         )
     };
     let was = "#[test]\nfn pays() { pay(); }\n";
@@ -269,8 +270,8 @@ fn a_long_text_is_cut_but_its_id_is_not() {
         found("src/a.rs", was, &test("a")),
         found("src/a.rs", was, &test("b")),
     );
-    assert!(a[0].now.ends_with('…'));
-    assert!(a[0].now.chars().count() <= 201);
+    assert!(a[0].now.ends_with('…'), "{}", a[0].now.len());
+    assert!(a[0].now.chars().count() <= 4_001);
     assert_eq!(a[0].now, b[0].now);
     assert_ne!(a[0].id, b[0].id);
 }

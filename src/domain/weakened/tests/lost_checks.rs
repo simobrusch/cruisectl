@@ -298,3 +298,20 @@ fn a_java_assertion_can_have_another_name() {
         ],
     );
 }
+
+/// The user accepts that all of them are gone.
+#[test]
+fn all_lost_assertions_are_shown() {
+    let check = |number: usize| format!("    assert_eq!(total({number}), {:?});\n", "x".repeat(40));
+    let test = |count: usize| {
+        let checks: String = (0..count).map(check).collect();
+        format!("#[test]\nfn pays() {{\n{checks}}}\n")
+    };
+    let [weak] = &found("tests/pay.rs", &test(40), &test(1))[..] else {
+        panic!("one finding");
+    };
+    assert_eq!(weak.was.matches("assert_eq!").count(), 39);
+    assert!(weak.is_whole());
+    // The test is still there, so this is where it is now.
+    assert!(!weak.is_old_line);
+}

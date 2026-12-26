@@ -9664,6 +9664,7 @@
                         "change": {
                           "Check": {
                             "id": "w1",
+                            "is_old_line": false,
                             "kind": "TestGone",
                             "line": 3,
                             "now": "fn pays()",

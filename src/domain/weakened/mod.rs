@@ -159,6 +159,7 @@ mod tests;
 
 use std::collections::HashMap;
 
+pub(crate) use change::excerpt;
 pub use change::{
     ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
     WeakKind, Weakened,
@@ -177,6 +178,9 @@ const MAX_FINDINGS: usize = 100;
 const MAX_ALL_FINDINGS: usize = 500;
 /// The same for notes.
 const MAX_NOTES: usize = 20;
+/// How many bytes the texts of all findings have together. The rest is only named, since
+/// all of it is saved with each step.
+const MAX_ALL_SHOWN: usize = 200_000;
 
 /// Rules for one sort of files.
 pub(crate) trait Rules {
@@ -195,7 +199,7 @@ pub fn weakened_from(files: &[FilePair], used: &UsedByChecks) -> Judged {
     let (found, notes) = judge_all(files);
     Judged {
         controls: question::ask(files, used),
-        weakened: only(few(found, MAX_ALL_FINDINGS, words::too_many_files)),
+        weakened: within(only(few(found, MAX_ALL_FINDINGS, words::too_many_files))),
         notes,
     }
 }
@@ -219,6 +223,19 @@ struct Found {
 
 fn only(found: Vec<Found>) -> Vec<Weakened> {
     found.into_iter().map(|found| found.weak).collect()
+}
+
+/// With whole texts as long as there is room for them.
+fn within(found: Vec<Weakened>) -> Vec<Weakened> {
+    let mut left = MAX_ALL_SHOWN;
+    let one = |weak: Weakened| match left.checked_sub(weak.size()) {
+        Some(rest) => {
+            left = rest;
+            weak
+        }
+        None => weak.shortened(),
+    };
+    found.into_iter().map(one).collect()
 }
 
 fn judge_all(files: &[FilePair]) -> (Vec<Found>, Vec<Note>) {
@@ -301,9 +318,7 @@ fn few(mut found: Vec<Found>, max: usize, say: fn(usize, &[WeakKind]) -> String)
     let more = rest.first().map(|Found { weak: first, .. }| {
         let mut named = kinds.clone();
         named.dedup();
-        Weakened::new(first.kind, &first.path, ["", ""], &ids.join("\n"))
-            .at(first.line)
-            .saying(say(count, &named))
+        Weakened::new(first.kind, &first.path, ["", ""], &ids.join("\n")).saying(say(count, &named))
     });
     found.extend(more.map(|weak| Found { weak, kinds }));
     found

@@ -20,7 +20,10 @@ fn a_part_of_a_test_counts() {
     let now = "package pay\nfunc TestPays(t *testing.T) {\n\tpay()\n}\n";
     let findings = found(PATH, was, now);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].was, "twice");
+    assert_eq!(
+        findings[0].was,
+        "t.Run(\"twice\", func(t *testing.T) { pay() })\n\tpay()\n}"
+    );
 }
 
 #[test]

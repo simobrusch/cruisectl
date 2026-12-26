@@ -5,7 +5,7 @@ use std::fmt;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Controls, Judged, WeakId, Weakened};
+use super::{ControlFile, Controls, Judged, WeakId, Weakened};
 
 /// A change that stops a push until the user agrees.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +19,16 @@ impl WeakChange {
         match self {
             Self::Check(weak) => &weak.id,
             Self::Controls(controls) => &controls.id,
+        }
+    }
+
+    /// Whether all that a yes counts for is in it.
+    pub fn is_whole(&self) -> bool {
+        match self {
+            Self::Check(weak) => weak.is_whole(),
+            Self::Controls(controls) => {
+                controls.more == 0 && controls.files.iter().all(ControlFile::is_whole)
+            }
         }
     }
 }

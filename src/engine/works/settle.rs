@@ -49,6 +49,7 @@ fn safe_change(change: &WeakChange) -> WeakChange {
             kind: weak.kind,
             path: clean_code(&weak.path),
             line: weak.line,
+            is_old_line: weak.is_old_line,
             was: clean_code(&weak.was),
             now: clean_code(&weak.now),
             words: clean_code(&weak.words),

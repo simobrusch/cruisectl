@@ -153,7 +153,9 @@ impl<'a> Compared<'a> {
             // A stricter level can take the place of the old one.
             let is_replaced = ranks.get(&(*file, &mark.rule)) >= Some(&rank(mark.tool));
             if !is_replaced && self.is_still_there(it) && !along.left(it) {
-                let found = self.finding(*file, mark, [&mark.text, ""]);
+                let found = self
+                    .finding(*file, mark, [&mark.text, ""])
+                    .at_old(mark.line);
                 judged[*file].weakened.push(found);
             }
         }

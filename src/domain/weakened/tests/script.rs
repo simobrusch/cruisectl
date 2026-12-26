@@ -38,7 +38,7 @@ fn markup_does_not_confuse_the_scan() {
         "it('a', () => { render(<p>Don't {`x`} / {y}</p>); });\n",
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].was, "b");
+    assert_eq!(findings[0].was, "it('b', () => { b(); });");
     let link =
         "it('a', () => { render(<a>https://example.org</a>); });\nit('b', () => { b(); });\n";
     assert_eq!(kinds(PATH, link, link), []);

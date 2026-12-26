@@ -6,7 +6,7 @@ use super::reading::extension;
 use super::tree::has;
 use super::{ChangedLine, LinePart};
 
-/// How many characters of a line are shown.
+/// How many characters a line can have and still be shown for sure.
 const MAX_SHOWN: usize = 300;
 /// Of a longer line, how many at its start, around the first difference and at its
 /// end.
@@ -21,13 +21,19 @@ pub(super) struct Difference {
     pub hidden_new: usize,
 }
 
-/// At most `max` changed lines, and how many more there are. If there are too many,
+/// At most `max` changed lines, and how many more there are. A long line is shown whole if
+/// there is `room` for all its characters, and takes them from there. If there are too many,
 /// both sides get half of the places, or what the other one doesn't need: nobody can
 /// judge a change without what is new.
 ///
 /// Every line that isn't the same on both sides counts, also one that only moved. The
 /// time is in line with the size, so the difference isn't always the shortest one.
-pub(super) fn changed_lines(path: &str, was: &str, now: &str, max: usize) -> Difference {
+pub(super) fn changed_lines(
+    path: &str,
+    [was, now]: [&str; 2],
+    max: usize,
+    room: &mut usize,
+) -> Difference {
     let [old, new] = [was, now].map(lines);
     let mut gaps = Vec::new();
     let (mut old_at, mut new_at) = (0, 0);
@@ -51,6 +57,7 @@ pub(super) fn changed_lines(path: &str, was: &str, now: &str, max: usize) -> Dif
     let mut found = Found {
         lines: Vec::new(),
         left: [max_old, max_new],
+        room,
         has_sections: has("cfg coveragerc ini toml", extension(path)),
     };
     for ([old_at, new_at], [gone, added]) in gaps {
@@ -72,15 +79,17 @@ fn lines(text: &str) -> Vec<&str> {
     }
 }
 
-struct Found {
+struct Found<'r> {
     lines: Vec<ChangedLine>,
     /// How many old and how many new lines may still be shown.
     left: [usize; 2],
+    /// How many characters of long lines have room.
+    room: &'r mut usize,
     /// Whether a line belongs to the last `[name]` above it.
     has_sections: bool,
 }
 
-impl Found {
+impl Found<'_> {
     /// `all` are the lines of that side, and `others` those that stood instead.
     fn add(&mut self, is_new: bool, all: &[&str], start: usize, [lines, others]: [&[&str]; 2]) {
         let left = &mut self.left[usize::from(is_new)];
@@ -97,8 +106,8 @@ impl Found {
                 number: u32::try_from(start + at + 1).unwrap_or(u32::MAX),
                 below: above
                     .filter(|above| last != Some(*above))
-                    .map(|above| shortened(above, 0)),
-                parts: shortened(line, difference),
+                    .map(|above| shortened(above, 0, &mut 0)),
+                parts: shortened(line, difference, self.room),
             });
             last = above;
         }
@@ -123,11 +132,14 @@ impl Found {
     }
 }
 
-/// A long line as its start, the place around `difference`, and its end.
-fn shortened(line: &str, difference: usize) -> Vec<LinePart> {
+/// A long line without room as its start, the place around `difference`, and its end.
+fn shortened(line: &str, difference: usize, room: &mut usize) -> Vec<LinePart> {
     let chars: Vec<char> = line.chars().collect();
     let end = chars.len();
-    if end <= MAX_SHOWN {
+    let is_long = end > MAX_SHOWN;
+    let rest = room.checked_sub(end).filter(|_| is_long);
+    *room = rest.unwrap_or(*room);
+    if !is_long || rest.is_some() {
         return vec![LinePart {
             skipped: 0,
             text: visible(line),
