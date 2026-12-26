@@ -75,6 +75,7 @@ pub fn holds() -> Vec<Hold> {
         done: vec![wish()],
         commit: Some(sha()),
         change: Change::Yes,
+        is_incomplete: false,
     };
     let needs = [
         Need::StepFailed {

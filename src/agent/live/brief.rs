@@ -44,7 +44,7 @@ impl Brief {
     pub fn new(instructions: impl Into<String>, story: &StoryDetails) -> Self {
         Self {
             instructions: instructions.into(),
-            story: with_texts(&told(story), readable),
+            story: story_data(story),
         }
     }
 
@@ -57,13 +57,7 @@ impl Brief {
             .flat_map(|line| split(line, LONGEST_OF_USER))
             .collect();
         let instructions = instructions.join("\n");
-        // Foreign text is in JSON strings, so it can't pretend to be one of our own
-        // parts. An `@` is escaped as well, because some programs would read the
-        // file that is named after it.
-        let data = json!({ "data": self.story });
-        let data = format!("{data:#}").replace('@', "\\u0040");
-        let text =
-            format!("# Instructions\n\n{instructions}\n\n# Rules\n\n{RULES}\n\n# Data\n\n{data}\n");
+        let text = format!("# Instructions\n\n{instructions}\n\n{}", self.task());
         if text.len() > MOST {
             return Err(LiveError::LargeTask {
                 size: text.len().div_ceil(1024),
@@ -72,6 +66,21 @@ impl Brief {
         }
         Ok(text)
     }
+
+    /// All that comes after the instructions, which the user can't change.
+    pub fn task(&self) -> String {
+        // Foreign text is in JSON strings, so it can't pretend to be one of our own
+        // parts. An `@` is escaped as well, because some programs would read the
+        // file that is named after it.
+        let data = json!({ "data": self.story });
+        let data = format!("{data:#}").replace('@', "\\u0040");
+        format!("# Rules\n\n{RULES}\n\n# Data\n\n{data}\n")
+    }
+}
+
+/// A story for the data of an agent.
+pub fn story_data(story: &StoryDetails) -> Value {
+    with_texts(&told(story), readable)
 }
 
 /// What the agent learns about a story, and what it doesn't. Nobody has to guess

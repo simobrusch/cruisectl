@@ -88,12 +88,16 @@ impl Truth {
 
 #[async_trait]
 impl Script for World {
-    fn program(&self, _: &Work, _: Step) -> String {
+    async fn look_again(&self, _: &SavedWork) -> Option<crate::store::ToldStory> {
+        None
+    }
+
+    fn program(&self, _: &SavedWork, _: Step) -> String {
         assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()
     }
 
-    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<StepJob, Failure> {
+    async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure> {
         let left = self.truth().plan.failed_jobs;
         if record.step == Step::Build && left > 0 {
             self.truth().plan.failed_jobs = left - 1;
@@ -102,7 +106,7 @@ impl Script for World {
                 again: true,
             });
         }
-        Ok(StepJob {
+        let job = StepJob {
             choice: ai::Choice {
                 program: ai::Program::Claude,
                 model: None,
@@ -124,7 +128,8 @@ impl Script for World {
                 turns: 1,
                 dollars: None,
             },
-        })
+        };
+        Ok(Assignment { job, story: None })
     }
 
     async fn read(&self, saved: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {

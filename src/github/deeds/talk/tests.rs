@@ -344,7 +344,7 @@ async fn became(comments: &[Value], total: usize, deed: &Deed) -> Found {
     let (fake, client) = start(data).await;
     let sent = Sent {
         since: Some(since()),
-        id: None,
+        ..Sent::default()
     };
     let found = find(&Reader::new(client.for_user()), deed, &sent).await;
     assert_eq!(changes(&fake).len(), 0);
@@ -419,7 +419,7 @@ async fn a_conversation_that_is_gone_tells_nothing() {
     let on = Reader::new(client.for_user());
     let sent = Sent {
         since: Some(since()),
-        id: None,
+        ..Sent::default()
     };
     for deed in [reply("Yes."), resolve(true)] {
         let found = find(&on, &deed, &sent).await;

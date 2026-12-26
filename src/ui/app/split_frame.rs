@@ -76,6 +76,9 @@ impl App {
         let is_focused = pane == self.panes.focused();
         if self.story_in(pane).is_none() {
             if let Some(terminal) = self.panes.terminal_in(pane) {
+                if let Some(session) = terminal.session() {
+                    self.draw_notes(frame, placed, session);
+                }
                 return self.draw_pane(frame, placed.inner, terminal, is_focused);
             }
             if self.panes.session_in(pane).is_some() {

@@ -96,6 +96,13 @@ impl WorkFolders {
         }
     }
 
+    /// What is missing in a work folder that was made earlier. The files of a filter count
+    /// even if the user has loaded them since.
+    pub async fn look_again(&self, folder: &WorkFolder) -> Result<Created, GitError> {
+        let _lock = self.enter(folder).await?;
+        self.describe(&folder.path, folder.clone()).await
+    }
+
     async fn build(&self, folder: WorkFolder, commit: &Commit) -> Result<Created, GitError> {
         // From a work folder that was moved or deleted by hand.
         let git = self.agent_of(&folder.branch);

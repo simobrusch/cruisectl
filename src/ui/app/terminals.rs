@@ -272,16 +272,4 @@ impl App {
         let named = self.current_name(id);
         named.unwrap_or_else(|| "a session".into())
     }
-
-    /// What the engine has to say about a session.
-    pub(super) fn session_notes(&self, id: Uuid) -> &[String] {
-        let Some(snapshot) = &self.snapshot else {
-            return &[];
-        };
-        if let Some(agent) = self.agent(id) {
-            return &agent.notes;
-        }
-        let shell = snapshot.shells.iter().find(|shell| shell.id == id);
-        shell.map_or(&[], |shell| &shell.notes)
-    }
 }

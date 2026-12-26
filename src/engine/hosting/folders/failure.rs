@@ -7,6 +7,17 @@ use crate::git::{Busy, GitError, Refused, brought_back};
 const NOT_TESTED: &str = "The files have changed since the tests ran. Take the work over and hand it \
      back, so that they run again";
 
+/// The end of a text about something that the user can also leave as it is.
+pub(super) const OR_DROP: &str = ", or drop this work";
+
+/// The same for a session with an agent, which has no work that could be dropped.
+pub(super) fn without_work(mut failure: Failure) -> Failure {
+    if let Some(why) = failure.why.strip_suffix(OR_DROP) {
+        failure.why = why.into();
+    }
+    failure
+}
+
 /// The user has to do something before another try helps.
 pub(super) fn question(why: impl Into<String>) -> Failure {
     Failure {
@@ -25,8 +36,8 @@ pub(super) fn failed(error: GitError) -> Failure {
             brought_back(&branches)
         ),
         GitError::Refused(Refused::Rewritten(commit)) => format!(
-            "The branch was rewritten: the commit {commit} is no longer part of it. Put it back, \
-             or drop this work"
+            "The branch was rewritten: the commit {commit} is no longer part of it. Put it \
+             back{OR_DROP}"
         ),
         // The next try undoes the merge first.
         GitError::Refused(Refused::Unfinished(why)) => format!(

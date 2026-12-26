@@ -7,7 +7,7 @@ use super::shelf::Hub;
 use crate::clean::clean;
 use crate::domain::work::{Found, Merged, Step, StepRecord, WorkPlace, Yield};
 use crate::domain::{Person, Pr, PrId, PrState, Sha, Verdict};
-use crate::ports::{self, GitHubAsk, Sent};
+use crate::ports::{self, Sent};
 use crate::store::SavedWork;
 
 pub(super) async fn look_up(hub: &Hub, saved: &SavedWork, record: &StepRecord) -> Found {
@@ -142,7 +142,11 @@ impl Look<'_> {
             Ok(asked) => asked,
             Err(failure) => return failed(&failure),
         };
-        let sent = Sent { since, id: None };
+        let sent = Sent {
+            since,
+            earlier: self.saved.beside.earlier.clone(),
+            ..Sent::default()
+        };
         let hands = &self.hub.outside.hands;
         let repo = &self.saved.work.repo;
         match hands.find_out(&asked.me, &asked.deed, &sent).await {
@@ -167,18 +171,12 @@ impl Look<'_> {
         }
     }
 
-    /// Reads this pull request by itself, whatever state it is in. Without it, the
+    /// Reads this pull request as it is now, whatever state it is in. Without it, the
     /// error says what that means for the step.
     async fn pr(&self, id: &PrId) -> Result<Pr, Found> {
-        let ask = GitHubAsk {
-            changed: vec![id.clone()],
-            whole: true,
-            ..GitHubAsk::default()
-        };
-        let fetched = self.hub.outside.github.fetch(&ask).await;
-        let fetched = fetched.map_err(|error| no_look(&error))?;
-        let prs = fetched.data.map(|data| data.prs).unwrap_or_default();
-        let pr = prs.into_iter().find(|pr| pr.id == *id);
+        let read = self.hub.outside.github.pr(id).await;
+        let pr = read.map_err(|error| no_look(&error))?;
+        // That it is missing doesn't say whether somebody merged or closed it.
         pr.ok_or(Found::Unclear)
     }
 

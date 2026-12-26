@@ -1,20 +1,20 @@
 //! What the engine of the works needs from outside, so that tests can make it up.
 
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner};
+use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner, TestEnd, TestStop};
 use crate::domain::Sha;
 use crate::domain::weakened::{Agreed, WeakChange};
 use crate::domain::work::{
-    Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, Work, WorkId,
-    WorkPlace,
+    Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, WorkId, WorkPlace,
 };
 use crate::ports::{GitHub, LoopDeed, LoopHands};
-use crate::store::{Loaded, Note, NoteKind, SavedWork, StepLine, StoreError};
+use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, StoreError, ToldStory};
 
 /// All that acts for the works. An agent gets none of it: only its own folder,
 /// through the runner.
@@ -78,6 +78,56 @@ pub struct Newest {
     pub open_merge: Option<Tree>,
 }
 
+/// What our tests said, and about which files.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Tested {
+    /// The files that they ran on: those that a commit would have, and nothing else.
+    pub tree: Tree,
+    /// `None` if the settings name no command, so nobody has tested anything.
+    pub run: Option<TestRun>,
+}
+
+/// One run of the command of the settings, which came to its end or took too long.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TestRun {
+    pub command: String,
+    pub end: TestEnd,
+}
+
+impl TestRun {
+    pub fn has_passed(&self) -> bool {
+        self.end.how == TestStop::Ended && self.end.code == Some(0)
+    }
+}
+
+impl Tested {
+    /// Also `true` if there is no command.
+    pub fn is_fine(&self) -> bool {
+        self.run.as_ref().is_none_or(TestRun::has_passed)
+    }
+}
+
+/// Without what the tests wrote.
+impl fmt::Debug for Tested {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let how = self.run.as_ref().map(|run| (run.end.how, run.end.code));
+        f.debug_struct("Tested")
+            .field("tree", &self.tree)
+            .field("run", &how)
+            .finish()
+    }
+}
+
+/// The rules of a repo for those who work in it, as its main branch has them. An agent
+/// can change those in its folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guide {
+    /// The name and the text of each file.
+    pub files: Vec<(String, String)>,
+    /// What is there but can't be read, each with the reason and without a full stop.
+    pub left_out: Vec<String>,
+}
+
 /// The work folders, and all that Git and the tests do in them. Every call ends
 /// only when nothing of it runs any more. An error of a call that only reads
 /// means that nobody could look.
@@ -106,8 +156,14 @@ pub trait Folders: Send + Sync {
     /// can run meanwhile.
     async fn clean_up(&self);
 
-    /// Runs our tests. Returns whether they passed, also if there are none.
-    async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure>;
+    /// Runs our tests on a copy of the files that a commit would have, so that nothing
+    /// else can make them pass. They change nothing in the folder, and what they do with
+    /// Git ends with the copy.
+    async fn test(&self, work: &WorkPlace, stop: CancellationToken)
+    -> Result<Cut<Tested>, Failure>;
+
+    /// `CLAUDE.md` and `AGENTS.md` as the main branch had them at the last fetch.
+    async fn guide(&self, work: &WorkPlace) -> Result<Guide, Failure>;
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure>;
 
@@ -156,18 +212,31 @@ pub enum Reading {
     Failed(Failure),
 }
 
+/// What an agent is told in a step.
+#[derive(Clone)]
+pub struct Assignment {
+    pub job: StepJob,
+    /// The story in it, to notice later that somebody has changed it.
+    pub story: Option<ToldStory>,
+}
+
 /// The words of the loop: what agents and GitHub get to read, and what the
 /// answers mean. It changes nothing.
 #[async_trait]
 pub trait Script: Send + Sync {
     /// The program that does this step.
-    fn program(&self, work: &Work, step: Step) -> String;
+    fn program(&self, saved: &SavedWork, step: Step) -> String;
 
-    /// The job for this step of an agent.
-    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<StepJob, Failure>;
+    /// The job for this step of an agent. It can take minutes while a service doesn't
+    /// answer, and ends at once if nobody waits for it any more.
+    async fn job(&self, saved: &SavedWork, record: &StepRecord) -> Result<Assignment, Failure>;
 
     /// What the agent has said after it came to its end.
     async fn read(&self, saved: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading;
+
+    /// What to remember if the story has changed since an agent has read it last. Nobody
+    /// is held up by a service that doesn't answer.
+    async fn look_again(&self, saved: &SavedWork) -> Option<ToldStory>;
 
     async fn message(&self, saved: &SavedWork) -> Result<String, Failure>;
 
@@ -184,12 +253,23 @@ pub trait Script: Send + Sync {
 pub trait Book: Send + Sync {
     async fn works(&self) -> Result<Loaded<SavedWork>, StoreError>;
 
+    /// Where the works are that can't be read.
+    async fn lost(&self) -> Result<Vec<LostWork>, StoreError>;
+
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError>;
+
+    /// All that is known about the steps of a work, the oldest first.
+    async fn steps(&self, work: WorkId) -> Result<Loaded<StepLine>, StoreError>;
+
+    async fn notes(&self, kind: NoteKind, work: WorkId) -> Result<Loaded<Note>, StoreError>;
 
     /// The weakened checks of a work that the user has accepted, with their reasons.
     async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
+
+    /// Deletes a work that nobody needs any more.
+    async fn forget(&self, work: WorkId) -> Result<(), StoreError>;
 
     async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError>;
 }
