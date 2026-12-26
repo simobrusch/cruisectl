@@ -15,9 +15,10 @@ pub fn closes_nothing(text: &str) -> String {
     let small = text.to_ascii_lowercase();
     let mut safe = String::with_capacity(text.len());
     let mut done = 0;
+    let mut before = Before::default();
     for (at, _) in small.match_indices(|c: char| c.is_ascii_digit()) {
-        let before = &small[..at];
-        if SIGNS.iter().any(|sign| before.ends_with(sign)) && follows_word(before) {
+        let is_number = SIGNS.iter().any(|sign| small[..at].ends_with(sign));
+        if is_number && before.has_closing_word(&small, at) {
             safe.push_str(&text[done..at]);
             safe.push(' ');
             done = at;
@@ -27,15 +28,35 @@ pub fn closes_nothing(text: &str) -> String {
     safe
 }
 
-/// Whether there is a closing word in front of the last word here, or in that one, as in
-/// `fixes:#`.
-fn follows_word(text: &str) -> bool {
-    let start = text.rfind(char::is_whitespace).unwrap_or_default();
-    let (before, last) = text.split_at(start);
-    let is_closing = |word: &str| WORDS.contains(&word);
-    let before = before.trim_end_matches(|c: char| !c.is_alphanumeric());
-    let before = before.rsplit(|c: char| !c.is_alphanumeric()).next();
-    before.is_some_and(is_closing) || last.split(|c: char| !c.is_alphanumeric()).any(is_closing)
+/// What stands before a number. It goes on where it has stopped, because a long word can have
+/// very many numbers.
+#[derive(Default)]
+struct Before {
+    read: usize,
+    /// Whether the word before the last one closes.
+    is_after: bool,
+    /// Whether there is one in the last word itself, as in `fixes:#`.
+    is_inside: bool,
+}
+
+impl Before {
+    /// `end` comes after one of the signs, so no word goes on there.
+    fn has_closing_word(&mut self, text: &str, end: usize) -> bool {
+        let is_closing = |word: &str| WORDS.contains(&word);
+        let mut new = &text[self.read..end];
+        if let Some(start) = new.rfind(char::is_whitespace) {
+            let start = self.read + start;
+            let before = text[..start].trim_end_matches(|c: char| !c.is_alphanumeric());
+            let before = before.rsplit(|c: char| !c.is_alphanumeric()).next();
+            self.is_after = before.is_some_and(is_closing);
+            self.is_inside = false;
+            new = &text[start..end];
+        }
+        let mut words = new.split(|c: char| !c.is_alphanumeric());
+        self.is_inside = self.is_inside || words.any(is_closing);
+        self.read = end;
+        self.is_after || self.is_inside
+    }
 }
 
 #[cfg(test)]
@@ -50,6 +71,7 @@ mod tests {
             ("closes : #7, #8", "closes : # 7, #8"),
             ("Pay by card (fix #12)", "Pay by card (fix # 12)"),
             ("feat:fixes:#12", "feat:fixes:# 12"),
+            ("fixes:#1 and #2", "fixes:# 1 and #2"),
             ("bug-fix #12", "bug-fix # 12"),
             ("Closes shop/pay#12", "Closes shop/pay# 12"),
             ("fixed GH-3", "fixed GH- 3"),
@@ -62,6 +84,15 @@ mod tests {
         ] {
             assert_eq!(closes_nothing(text), expected, "{text}");
         }
+    }
+
+    /// Reading it again for each number would take minutes.
+    #[test]
+    fn a_long_word_is_read_once() {
+        let text = "#1".repeat(200_000);
+        assert_eq!(closes_nothing(&text), text);
+        let safe = closes_nothing(&format!("fix{text}"));
+        assert_eq!(safe.matches("# 1").count(), 200_000);
     }
 
     #[test]
