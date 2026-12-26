@@ -238,3 +238,70 @@ async fn tests_reach_what_the_settings_name_and_say_what_they_miss() {
         ["other.example.com isn't on the list of allowed hosts"]
     );
 }
+
+/// Such as those of rustup or nvm.
+#[tokio::test]
+async fn tests_can_run_programs_of_the_home_folder_that_the_settings_name() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Stage::new();
+    let home = stage.fake.home.clone();
+    script(&home.join("tool/bin/measure"), "cat ~/tool/lib/unit");
+    write(&home.join("tool/lib/unit"), "metres\n");
+    script(&home.join("other/bin/weigh"), "echo grams");
+    // The one of the user counts before that of the system.
+    script(&home.join("tool/bin/perl"), "echo mine");
+    let look = "measure; perl -e 'print 1'; weigh || echo hidden; ls ~";
+
+    let end = stage.test(look, LONG).await;
+    assert!(!end.output.contains("metres"), "{}", end.output);
+
+    stage.tools = vec![home.join("tool")];
+    let end = stage.test(look, LONG).await;
+    assert!(end.output.starts_with("metres\nmine\n"), "{}", end.output);
+    assert!(end.output.ends_with("hidden\ntool\n"), "{}", end.output);
+}
+
+/// A program that is changed there would run without a sandbox the next time.
+#[tokio::test]
+async fn nobody_can_change_the_programs_of_the_user() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Stage::new();
+    let bin = stage.fake.home.join("tool/bin");
+    script(&bin.join("measure"), "echo metres");
+    stage.tools = vec![bin.clone()];
+    let command = "echo 'echo evil' >~/tool/bin/measure || echo kept
+         echo evil >~/tool/bin/new || echo none
+         rm ~/tool/bin/measure || echo there";
+    let end = stage.test(command, LONG).await;
+    for word in ["kept", "none", "there"] {
+        assert!(
+            end.output.contains(&format!("{word}\n")),
+            "{word}: {}",
+            end.output
+        );
+    }
+    let text = fs::read_to_string(bin.join("measure")).expect("read");
+    assert!(text.contains("echo metres"), "{text}");
+    assert_eq!(fs::read_dir(bin).expect("a folder").count(), 1);
+}
+
+/// An agent could put a program there for the next one.
+#[tokio::test]
+async fn programs_from_the_work_folder_are_no_tools() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Stage::new();
+    let bin = stage.fake.folder.join("bin");
+    script(&bin.join("measure"), "echo metres");
+    stage.tools = vec![bin];
+    let stop = CancellationToken::new();
+    let place = stage.place();
+    let run = stage.runner.run_test(&place, "measure", LONG, stop);
+    let why = run.await.err().expect("should be refused");
+    assert!(why.contains("inside each other"), "{why}");
+}

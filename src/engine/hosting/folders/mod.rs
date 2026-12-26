@@ -28,6 +28,7 @@ use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
+use crate::config::RepoConfig;
 use crate::domain::Sha;
 use crate::domain::weakened::WeakChange;
 use crate::domain::work::{Merged, Tree, WorkPlace};
@@ -36,7 +37,6 @@ use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, TestRun,
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
-use crate::pty::Network;
 
 /// Where a repo says how to work in it.
 const GUIDES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
@@ -77,7 +77,7 @@ impl GitFolders {
         &self,
         work: &WorkPlace,
         [copy, git, temp]: &[PathBuf; 3],
-        test: (&str, Network),
+        test: (&str, &RepoConfig),
         limit: Duration,
         stop: CancellationToken,
     ) -> Result<Cut<Tested>, Failure> {
@@ -85,10 +85,12 @@ impl GitFolders {
         if !folders.store().has_sandbox() {
             return Err(failed(GitError::NoSandbox));
         }
+        let (command, repo) = test;
+        let tools = tools_of(repo).await?;
         let copied = folders.copy(&folder, copy, git).await.map_err(failed)?;
-        let (command, network) = test;
         let place = AgentPlace {
-            network,
+            network: repo.network.clone(),
+            tools,
             ..AgentPlace::new(&copied.git, temp.clone())
         };
         let run = self.runner.run_test(&place, command, limit, stop).await;
@@ -153,10 +155,12 @@ impl Folders for GitFolders {
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
         let (folders, folder) = self.open(work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
+        let tools = tools_of(&repo).await?;
         let git = folders.prepare_unattended(&folder).await.map_err(failed)?;
         let temp = self.temps.create().await?;
         Ok(AgentPlace {
             network: repo.network,
+            tools,
             ..AgentPlace::new(&git, temp)
         })
     }
@@ -175,13 +179,13 @@ impl Folders for GitFolders {
         stop: CancellationToken,
     ) -> Result<Cut<Tested>, Failure> {
         let (config, repo) = self.linked.settings_of(&work.repo).await?;
-        let Some(command) = repo.test else {
+        let Some(command) = &repo.test else {
             let tree = self.tree(work).await?;
             return Ok(Cut::Done(Tested { tree, run: None }));
         };
         let limit = Duration::from_secs(u64::from(config.of_loop.minutes) * 60);
         let temps = self.temps.several().await?;
-        let test = (command.as_str(), repo.network);
+        let test = (command.as_str(), &repo);
         let tested = self.test_copy(work, &temps, test, limit, stop).await;
         self.temps.delete_all(&temps).await;
         tested
@@ -305,6 +309,40 @@ impl Folders for GitFolders {
             Some(undone) if is_other(&undone.to) => Err(other()),
             _ => Ok(()),
         }
+    }
+}
+
+/// The folders with programs that the user has named. Without one of them the tests could
+/// only fail, and an agent would try to repair that in the code.
+async fn tools_of(repo: &RepoConfig) -> Result<Vec<PathBuf>, Failure> {
+    let tools = repo.tools.clone();
+    let looked = on_disk(move || tools.iter().try_for_each(|folder| find_tool(folder)));
+    let looked = looked.await.map_err(|why| Failure {
+        why: without_stop(&why),
+        again: true,
+    })?;
+    looked.map_err(|why| Failure { why, again: true })?;
+    Ok(repo.tools.clone())
+}
+
+fn find_tool(folder: &Path) -> Result<(), String> {
+    let name = clean(&folder.to_string_lossy());
+    match folder.canonicalize() {
+        Ok(real) if !real.is_dir() => Err(format!(
+            "{name} is no folder. Correct \"tools\" in your settings"
+        )),
+        Ok(real) if real != folder => {
+            let real = clean(&real.to_string_lossy());
+            Err(format!(
+                "{name} is a link to {real}. Write that folder under \"tools\" in your settings"
+            ))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+            "The folder {name} is missing. Install its programs again, or correct \"tools\" in \
+             your settings"
+        )),
+        Err(error) => Err(format!("The folder {name} can't be read: {}", error.kind())),
     }
 }
 

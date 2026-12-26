@@ -135,7 +135,15 @@ An agent first reads the code and writes a plan, then it builds the story. If it
 
 After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. The copy has a Git folder of its own, in which all files are staged. What tests commit there is never pushed.
 
-Tests don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can't run, and there is no setting for that yet. One for the whole system can.
+Tests and agents don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can only run if you name its folders for the repo:
+
+```toml
+[[repos]]
+path = "~/work/web"
+tools = ["~/.cargo/bin", "~/.rustup"] # or "~/.nvm/versions/node/v22.12.0"
+```
+
+They can read these folders and run what is in there, but change nothing. If one is a `bin` folder or has one, its programs come before those of the system. Whatever is in such a folder can also reach the service of the AI, so name only folders with programs. cruisectl refuses those that are known to hold logins, such as `~/.cargo` or `~/.ssh`, but it doesn't know all of them. Programs of the whole system need no setting.
 
 If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Once you have installed or allowed what is missing, go on: the tests run again before another agent gets to work. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. If it leaves something in a Git stash, cruisectl asks you once. Go on without it, or get it first: in the work folder of the story, run `git fetch <folder> refs/stash` and then `git stash apply FETCH_HEAD`, where `<folder>` is the newest one for this story in `git/old` of your data folder. Run no other Git command there: the agent could write the settings of that folder, and Git starts programs that they name. Without a `test` command, nobody tests the files, and the story goes on without it.
 

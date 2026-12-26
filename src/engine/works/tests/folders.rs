@@ -99,6 +99,7 @@ impl Folders for World {
             git: "git".into(),
             covered: Vec::new(),
             reads: Vec::new(),
+            tools: Vec::new(),
             temp: "temp".into(),
             network: Network::default(),
         })

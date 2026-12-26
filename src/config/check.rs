@@ -5,6 +5,7 @@ mod github;
 mod network;
 mod repo;
 mod templates;
+mod tools;
 mod work_loop;
 
 use std::collections::BTreeMap;

@@ -17,6 +17,7 @@ fn place(folder: &TempDir) -> AgentPlace {
         git: folder.path().join("git"),
         covered: Vec::new(),
         reads: Vec::new(),
+        tools: Vec::new(),
         temp: folder.path().into(),
         network: Network::default(),
     }

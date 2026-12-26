@@ -95,6 +95,9 @@ pub struct RepoConfig {
     /// What its tests may reach: servers with packages, and a port of this computer.
     /// Agents that change files get the servers as well.
     pub network: Network,
+    /// Folders with programs that its tests and agents can read and run, besides those of
+    /// the system. The home folder is hidden from them.
+    pub tools: Vec<PathBuf>,
 }
 
 /// The limits for agents that work by themselves.

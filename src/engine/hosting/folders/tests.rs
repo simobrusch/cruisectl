@@ -22,6 +22,7 @@ use crate::engine::works::{Cut, Folders};
 use crate::git::tests::world::{World, environment, has_sandbox};
 use crate::git::{Address, Repo, Store, WorkFolders};
 use crate::pty::Network;
+use crate::pty::tests::fake::script;
 
 mod crashes;
 mod failures;
@@ -566,6 +567,52 @@ async fn each_step_gets_an_empty_folder_for_its_own_files() {
     assert!(!second.temp.starts_with(&first.folder));
 }
 
+#[tokio::test]
+async fn tests_and_agents_get_the_programs_that_the_settings_name() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let tools = site.world.path("home/tools/bin");
+    let more = format!("test = \"measure\"\ntools = [\"{}\"]", tools.display());
+    site.write_settings(settings(&site.world, &more));
+    site.make().await;
+
+    // Without them, nobody could tell why the tests fail.
+    let stop = CancellationToken::new();
+    let test = site.folders.test(&place(), stop.clone()).await;
+    let failure = test.expect_err("the folder is missing");
+    let why = format!(
+        "The folder {} is missing. Install its programs again, or correct \"tools\" in your \
+         settings",
+        tools.display()
+    );
+    assert_eq!((failure.why, failure.again), (why.clone(), true));
+    let failure = site.folders.agent_place(&place()).await;
+    assert_eq!(failure.expect_err("the folder is missing").why, why);
+
+    let real = site.world.path("home/real");
+    script(&real.join("measure"), "echo metres");
+    fs::create_dir(site.world.path("home/tools")).expect("folder");
+    symlink(&real, &tools).expect("link");
+    let failure = site.folders.agent_place(&place()).await;
+    let why = failure.expect_err("a link").why;
+    assert!(
+        why.contains(&format!("is a link to {}", real.display())),
+        "{why}"
+    );
+
+    fs::remove_file(&tools).expect("remove");
+    fs::rename(&real, &tools).expect("rename");
+    let agent = site.folders.agent_place(&place()).await.expect("a place");
+    assert_eq!(agent.tools, [tools]);
+    let Ok(Cut::Done(tested)) = site.folders.test(&place(), stop).await else {
+        panic!("should run");
+    };
+    let end = tested.run.expect("a run").end;
+    assert_eq!((end.code, &*end.output), (Some(0), "metres\n"));
+}
+
 struct Ended(Child);
 
 impl Drop for Ended {
@@ -625,6 +672,7 @@ async fn the_sandbox_of_a_step_is_noticed() {
         git,
         covered: Vec::new(),
         reads: Vec::new(),
+        tools: Vec::new(),
         temp,
         network: Network::default(),
     };
