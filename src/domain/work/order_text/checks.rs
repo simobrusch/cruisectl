@@ -164,7 +164,9 @@ fn missing(log: &Log, has_lines: bool, texts: &Texts) -> Option<String> {
         Some(NoLog::Refused(why)) => {
             return Some(format!("Nobody could read the log: {}", texts.line(why)));
         }
-        None if !has_lines => "The log says nothing",
+        None if log.is_empty() => "The log says nothing",
+        None if log.lines.is_empty() => "Nobody has read the log",
+        None if !has_lines => "The lines that were read say nothing",
         None => return None,
     };
     Some(text.into())
