@@ -2,7 +2,6 @@
 //! it is far simpler than a parser.
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use super::lex::lex;
 use super::reading::Excerpt;
@@ -73,9 +72,6 @@ const MAX_PLACE_TOKENS: usize = 24;
 const MAX_PLACE_BYTES: usize = 80;
 /// How much of the source is kept to show a place.
 const MAX_SHOWN: usize = 400;
-/// How many bytes are kept of what one mark says. There can be very many marks inside
-/// each other, so this can't be as long as the texts on the page.
-const MAX_PIECE: usize = 4000;
 /// How many tokens of a condition are read as they are.
 pub(super) const MAX_PLAIN: usize = 256;
 /// How many tokens a condition around some code may have.
@@ -402,15 +398,6 @@ pub(super) fn without_quotes(text: &str) -> &str {
 }
 
 /// At most this many bytes, without breaking a character.
-/// A piece of the source to show. One that is cut ends with a sign for it, because
-/// otherwise it would pass for all of the change.
-pub(super) fn piece_of(text: &str) -> Rc<str> {
-    if text.len() <= MAX_PIECE {
-        return text.into();
-    }
-    format!("{}…", start_of(text, MAX_PIECE)).into()
-}
-
 pub(super) fn start_of(text: &str, bytes: usize) -> &str {
     let end = (0..=bytes.min(text.len()))
         .rev()

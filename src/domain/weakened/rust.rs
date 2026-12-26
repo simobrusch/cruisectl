@@ -145,6 +145,7 @@ impl<'a> Walk<'a> {
         }
         let line = scan.line(item.start);
         self.found.test(item.name, line, (item.start, end), body);
+        self.found.last_starts_at(item.first);
     }
 
     /// Marks for all tests in some code. Without that, they are in another file.

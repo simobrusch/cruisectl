@@ -103,6 +103,7 @@ mod doc_tests;
 mod doubt;
 mod ends;
 mod examples;
+mod extent;
 mod generated;
 mod given_skip;
 mod go;

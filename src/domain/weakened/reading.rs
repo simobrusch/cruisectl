@@ -12,10 +12,14 @@ use super::doc_tests::Example;
 use super::groups::{Group, Parents, TOP};
 use super::helpers::Helpers;
 use super::modules::Module;
-use super::scan::{Lost, Scan, Tongue, piece_of, start_of};
+use super::scan::{Lost, Scan, Tongue, start_of};
 
-/// How many bytes of a test's name are kept.
+/// How many bytes of a name are kept, and of a marker for its ID. Never change it: accepted
+/// changes would come back.
 const MAX_NAME: usize = 1000;
+/// How many bytes of a marker are shown. There can be very many of them inside each other,
+/// so this can't be as much as of a test.
+const MAX_SHOWN: usize = 4000;
 /// How many bytes of a rule or a condition are kept as they are.
 const MAX_RULE: usize = 100;
 /// How many rules one marker can name one by one.
@@ -47,6 +51,8 @@ pub(super) struct Test {
     pub line: u32,
     /// The tokens of the whole test.
     pub span: (usize, usize),
+    /// The bytes of it, with its attributes or annotations.
+    pub bytes: (usize, usize),
     pub group: Group,
     pub body: Option<Body>,
     /// Its assertions in their order, without those of its parts.
@@ -117,8 +123,10 @@ pub(super) struct Mark {
     /// How many lines it covers, if it says so.
     pub size: usize,
     pub line: u32,
-    /// The marker as it is written.
+    /// The start of the marker as it is written. IDs are made of it.
     pub text: Rc<str>,
+    /// More of it to show, if there is more.
+    pub longer: Option<Rc<str>>,
     /// Where the code starts that it is for, if that can move with it.
     pub start: Option<Start>,
     /// The code itself, which the collector finds.
@@ -193,11 +201,17 @@ impl Mark {
             range: None,
             size: 1,
             line,
-            text: piece_of(text),
+            text: start_of(text, MAX_NAME).into(),
+            longer: longer(text),
             start: None,
             code: None,
             table: None,
         }
+    }
+
+    /// All that can be shown of it.
+    pub(super) fn shown(&self) -> &str {
+        self.longer.as_ref().unwrap_or(&self.text)
     }
 
     pub(super) fn with_rule(self, rule: &str) -> Self {
@@ -258,6 +272,14 @@ impl Mark {
             .map(|rule| self.clone().with_rule(rule))
             .collect()
     }
+}
+
+/// What a long marker says. If it is cut here too, it ends with a sign for that, because
+/// otherwise it would pass for all of the change.
+fn longer(text: &str) -> Option<Rc<str>> {
+    let is_cut = text.len() > MAX_SHOWN;
+    let sign = if is_cut { "…" } else { "" };
+    (text.len() > MAX_NAME).then(|| format!("{}{sign}", start_of(text, MAX_SHOWN)).into())
 }
 
 /// A long rule is cut, and gets a print of the whole one.

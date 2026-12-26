@@ -6,15 +6,16 @@ use std::collections::{HashMap, HashSet};
 use super::along::take;
 use super::change::MAX_READ;
 use super::checks::Check;
-use super::code::{Compared, OldTexts};
+use super::code::Compared;
 use super::differ::{Diff, Loss};
 use super::moved::Found;
+use super::scan::start_of;
 use super::{Judged, Note, NoteKind, Text, WeakKind, Weakened, words, work};
 
 /// How many assertions the ID of a finding is made of, and how many bytes of each. Never
 /// change them: accepted changes would come back.
-const IN_ID: (usize, usize) = (20, 1000);
-const ALL: (usize, usize) = (usize::MAX, MAX_READ);
+const MAX_IN_ID: usize = 20;
+const MAX_BYTES_IN_ID: usize = 1000;
 
 /// How many functions with the same assertion are looked up in a test.
 const MAX_HOMES: usize = 16;
@@ -34,7 +35,6 @@ struct Pair<'a> {
 impl Compared<'_> {
     pub(super) fn kept_checks(&self, judged: &mut [Judged]) {
         let mut pairs = Vec::new();
-        let mut texts = OldTexts::new(self);
         for (at, new) in self.new.iter().enumerate() {
             let Some(old) = self.pairs.old_of[at].map(|old| &self.old[old]) else {
                 continue;
@@ -47,7 +47,9 @@ impl Compared<'_> {
                 let place = format!("empty\n{}", old.print());
                 let gone = Weakened::new(WeakKind::TestGone, path, [name, code], &place);
                 let gone = gone.at(Some(new.test.line)).saying(words::empty(name));
-                let gone = gone.showing(texts.of(old), code);
+                let was = old.text(self.files[old.file].was.as_ref());
+                let now = new.text(self.files[new.file].now.as_ref());
+                let gone = gone.showing(was, now);
                 judged[new.file].weakened.push(gone);
                 continue;
             }
@@ -140,9 +142,9 @@ impl Compared<'_> {
     }
 
     fn lost_checks(&self, Pair { old, new, .. }: &Pair, loss: &Loss) -> (usize, Weakened) {
-        let was = |most| written(self.files[old.file].was.as_ref(), &loss.gone, most);
-        let now = |most| written(self.files[new.file].now.as_ref(), &loss.weaker, most);
-        let texts = [was(IN_ID), now(IN_ID)];
+        let was = self.files[old.file].was.as_ref();
+        let now = self.files[new.file].now.as_ref();
+        let texts = [in_id(was, &loss.gone), in_id(now, &loss.weaker)];
         let (name, path) = (&new.test.name, &self.files[new.file].path);
         let (before, after) = (old.test.checks.len(), new.test.checks.len());
         let mut place = format!("checks\n{name}\n{}", loss.gone.len());
@@ -153,7 +155,12 @@ impl Compared<'_> {
             let path = &self.files[file].path;
             let texts = texts.each_ref().map(String::as_str);
             let found = Weakened::new(WeakKind::TestWeaker, path, texts, &place);
-            (file, found.showing(&was(ALL), &now(ALL)).saying(words))
+            (
+                file,
+                found
+                    .showing(&written(was, &loss.gone), &written(now, &loss.weaker))
+                    .saying(words),
+            )
         };
         if is_elsewhere(old, new) && after < before {
             let words = words::weaker_elsewhere(name, path, before, after);
@@ -248,25 +255,38 @@ impl Helpers {
     }
 }
 
-/// So many assertions as they are written, and so many bytes of each.
-fn written(text: Option<&Text>, checks: &[&Check], (most, bytes): (usize, usize)) -> String {
+/// Each assertion as it is written, in the order of the file.
+fn sources<'t>(text: Option<&'t Text>, checks: &[&Check]) -> Vec<&'t str> {
     let Some(Text::Whole(source)) = text else {
-        return String::new();
-    };
-    let one = |check: &&Check| {
-        let (from, to) = check.bytes;
-        let text = super::scan::start_of(&source[from..to], bytes);
-        work::add(text.len());
-        text.to_string()
+        return Vec::new();
     };
     let mut checks = checks.to_vec();
     checks.sort_by_key(|check| check.at);
-    let mut left = MAX_READ;
-    let has_room = |text: &String| {
-        let is_in = left > 0;
-        left = left.saturating_sub(text.len() + 1);
-        is_in
-    };
-    let texts = checks.iter().take(most).map(one).take_while(has_room);
-    texts.collect::<Vec<_>>().join("\n")
+    let bytes = checks.iter().map(|check| check.bytes);
+    bytes.map(|(from, to)| &source[from..to]).collect()
+}
+
+/// What the ID is made of.
+fn in_id(text: Option<&Text>, checks: &[&Check]) -> String {
+    let texts = sources(text, checks).into_iter().take(MAX_IN_ID);
+    let texts: Vec<_> = texts.map(|text| start_of(text, MAX_BYTES_IN_ID)).collect();
+    texts.join("\n")
+}
+
+/// The assertions to show. They end with a sign if there is more, or one that is cut would
+/// pass for a whole one.
+fn written(text: Option<&Text>, checks: &[&Check]) -> String {
+    let mut all = String::new();
+    for source in sources(text, checks) {
+        let left = MAX_READ.saturating_sub(all.len());
+        let start = start_of(source, left);
+        work::add(start.len());
+        all += start;
+        if start.len() < source.len() {
+            all += "…";
+            break;
+        }
+        all += "\n";
+    }
+    all
 }

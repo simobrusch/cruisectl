@@ -6,6 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use super::WeakKind;
 use super::body::{Body, Runs};
 use super::checks::checks;
+use super::extent::extent;
 use super::groups::{Range, TOP, groups_at};
 use super::helpers::Helpers;
 use super::prints::{Prints, top_level};
@@ -135,6 +136,7 @@ impl<'a> Collector<'a> {
             name: name_of(name),
             line,
             span,
+            bytes: extent(self.scan, span.0, span.1),
             group: TOP,
             body: None,
             checks: Vec::new(),
@@ -153,6 +155,13 @@ impl<'a> Collector<'a> {
             test.body = Some(body);
             test.calls = whole.calls((from, to));
             self.early(early, about, span.0);
+        }
+    }
+
+    /// The last test starts before the first of its tokens.
+    pub(super) fn last_starts_at(&mut self, first: usize) {
+        if let Some(test) = self.reading.tests.last_mut() {
+            test.bytes = extent(self.scan, first, test.span.1);
         }
     }
 

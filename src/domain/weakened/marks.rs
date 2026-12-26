@@ -96,8 +96,7 @@ impl<'a> Compared<'a> {
             let is_known = was.is_some_and(|was| was.text == mark.text);
             let stays = |text: &str| stay.contains(&(*file, about, it.group(), text));
             let was = was.filter(|was| !stays(&was.text));
-            let was = was.map_or("", |mark| &mark.text);
-            let found = self.finding(*file, mark, [was, &mark.text]);
+            let found = self.finding(*file, mark, [was.copied(), Some(mark)]);
             judged[*file].weakened.push(if is_known && is_wide(it) {
                 found.saying(words::reaches_further(mark))
             } else {
@@ -154,7 +153,7 @@ impl<'a> Compared<'a> {
             let is_replaced = ranks.get(&(*file, &mark.rule)) >= Some(&rank(mark.tool));
             if !is_replaced && self.is_still_there(it) && !along.left(it) {
                 let found = self
-                    .finding(*file, mark, [&mark.text, ""])
+                    .finding(*file, mark, [Some(mark), None])
                     .at_old(mark.line);
                 judged[*file].weakened.push(found);
             }
@@ -197,14 +196,17 @@ impl<'a> Compared<'a> {
             }
     }
 
-    fn finding(&self, file: usize, mark: &Mark, texts: [&str; 2]) -> Weakened {
+    fn finding(&self, file: usize, mark: &Mark, sides: [Option<&Mark>; 2]) -> Weakened {
         let about = match &mark.about {
             About::Test(name) => name,
             About::Code(code) => &code.words,
             About::File => "",
         };
         let place = [mark.tool, &mark.rule, about].join("\n");
+        let texts = sides.map(|mark| mark.map_or("", |mark| &mark.text));
+        let [was, now] = sides.map(|mark| mark.map_or("", Mark::shown));
         Weakened::new(mark.kind, &self.files[file].path, texts, &place)
+            .showing(was, now)
             .at(Some(mark.line))
             .saying(words::marker(mark))
     }

@@ -6,7 +6,8 @@ use super::digest::Digest;
 
 /// How many characters of a source text are kept to show it.
 const MAX_SHOWN: usize = 10_000;
-/// How many bytes of it are even looked at. More characters than can be shown fit into them.
+/// How many bytes of a longer list are put together. More characters than can be shown fit
+/// into them.
 pub(super) const MAX_READ: usize = 5 * MAX_SHOWN;
 /// The same where there is little room.
 const MAX_SHORT: usize = 200;
@@ -123,7 +124,7 @@ impl Weakened {
 
     /// Shows more than what its ID is made of.
     pub(super) fn showing(self, was: &str, now: &str) -> Self {
-        let kept = |text: &str| cut(&text.replace("\r\n", "\n"), MAX_SHOWN);
+        let kept = |text: &str| cut(text, MAX_SHOWN).replace("\r\n", "\n");
         Self {
             was: kept(was),
             now: kept(now),

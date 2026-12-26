@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
+use super::Text;
 use super::body::Body;
 use super::digest::Digest;
 use super::reading::{Place, Test};
@@ -25,6 +26,15 @@ impl Found<'_> {
     pub(super) fn print(&self) -> String {
         let print = self.test.body.as_ref().map(|body| body.print);
         print.map_or_else(String::new, |print| Digest::default().with(&print).hex())
+    }
+
+    /// The test as it is written in its file.
+    pub(super) fn text<'t>(&self, file: Option<&'t Text>) -> &'t str {
+        let (from, to) = self.test.bytes;
+        match file {
+            Some(Text::Whole(text)) => text.get(from..to).unwrap_or_default(),
+            _ => "",
+        }
     }
 }
 

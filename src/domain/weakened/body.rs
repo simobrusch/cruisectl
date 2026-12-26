@@ -4,11 +4,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use super::leaves::leaves_early;
-use super::scan::{Scan, piece_of};
+use super::scan::{Scan, start_of};
 use super::statements::{is_idle, statements};
 use super::whole::Whole;
 use super::work;
 
+/// How many bytes of an empty test its ID is made of. Never change it: accepted changes
+/// would come back.
+const IN_ID: usize = 1000;
 /// How much longer a test can get and still be compared with the one before.
 const MAX_GROWTH: usize = 4;
 
@@ -20,7 +23,7 @@ pub(super) struct Body {
     /// What it checks, as a sorted number for each assertion, with those of its
     /// parts. The collector finds them at the end.
     pub checks: Vec<u32>,
-    /// The code, if it does nothing.
+    /// The start of the code, if it does nothing.
     pub idle: Option<Rc<str>>,
     /// A number for each token, sorted, to find similar code. They are never
     /// saved, so another version of Rust may give others.
@@ -40,7 +43,7 @@ pub(super) struct Runs {
 impl Body {
     pub(super) fn new(scan: &Scan, whole: &Whole, (from, to): (usize, usize)) -> (Self, Runs) {
         let statements = statements(scan, from, to);
-        let idle = is_idle(scan, &statements).then(|| piece_of(scan.slice(from, to)));
+        let idle = is_idle(scan, &statements).then(|| start_of(scan.slice(from, to), IN_ID).into());
         let blocks = statements.iter().filter_map(|it| it.dead_block(scan));
         let runs = Runs {
             early: leaves_early(scan, &statements).map(|it| (it.from, it.to)),

@@ -22,7 +22,7 @@ fn a_part_of_a_test_counts() {
     assert_eq!(findings.len(), 1);
     assert_eq!(
         findings[0].was,
-        "t.Run(\"twice\", func(t *testing.T) { pay() })\n\tpay()\n}"
+        "t.Run(\"twice\", func(t *testing.T) { pay() })"
     );
 }
 

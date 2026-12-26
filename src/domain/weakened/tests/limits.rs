@@ -286,24 +286,48 @@ fn texts_are_whole_as_long_as_there_is_room() {
 
 /// What is cut early must not pass for all of the change.
 #[test]
-fn a_cut_piece_ends_with_a_sign() {
+fn a_cut_marker_ends_with_a_sign() {
     let was = "#[test]\nfn pays() { assert_eq!(pay(), 1); }\n";
-    let condition = |size: usize| {
+    let now = |size: usize| {
         let names: String = (0..size / 10).map(|at| format!("a{at:08},")).collect();
         format!("#[test]\n#[cfg(any({names}last))]\nfn pays() {{ assert_eq!(pay(), 1); }}\n")
     };
-    let empty = |size: usize| {
-        let nothing = "let _ = 1;\n".repeat(size / 11);
-        format!("#[test]\nfn pays() {{\n{nothing}let _ = last;\n}}\n")
-    };
-    for now in [&condition as &dyn Fn(usize) -> String, &empty] {
-        let short = found("src/a.rs", was, &now(3_000));
-        assert!(short[0].now.contains("last"), "{}", short[0].now);
-        assert!(short[0].is_whole());
-        let long = found("src/a.rs", was, &now(12_000));
-        assert!(!long[0].now.contains("last"));
-        assert!(!long[0].is_whole(), "{}", long[0].now.len());
+    let short = found("src/a.rs", was, &now(3_000));
+    assert!(short[0].now.contains("last"), "{}", short[0].now);
+    assert!(short[0].is_whole());
+    let long = found("src/a.rs", was, &now(12_000));
+    assert!(!long[0].now.contains("last"));
+    assert!(!long[0].is_whole(), "{}", long[0].now.len());
+}
+
+/// Spaces can push the end of an assertion out of sight, or the next one.
+#[test]
+fn nothing_hides_behind_many_spaces() {
+    let test = |code: &str| format!("#[test]\nfn pays() {{\n    {code}\n}}\n");
+    let was = test("assert_eq!(pay(), 1);");
+    for size in [10, 9_000, 11_000, 49_990, 60_000, 200_000] {
+        let spaces = " ".repeat(size);
+        let now = test(&format!("assert!(pay() == 1 {spaces}|| true);"));
+        let weak = &found("src/a.rs", &was, &now)[0];
+        assert_eq!(weak.is_whole(), weak.now.contains("|| true"), "{size}");
+        assert_eq!(weak.is_whole(), size < 10_000);
+
+        let two = test(&format!("assert!(pay() == 1 {spaces}); assert!(b()); c();"));
+        let weak = &found("src/a.rs", &two, &test("c();"))[0];
+        assert_eq!(weak.is_whole(), weak.was.contains("b()"), "{size}");
+
+        // The whole test is shown here.
+        let weak = &found("src/a.rs", &two, "fn c() {}\n")[0];
+        assert_eq!(weak.is_whole(), weak.was.contains("b()"), "{size}");
     }
+    // The first one fills all the room, and nothing is left for the second.
+    let full = format!("assert!({}b());", "a() &&".repeat(8_400));
+    let weak = &found(
+        "src/a.rs",
+        &test(&format!("{full} assert!(c());")),
+        &test("d();"),
+    )[0];
+    assert!(!weak.is_whole());
 }
 
 /// A sign for each line end would hide what is there.
@@ -315,11 +339,84 @@ fn line_ends_of_windows_are_no_part_of_a_text() {
     assert!(!gone[0].was.contains('\r'), "{:?}", gone[0].was);
 }
 
-/// The name alone doesn't tell what it has checked.
+/// The name alone doesn't tell what it has checked. Without its head, the rest would look
+/// like something that was taken away.
 #[test]
 fn a_test_that_is_empty_now_shows_what_it_was() {
     let was = "#[test]\nfn pays() {\n    assert_eq!(pay(), 1);\n}\n";
-    let empty = found("src/a.rs", was, "#[test]\nfn pays() {\n    let _ = 1;\n}\n");
+    let now = "#[test]\nfn pays() {\n    let _ = 1;\n}\n";
+    let after = "\npub fn pay() -> u32 { 1 }\n";
+    let empty = found(
+        "src/a.rs",
+        &format!("{was}{after}"),
+        &format!("{now}{after}"),
+    );
     assert_eq!(empty[0].was, was.trim());
-    assert_eq!(empty[0].now, "let _ = 1;");
+    assert_eq!(empty[0].now, now.trim());
+}
+
+/// An accepted change would be asked about again.
+#[test]
+fn a_change_keeps_its_id() {
+    let was = "#[test]\nfn pays() {\n    assert_eq!(pay(), 1);\n}\n";
+    let why = "why ".repeat(400);
+    let nothing = "    let _ = 1;\n".repeat(200);
+    let checks = |count: usize| -> String {
+        let checks = (0..count).map(|at| format!("    assert_eq!(pay({at}), 1);\n"));
+        format!("#[test]\nfn pays() {{\n{}}}\n", checks.collect::<String>())
+    };
+    let long = "1 + ".repeat(600);
+    let cases = [
+        (was.to_owned(), String::new()),
+        (
+            was.to_owned(),
+            format!("#[test]\nfn pays() {{\n{nothing}}}\n"),
+        ),
+        (
+            was.to_owned(),
+            was.replace("fn", &format!("#[ignore = \"{why}\"]\nfn")),
+        ),
+        (
+            was.to_owned(),
+            was.replace("assert_eq!(pay(), 1)", "assert!(pay() > 0)"),
+        ),
+        (checks(30), checks(2)),
+        (
+            was.replace("pay()", &format!("pay({long}1)")),
+            was.replace("assert_eq!(pay(), 1)", "b()"),
+        ),
+        (
+            format!("#![deny({})]\n{was}", "a,".repeat(700)),
+            was.to_owned(),
+        ),
+    ];
+    let ids: Vec<String> = cases
+        .iter()
+        .flat_map(|(was, now)| found("src/a.rs", was, now))
+        .map(|weak| weak.id.0)
+        .collect();
+    let gone = weakened(&[FilePair {
+        now: None,
+        ..pair(
+            "src/a.rs",
+            &format!("{was}{}", was.replace("pays", "fails")),
+            "",
+        )
+    }]);
+    let ids: Vec<String> = ids
+        .into_iter()
+        .chain(gone.weakened.into_iter().map(|weak| weak.id.0))
+        .collect();
+    // One of each case. The last but one has a finding for each of many rules.
+    let known = [
+        "6488bd39f3bc1aa53151b23ac735c1df804e7b154eaef172e6f4813dd030854e",
+        "e1134bd3f632b5d71435d8013aaf7f5fc2ab66d7804c1f66c3eaf7fbf7a17d37",
+        "805f3b5d10323892794e9e9b0a139dfee1d59403484c9e54e3869aec7919e6d8",
+        "bf31b8364bc597cb220e83e2cd9d93d49e7267b6e512c79c266acbc02da80741",
+        "ef39679eb6f72d8c450750797caa9dc0d87db31ecaecb468c08b799356cfa96e",
+        "459400999d51ad8a8624960c384c17c5adb11556586ba8b2c8c86dea91bcf47f",
+        "983c814247a456c05d5f4b84a6b96bd7d31c8400acfb380658603c7cab804b22",
+        "0373301225226a5d1fa075d4706bb9a8439898734b71718fbb71226788cb70d6",
+    ];
+    assert_eq!([&ids[..7], &ids[ids.len() - 1..]].concat(), known);
 }

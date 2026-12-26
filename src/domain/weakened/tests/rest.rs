@@ -189,7 +189,7 @@ fn a_finding_shows_what_is_written() {
         was,
         "def test_a():\n    '''Later.'''\n    pass\n",
     );
-    assert_eq!(empty[0].now, "'''Later.'''\n    pass");
+    assert_eq!(empty[0].now, "def test_a():\n    '''Later.'''\n    pass");
     let early = found(
         "test_a.py",
         was,
