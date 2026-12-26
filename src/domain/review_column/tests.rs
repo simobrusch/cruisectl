@@ -641,6 +641,17 @@ fn a_new_status_without_a_name_was_not_read() {
 }
 
 #[test]
+fn a_name_can_not_pass_for_our_own_words() {
+    let name = format!("A❞, so it moves. ＂B″ {}", "x".repeat(200));
+    let text = Why::OffBoard(name).to_string();
+    let (_, rest) = text.split_once('"').expect("a quotation begins");
+    let (inside, after) = rest.split_once('"').expect("it ends");
+    assert!(inside.starts_with("A', so it moves. 'B' xxx"), "{text}");
+    assert!(inside.chars().count() <= 60, "{text}");
+    assert!(after.starts_with(", so the story stays"), "{text}");
+}
+
+#[test]
 fn each_reason_says_what_to_do() {
     let name = || String::from("In Review");
     let now = || String::from("To Do");
@@ -679,17 +690,17 @@ fn each_reason_says_what_to_do() {
     cruisectl couldn't read the columns of the board, so the story stays where it is. Try again.
     cruisectl couldn't read which statuses this story can have, so the story stays where it is. Try again.
     cruisectl couldn't read where Jira lets you move this story, so the story stays where it is. Try again.
-    No column or status has a name that says review, so the story stays where it is. If one is meant for it, set review_column for this repo in your settings.
-    The story could go to “R1” or “R2” in “Legal Review”, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
-    The story could go to “R1”, “R2” in “Legal Review” or “R3”, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
-    The story could go to “R1”, “R2” in “Legal Review”, “R3”, “R4” or 2 more, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
-    “Legal Review” may be for another review, so the story stays where it is. If it's the right one, set review_column for this repo in your settings.
-    The board doesn't show “In Review”, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
-    “In Review” is in the last column, where stories count as done, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
-    The column “Team” has no status for this story, so it stays where it is. Move it yourself if it should go on.
-    This story can't be in “Team"”, which your settings name as review_column, so it stays where it is. Correct the name.
-    The story is in “Testing”, which comes after “In Review”, so it stays there.
-    Jira's workflow has no way from “To Do” to “In Review”, so the story stays where it is. Move it yourself, one step at a time.
-    Jira offers you no way out of “To Do”, so the story stays there. You may lack the permission to move stories.
+    cruisectl found no column or status for reviews by its name, so the story stays where it is. If there is one, set review_column for this repo in your settings.
+    The story could go to "R1" or "R2" in "Legal Review", so it stays where it is. To choose one, set the name of that status as review_column in your settings.
+    The story could go to "R1", "R2" in "Legal Review" or "R3", so it stays where it is. To choose one, set the name of that status as review_column in your settings.
+    The story could go to "R1", "R2" in "Legal Review", "R3", "R4" or 2 more, so it stays where it is. To choose one, set the name of that status as review_column in your settings.
+    "Legal Review" may be for another review, so the story stays where it is. If it's the right one, set review_column for this repo in your settings.
+    The board doesn't show "In Review", so the story stays where it is. If it should go there, set review_column for this repo in your settings.
+    "In Review" is in the last column, where stories count as done, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
+    The column "Team" has no status for this story, so it stays where it is. Move it yourself if it should go on.
+    This story can't be in "Team'", which your settings name as review_column, so it stays where it is. Correct the name.
+    The story is in "Testing", which comes after "In Review", so it stays there.
+    Jira's workflow has no way from "To Do" to "In Review", so the story stays where it is. Move it yourself, one step at a time.
+    Jira offers you no way out of "To Do", so the story stays there. You may lack the permission to move stories.
     "#);
 }

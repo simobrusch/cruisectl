@@ -10,7 +10,7 @@ use std::fmt;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
-use super::{Column, Status, named};
+use super::{Column, Status, in_quotes};
 use crate::clean::clean;
 
 /// What Jira and the settings say about one story.
@@ -478,8 +478,8 @@ impl fmt::Display for Why {
             }
             Self::NothingFits => write!(
                 f,
-                "No column or status has a name that says review, so the story stays where it \
-                 is. If one is meant for it, {set}."
+                "cruisectl found no column or status for reviews by its name, so the story \
+                 stays where it is. If there is one, {set}."
             ),
             Self::Several(names) => write!(
                 f,
@@ -491,66 +491,62 @@ impl fmt::Display for Why {
                 f,
                 "{} may be for another review, so the story stays where it is. If it's the \
                  right one, {set}.",
-                shown(name)
+                in_quotes(name)
             ),
             Self::OffBoard(name) => write!(
                 f,
                 "The board doesn't show {}, so the story stays where it is. If it should go \
                  there, {set}.",
-                shown(name)
+                in_quotes(name)
             ),
             Self::CountsAsDone(name) => write!(
                 f,
                 "{} is in the last column, where stories count as done, so the story stays \
                  where it is. If it should go there, {set}.",
-                shown(name)
+                in_quotes(name)
             ),
             Self::EmptyColumn(name) => write!(
                 f,
                 "The column {} has no status for this story, so it stays where it is. Move it \
                  yourself if it should go on.",
-                shown(name)
+                in_quotes(name)
             ),
             Self::WrongSetting(name) => write!(
                 f,
                 "This story can't be in {}, which your settings name as review_column, so it \
                  stays where it is. Correct the name.",
-                shown(name)
+                in_quotes(name)
             ),
             Self::Past { now, target } => write!(
                 f,
                 "The story is in {}, which comes after {}, so it stays there.",
-                shown(now),
-                shown(target)
+                in_quotes(now),
+                in_quotes(target)
             ),
             Self::NoWay { now, target } => write!(
                 f,
                 "Jira's workflow has no way from {} to {}, so the story stays where it is. \
                  Move it yourself, one step at a time.",
-                shown(now),
-                shown(target)
+                in_quotes(now),
+                in_quotes(target)
             ),
             Self::NoMoves(now) => write!(
                 f,
                 "Jira offers you no way out of {}, so the story stays there. You may lack \
                  the permission to move stories.",
-                shown(now)
+                in_quotes(now)
             ),
         }
     }
 }
 
-fn shown(name: &str) -> String {
-    named(clean(name).trim())
-}
-
-/// Such as `“A”, “B” or “C”`.
+/// Such as `"A", "B" or "C"`.
 fn choice(candidates: &[Candidate]) -> String {
     let name = |candidate: &Candidate| {
-        let status = shown(&candidate.status);
+        let status = in_quotes(&candidate.status);
         let column = candidate.column.as_ref();
         column.map_or(status.clone(), |column| {
-            format!("{status} in {}", shown(column))
+            format!("{status} in {}", in_quotes(column))
         })
     };
     let mut shown: Vec<String> = candidates.iter().take(MOST_NAMES).map(name).collect();
