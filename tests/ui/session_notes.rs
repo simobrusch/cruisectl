@@ -158,7 +158,8 @@ fn a_click_on_the_notes_chooses_their_pane() {
     let place = split.ui.place_of("Its files are somewhere.");
     split.mouse(LEFT, place);
     split.mouse(UP, place);
-    split.keys("iy");
+    split.keys("i");
+    split.keys("y");
     assert_eq!(split.typed(), text_of(&[("bravo", "y")]));
 }
 

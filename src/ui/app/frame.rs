@@ -224,7 +224,9 @@ impl App {
                 Some(Target::Undo(undo)) => {
                     let gaps = GAP.len() * if agent.is_empty() { 1 } else { 2 };
                     let wanted = width(&text) + width(&more) + gaps + taken(&agent);
-                    self.draw_undo(undo, room.saturating_sub(wanted).max(room / 2))
+                    // Beside an agent the text says the same, so that counts more.
+                    let least = (room / 2).saturating_sub(taken(&agent));
+                    self.draw_undo(undo, room.saturating_sub(wanted).max(least))
                 }
                 _ => Vec::new(),
             };

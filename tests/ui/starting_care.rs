@@ -159,7 +159,7 @@ fn a_form_that_was_closed_too_early_says_how_the_start_ended() {
         ),
         (
             needs_login(),
-            "Agents have no login yet. Start one for PAY-155 again to see what to do.",
+            "There is no login for agents yet. Start it again to get the command for the login.",
         ),
         (
             AgentAnswer::Changed(Box::new(offer(STORY))),
@@ -171,6 +171,7 @@ fn a_form_that_was_closed_too_early_says_how_the_start_ended() {
         ),
     ] {
         let (mut ui, ask) = sent();
+        ui.size = (160, 24);
         ui.key(ESC);
         assert!(ui.shows("The agent still starts."), "{}", ui.text());
         answer(&mut ui, ask, told);

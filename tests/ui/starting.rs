@@ -267,7 +267,7 @@ fn after_a_move_with(change: impl FnOnce(&mut Snapshot), undo: Option<&str>) -> 
     if let Some(undo) = undo {
         ui.app.on_message(can_undo(id, undo));
     }
-    let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
+    let done = ActionOutcome::Done(format!("Moved {STORY} to In Progress."));
     ui.app.on_message(outcome(id, done));
     ui
 }
@@ -298,7 +298,7 @@ fn beside_the_offer_to_undo_an_agent_can_be_started_with_a_click() {
         ui.size = (columns, 24);
         let text = ui.text();
         let message = text.lines().last().expect("a row");
-        for part in ["PAY-155 is in", &format!("u Undo: {UNDO}")] {
+        for part in ["Moved PAY-155 to In Progress.", "u Undo: PAY-155 to In Pro"] {
             assert!(message.contains(part), "{message}");
         }
         assert!(offers_agent(&ui), "{message}");
@@ -326,7 +326,7 @@ fn a_long_change_that_can_be_undone_leaves_room_for_the_message_and_the_offer() 
     let mut ui = after_a_move_with(|_| {}, Some(&"PAY-155 to In Progress ".repeat(9)));
     ui.size = (100, 24);
     assert!(offers_agent(&ui), "{}", ui.text());
-    assert!(ui.shows("PAY-155 is in In Progress."), "{}", ui.text());
+    assert!(ui.shows("Moved PAY-155 to In Progress."), "{}", ui.text());
 }
 
 #[test]

@@ -308,8 +308,8 @@ impl App {
                  it.",
                 asked.story
             )),
-            AgentAnswer::NeedsLogin { .. } if asked.starts => self.messages.fail(&format!(
-                "Agents have no login yet. Start one for {} again to see what to do.",
+            AgentAnswer::NeedsLogin { why, .. } if asked.starts => self.messages.fail(&format!(
+                "No agent has started for {}. {why} Start it again to get the command for the login.",
                 asked.story
             )),
             AgentAnswer::Failed(why) if asked.starts => self
